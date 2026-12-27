@@ -151,10 +151,14 @@ defmodule Smith.SVGPropertyTest do
       tile = Smith.box(40, 20, 2)
       recess = Smith.box(1, 1, 2, at: {x, 10, floor / 10})
       svg = artwork(~s|<rect x="12" y="6" width="16" height="8" fill="blue"/>|)
-      result = inlay(Smith.cut(tile, recess), svg, (floor + delta) / 10)
+      depth = (floor + delta) / 10
+      result = inlay(Smith.cut(tile, recess), svg, depth)
 
       if delta < 0 do
-        assert {:ok, %Smith.Part.Result{}} = result
+        assert {:ok, %Smith.Part.Result{} = part} = result
+        blue = Enum.find(part.regions, &(&1.name == "blue"))
+        assert {:ok, volume} = OCEx.volume(blue.result.shape)
+        assert_in_delta volume, 16 * 8 * depth, 1.0e-6
       else
         assert {:error, :inlay_breakthrough} = result
       end
