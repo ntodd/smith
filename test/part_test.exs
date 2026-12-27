@@ -46,12 +46,11 @@ defmodule Smith.PartTest do
     assert data.regions == report.models["block"].regions
     assert %Kino.JS{} = Smith.Kino.render(result)
     assert {:ok, png} = Smith.Render.png(block(), view: :top, width: 120, height: 80)
+
     # iTXt, uncompressed, with empty language and translated-keyword fields.
     {at, _} = :binary.match(png, "iTXtSmith" <> <<0, 0, 0, 0, 0>>)
-
-    <<_::binary-size(at - 4), size::32, "iTXtSmith", 0, 0, 0, 0, 0, json::binary-size(size - 10),
-      _::binary>> = png
-
+    <<size::32>> = binary_part(png, at - 4, 4)
+    json = binary_part(png, at + 14, size - 10)
     assert JSON.decode!(json)["regions"] == regions
   end
 
