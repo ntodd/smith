@@ -40,7 +40,9 @@ Node 22+ and a service at `http://127.0.0.1:3939/viewer`; modeling and Livebook 
 ## Checking evaluation optimizations
 
 `test/evaluation_property_test.exs` runs 24 cases per property by default.
-It compares batched and cached recipes with stepwise evaluation. Edits that
+It uses OTP 27+ trace sessions to count calls into OCEx. The tests run
+synchronously because the counters and cache are shared across processes.
+They compare batched and cached recipes with stepwise evaluation. Edits that
 move a boss can leave the volume unchanged, so the tests check for material
 differences in both directions. Invalid recipes must still identify the
 first failing operation.
@@ -54,7 +56,7 @@ SMITH_PROPERTY_RUNS=400 mix test test/evaluation_property_test.exs --seed 1408 -
 
 ## Reproducing generated geometry tests
 
-`mix test` runs four StreamData properties with 24 cases each. They check
+The SVG suite runs four StreamData properties with 24 cases each. They check
 circle strokes near the diameter, coincident paint boundaries, clipping
 across a seam, and hidden recesses under inlays. The paint test counts
 square millimeters independently of the CAD operations. It checks each
