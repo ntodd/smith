@@ -35,6 +35,8 @@ defmodule Smith.PartTest do
 
     assert report.status == :passed
     assert_in_delta report.models["block"].volume_mm3, 80, 1.0e-6
+    assert {:ok, faces} = OCEx.faces(result.shape)
+    assert length(faces) == 6
     {:ok, json} = Inspection.json(report)
     regions = JSON.decode!(json)["models"]["block"]["regions"]
     assert Enum.at(regions, 2)["material"] == %{"id" => "Y & Ω", "color" => "#FFDD00"}
@@ -47,11 +49,15 @@ defmodule Smith.PartTest do
     assert %Kino.JS{} = Smith.Kino.render(result)
     assert {:ok, png} = Smith.Render.png(block(), view: :top, width: 120, height: 80)
 
-    # iTXt, uncompressed, with empty language and translated-keyword fields.
+    assert png_regions(png) == regions
+  end
+
+  # iTXt, uncompressed, with empty language and translated-keyword fields.
+  defp png_regions(png) do
     {at, _} = :binary.match(png, "iTXtSmith" <> <<0, 0, 0, 0, 0>>)
     <<size::32>> = binary_part(png, at - 4, 4)
     json = binary_part(png, at + 14, size - 10)
-    assert JSON.decode!(json)["regions"] == regions
+    JSON.decode!(json)["regions"]
   end
 
   defp pair(x, tolerance) do
@@ -112,6 +118,52 @@ defmodule Smith.PartTest do
   end
 
   @tag :tmp_dir
+  test "the solids within one region form a union before volume checks and export", %{
+    tmp_dir: root
+  } do
+    bars = Smith.compound([Smith.box(4, 4, 1), Smith.box(4, 4, 1, at: {2, 0, 0})])
+
+    assert {:ok, result} =
+             Part.new(:bars)
+             |> Part.region(:bar, bars, material: Material.new(:black, color: "#000000"))
+             |> Smith.evaluate()
+
+    assert {:ok, volume} = OCEx.volume(result.shape)
+    assert_in_delta volume, 24, 1.0e-7
+    assert {:ok, files} = Smith.export(result, root, name: "bars", formats: [:three_mf])
+    assert [%{checks: %{components: 1, volume: v}}] = files.verification.regions
+    assert_in_delta v, 24, 1.0e-7
+  end
+
+  @tag :tmp_dir
+  test "a buried core retains the shell's closed inner boundary and signed volume", %{
+    tmp_dir: root
+  } do
+    core = Smith.box(4, 4, 4, at: {8, 8, 8})
+    shell = Smith.cut(Smith.box(20, 20, 20), core)
+    {:ok, ordinary} = Smith.evaluate(shell)
+    assert {:error, :invalid_print_mesh} = Smith.Export.mesh(ordinary.shape)
+
+    {:ok, result} =
+      Part.new(:embedded)
+      |> Part.region(:shell, shell, material: Material.new(:white, color: "#FFFFFF"))
+      |> Part.region(:core, core, material: Material.new(:black, color: "#000000"))
+      |> Smith.evaluate()
+
+    assert {:ok, files} = Smith.export(result, root, name: "embedded")
+    model = model_xml(files.three_mf)
+    transform = one(one(model, "build"), "item").attrs["transform"]
+    [outer, inner, _] = children(one(model, "resources"), "object")
+
+    for {object, count, volume} <- [{outer, 2, 7936}, {inner, 1, 64}] do
+      checks = object |> one("mesh") |> read_mesh(transform) |> Mesh.inspect()
+      assert checks.watertight and checks.winding_consistent
+      assert checks.components == count
+      assert_in_delta checks.volume, volume, 1.0e-6
+    end
+  end
+
+  @tag :tmp_dir
   test "material changes invalidate prior measurements and preserve colored report views", %{
     tmp_dir: root
   } do
@@ -138,13 +190,18 @@ defmodule Smith.PartTest do
 
     {:ok, valid} = Inspection.run(%{sample: second})
 
-    assert {:ok, _} =
+    assert {:ok, written} =
              Inspection.write(valid, root,
                views: [:top],
                sections: [Smith.Plane.xy(z: 1.5)],
                width: 100,
                height: 80
              )
+
+    [%{kind: :view, path: path}, %{kind: :section}] = written.artifacts
+
+    assert [%{"material" => %{"id" => "pla", "color" => "#EBA254"}}] =
+             Path.join(written.directory, path) |> File.read!() |> png_regions()
 
     assert {:ok, drawing} = Smith.Drawing.new(second, on: :xy)
     assert drawing.source_revision == second.revision

@@ -26,8 +26,9 @@ defmodule Smith.Export do
 
   A material part gets one multipart 3MF with named regions, one base
   material per material ID and a shared build transform. Each region is
-  mesh-checked separately. STEP, STL, BREP and the top-level display mesh
-  use the union. The record adds `:regions` with colored display meshes,
+  mesh-checked separately against the boundary shells of its solids, so
+  an internal material can occupy a closed pocket. STEP, STL, BREP and the
+  top-level display mesh use the union. The record adds `:regions` with colored display meshes,
   and verification includes each region's mesh checks and material.
 
   `root` is an output directory, created as needed. Returns
@@ -210,10 +211,11 @@ defmodule Smith.Export do
       shape = r.result.shape
 
       with {:ok, print} <-
-             mesh(
+             checked_mesh(
                shape,
                Keyword.get(opts, :tolerance, 0.03),
-               Keyword.get(opts, :angular_tolerance, 0.5)
+               Keyword.get(opts, :angular_tolerance, 0.5),
+               :region
              ),
            {:ok, rotated} <- rotate(shape, placement.rotation),
            {:ok, placed} <- OCEx.translate(rotated, placement.offset),
@@ -294,8 +296,13 @@ defmodule Smith.Export do
   """
   @spec mesh(OCEx.Shape.t(), number(), number()) :: {:ok, map()} | {:error, term()}
   def mesh(shape, tolerance \\ 0.03, angular_tolerance \\ 0.5) do
+    checked_mesh(shape, tolerance, angular_tolerance, :whole)
+  end
+
+  defp checked_mesh(shape, tolerance, angular_tolerance, kind) do
     with {:ok, solids} <- OCEx.solids(shape),
          :ok <- ensure(solids != [], :no_solids),
+         {:ok, components} <- component_count(solids, kind),
          {:ok, volume} <- OCEx.volume(shape),
          :ok <- ensure(volume > 0, :non_positive_volume),
          {:ok, raw} <- OCEx.mesh(shape, tolerance, angular_tolerance) do
@@ -307,7 +314,7 @@ defmodule Smith.Export do
       with :ok <-
              ensure(
                checks.watertight and checks.winding_consistent and
-                 checks.components == length(solids),
+                 checks.components == components,
                :invalid_print_mesh
              ),
            :ok <- ensure(error < 0.005, :mesh_volume_mismatch) do
@@ -324,6 +331,15 @@ defmodule Smith.Export do
          }}
       end
     end
+  end
+
+  defp component_count(solids, :whole), do: {:ok, length(solids)}
+
+  # Each closed interior pocket adds one disconnected boundary to its solid.
+  # Count only shells belonging to solids, never loose surfaces.
+  defp component_count(solids, :region) do
+    with {:ok, groups} <- Geometry.collect(solids, &OCEx.shells/1),
+         do: {:ok, Enum.sum(Enum.map(groups, &length/1))}
   end
 
   @doc """

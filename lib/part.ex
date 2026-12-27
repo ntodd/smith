@@ -22,7 +22,8 @@ defmodule Smith.Part do
   A single printable object with named material regions in one coordinate frame.
 
   Build regions as solid models. They may touch, and a region may have several
-  disconnected islands. Smith does not cut a pocket automatically. Use
+  disconnected islands. Solids within one region are fused before testing
+  for overlap with other regions. Smith does not cut a pocket automatically. Use
   `Smith.cut/2` to make space for an insert before assigning the two materials.
   Preview the part with `Smith.Render` or `Smith.Kino`, and use `Smith.export/3`
   for a single multipart 3MF. STEP and STL represent the union.
@@ -75,7 +76,7 @@ defmodule Smith.Part do
          {:ok, regions} <- Geometry.collect(Enum.reverse(part.entries), &evaluate_region/1),
          :ok <- validate_regions(regions),
          :ok <- intersections(regions, tol),
-         {:ok, shape} <- union(regions),
+         {:ok, shape} <- union(Enum.map(regions, & &1.result.shape)),
          {:ok, brep} <- OCEx.to_brep(shape) do
       result = %Result{name: name, shape: shape, volume_tolerance: tol, regions: regions}
       {:ok, %{result | revision: revision(result, brep)}}
@@ -91,16 +92,27 @@ defmodule Smith.Part do
          {:ok, material} <- material(opts[:material]) do
       with %Model{} <- model,
            {:ok, result} <- Smith.evaluate(model),
-           {:ok, [_ | _]} <- OCEx.solids(result.shape) do
+           {:ok, result} <- region_solid(result) do
         {:ok, %{name: name, material: material, result: result}}
       else
-        {:ok, []} -> {:error, {:region, name, :no_solids}}
         {:error, reason} -> {:error, {:region, name, reason}}
         _ -> {:error, {:region, name, :invalid_recipe}}
       end
     else
       false -> {:error, :invalid_options}
       error -> error
+    end
+  end
+
+  # A compound preserves overlaps. A region represents the occupied volume
+  # of its material, so intersecting members must be counted only once.
+  defp region_solid(result) do
+    with {:ok, solids} <- OCEx.solids(result.shape) do
+      case solids do
+        [] -> {:error, :no_solids}
+        [_] -> {:ok, result}
+        _ -> with {:ok, shape} <- union(solids), do: Geometry.snapshot(shape)
+      end
     end
   end
 
@@ -162,10 +174,11 @@ defmodule Smith.Part do
     end
   end
 
-  defp union([single]), do: {:ok, single.result.shape}
+  defp union([single]), do: {:ok, single}
 
-  defp union([first | rest]),
-    do: OCEx.fuse_many(first.result.shape, Enum.map(rest, & &1.result.shape))
+  defp union([first | rest]) do
+    with {:ok, fused} <- OCEx.fuse_many(first, rest), do: OCEx.clean(fused)
+  end
 
   @doc false
   def summary(part) do
@@ -176,7 +189,7 @@ defmodule Smith.Part do
 
   defp revision(part, brep) do
     {part.name, part.volume_tolerance, Geometry.hash(brep), summary(part)}
-    |> :erlang.term_to_binary()
+    |> :erlang.term_to_binary([:deterministic])
     |> Geometry.hash()
   end
 

@@ -73,7 +73,7 @@ a new validity check on the input shape.
 The print mesh is welded, serialized as binary STL, and read back. Smith then checks:
 
 - Every edge belongs to exactly two triangles, traversed in opposite directions.
-- The number of triangle components connected by shared edges equals the native solid count.
+- The number of triangle components connected by shared edges equals the native solid count for the whole part. Individual material regions use the boundary shell count described below.
 - Signed mesh volume differs from native volume by less than 0.5%.
 
 The STL round trip matters because STL stores coordinates as 32-bit floats.
@@ -130,7 +130,10 @@ islands can share a region. Material names and display colors travel with
 the geometry. Slicers may still assign every region to the first extruder.
 Check the mapping in your slicer before printing.
 
-- `volume_tolerance` limits pairwise intersection in mm³ and defaults to zero.
+- Smith fuses solids within a region before checking it against other regions.
+  Overlapping members of a compound contribute their volume only once.
+  Disconnected members remain separate islands of the same mesh.
+- `volume_tolerance` limits pairwise intersection between regions in mm³ and defaults to zero.
   Touching faces are allowed. An overlap returns
   `{:error, {:region_overlap, first, second, volume}}`. Tolerated overlap
   stays in the component meshes. A gap is empty space. Compare the union
@@ -138,6 +141,12 @@ Check the mapping in your slicer before printing.
 - `Smith.Inspection.run/2` measures the union and lists the regions with
   their revisions and materials. The part revision also changes when
   an assignment changes. `Smith.Render` and `Smith.Kino` use the region colors.
+  Section images show the union's outline without internal material boundaries.
+- For a fully embedded core, the surrounding region has both an outer
+  boundary and a closed inner one. Each region must have one connected mesh
+  component per native boundary shell, with consistent winding and correct
+  signed volume. The union still needs one component per solid, so an empty
+  sealed cavity can still fail the whole-part check.
 - STEP, STL and BREP carry the union. The display record includes the union
   mesh and each colored region mesh. The exporter checks the union and
   each component separately. Curved interfaces are tessellated independently.
