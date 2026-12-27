@@ -42,6 +42,18 @@ defmodule Smith.SVGTest do
                     1.0e-5
   end
 
+  test "a stroke as wide as the diameter closes the center of a decimal circle" do
+    dot = ~s|<circle cx="20" cy="10" r="0.3" fill="none" stroke="red" stroke-width="0.6"/>|
+
+    for opts <- [[], [stroke_width: 0.6]] do
+      result = layout(dot, [bounds: :viewport, width: 20] ++ opts)
+      assert_in_delta result.report.area, 0.36 * :math.pi(), 1.0e-6
+    end
+
+    ring = layout(dot, bounds: :viewport, width: 20, stroke_width: 0.58)
+    assert_in_delta ring.report.area, (0.59 * 0.59 - 0.01 * 0.01) * :math.pi(), 1.0e-6
+  end
+
   test "open strokes become cutters, with predictable physical width" do
     {:ok, a} =
       asset(

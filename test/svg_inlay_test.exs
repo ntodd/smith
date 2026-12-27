@@ -174,6 +174,13 @@ defmodule Smith.SVGInlayTest do
     end
   end
 
+  test "diameter-wide stroke fully obscures its own fill without leaving a pinhole" do
+    dot = ~s|<circle cx="20" cy="10" r="0.3" fill="hidden" stroke="red" stroke-width="0.6"/>|
+    assert {:ok, p} = apply_art(block(), art(dot))
+    assert_in_delta volume(regions(p)["coral"]), 0.36 * :math.pi() * 0.6, 1.0e-6
+    assert_material(regions(p), "coral", 0, 0, 0.3)
+  end
+
   test "a straight pocket must stay inside a tapered side wall" do
     base =
       Smith.loft([
@@ -260,12 +267,22 @@ defmodule Smith.SVGInlayTest do
       assert_in_delta volume(regions(p)["coral"]), 2 * :math.pi() * 0.6, 1.0e-5
       assert_material(regions(p), "coral", if(x == 0, do: 1, else: -1), 3, 0.3)
 
-      assert {:ok, _} =
+      assert {:ok, files} =
                Smith.export(p, root,
                  name: "half#{x}",
                  formats: [:three_mf],
-                 angular_tolerance: 0.1
+                 on_bed: true,
+                 angular_tolerance: 0.04
                )
+
+      model = model_xml(files.three_mf)
+      [item] = one(model, "build").children
+      objects = children(one(model, "resources"), "object")
+      coral = Enum.find(objects, &(&1.attrs["name"] == "coral"))
+      mesh = read_mesh(one(coral, "mesh"), item.attrs["transform"])
+      assert_in_delta Mesh.inspect(mesh).volume, 2 * :math.pi() * 0.6, 0.001
+      seam = if x == 0, do: -10, else: 10
+      assert Enum.any?(mesh.vertices, &(abs(elem(&1, 0) - seam) < 1.0e-6))
     end
   end
 

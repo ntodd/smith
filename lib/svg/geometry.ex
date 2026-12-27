@@ -107,7 +107,9 @@ defmodule Smith.SVG.Geometry do
       not fill and width == 0 ->
         []
 
-      fill or width >= 2 * radius ->
+      # Endpoint-to-center conversion can round the radius slightly up.
+      # A diameter-wide stroke has no inner edge at native precision.
+      fill or radius - width / 2 <= 1.0e-7 ->
         [disk(center, radius + width / 2)]
 
       true ->
