@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add `Smith.Material` and `Smith.Part` for named, checked material regions,
+  colored previews, inspection reports and a single multipart 3MF per part.
+
 ## 0.4.0
 
 - Add immutable SVG assets and deferred artwork recipes, with fills, strokes,

@@ -3,15 +3,23 @@
 import { readFile, writeFile, access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { inflateSync } from 'node:zlib';
+import { hasContent } from './screenshot.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const manifest = JSON.parse(await readFile(`${root}output/models/current.json`, 'utf8'));
 if (process.argv[2]) {
   manifest.models = manifest.models.filter(model => model.name === process.argv[2] || model.name.startsWith(process.argv[2] + '-'));
   if (!manifest.models.length) throw new Error('No current model matches the requested name');
 }
+// Expand a printable part only for display. Keep the originating export ID
+// and part revision, and translate all its regions together in exploded views.
+let displayModels = manifest.models.flatMap(model => model.regions
+  ? model.regions.map((region, index) => ({
+      ...model, mesh: region.mesh, color: region.material.color,
+      label: `${model.name} · ${region.name} (${region.material.id})`, regionIndex: index
+    }))
+  : [model]);
 if (process.argv.includes('--explode')) {
-  manifest.models = manifest.models.map(model => {
+  displayModels = displayModels.map(model => {
     const offset = model.verification?.exploded_offset ?? [0, 0, 0];
     return {...model, mesh: {...model.mesh, vertices: model.mesh.vertices.map(p => p.map((v, i) => v + offset[i]))}};
   });
@@ -65,10 +73,10 @@ function communicate(message, response = true) {
   });
 }
 const colors = ['#48a9d1', '#efb65a', '#86bfa4'];
-const parts = manifest.models.map((model, ref) => ({
-  id: `/OCEx/${model.name}-${model.revision.slice(0,12)}-${model.export_id ?? "legacy"}`,
-  name: `${model.name} · ${model.revision.slice(0,12)}`, type: 'shapes', subtype: 'solid',
-  shape: {ref}, state: [1, 0], color: colors[ref % colors.length], alpha: 1,
+const parts = displayModels.map((model, ref) => ({
+  id: `/OCEx/${model.name}-${model.revision.slice(0,12)}-${model.export_id ?? "legacy"}${model.regionIndex == null ? "" : "-" + model.regionIndex}`,
+  name: `${model.label ?? model.name} · ${model.revision.slice(0,12)}`, type: 'shapes', subtype: 'solid',
+  shape: {ref}, state: [1, 0], color: model.color ?? colors[ref % colors.length], alpha: 1,
   loc: null, renderback: false, accuracy: null, bb: bounds(model.mesh.vertices)
 }));
 const config = await communicate('C:"config"');
@@ -76,42 +84,10 @@ Object.assign(config, {reset_camera: 'iso', ortho: true, axes: false, axes0: tru
   grid: [false, false, false], render_edges: false, _splash: false,
   states: Object.fromEntries(parts.map(p => [p.id, p.state]))});
 const payload = {type: 'data', count: parts.length, config,
-  data: {instances: manifest.models.map(m => instance(m.mesh)), shapes: {
+  data: {instances: displayModels.map(m => instance(m.mesh)), shapes: {
     version: 3, id: '/OCEx', name: `Smith · ${revision}`, loc: null, parts,
-    bb: bounds(manifest.models.flatMap(m => m.mesh.vertices))
+    bb: bounds(displayModels.flatMap(m => m.mesh.vertices))
   }}};
-// Browser screenshots can capture the cleared canvas before its first frame,
-// especially in a background tab. Reject blank frames rather than an old image.
-function hasColor(png) {
-  const chunks = [];
-  let width, height, channels;
-  for (let offset = 8; offset < png.length;) {
-    const size = png.readUInt32BE(offset), tag = png.toString('ascii', offset + 4, offset + 8);
-    const data = png.subarray(offset + 8, offset + 8 + size);
-    if (tag === 'IHDR') {
-      width = data.readUInt32BE(0); height = data.readUInt32BE(4);
-      if (data[8] !== 8 || ![2, 6].includes(data[9])) throw new Error('Unsupported screenshot PNG format');
-      channels = data[9] === 6 ? 4 : 3;
-    }
-    if (tag === 'IDAT') chunks.push(data);
-    offset += size + 12;
-  }
-  const pixels = inflateSync(Buffer.concat(chunks));
-  const stride = width * channels;
-  let previous = Buffer.alloc(stride), colored = 0;
-  const paeth = (a,b,c) => { const p=a+b-c, x=Math.abs(p-a), y=Math.abs(p-b), z=Math.abs(p-c); return x<=y && x<=z ? a : y<=z ? b : c; };
-  for (let y = 0; y < height; ++y) {
-    const start = y * (stride + 1), filter = pixels[start];
-    const row = Buffer.from(pixels.subarray(start + 1, start + 1 + stride));
-    for (let x = 0; x < stride; ++x) {
-      const left = x >= channels ? row[x-channels] : 0, above = previous[x], upperLeft = x >= channels ? previous[x-channels] : 0;
-      row[x] = (row[x] + [0, left, above, Math.floor((left+above)/2), paeth(left,above,upperLeft)][filter]) & 255;
-    }
-    for (let x = 0; x < stride; x += channels) if (Math.max(row[x],row[x+1],row[x+2])-Math.min(row[x],row[x+1],row[x+2]) > 20) colored++;
-    previous = row;
-  }
-  return colored > 1000;
-}
 await communicate(`D:${JSON.stringify(payload)}`, false);
 let screenshot;
 for (let attempt = 0; attempt < 12; ++attempt) {
@@ -122,7 +98,7 @@ for (let attempt = 0; attempt < 12; ++attempt) {
   for (let i = 0; i < 50; ++i) {
     try { await access(candidate); captured = true; break; } catch { await delay(200); }
   }
-  if (captured && hasColor(await readFile(candidate))) { screenshot = candidate; break; }
+  if (captured && hasContent(await readFile(candidate))) { screenshot = candidate; break; }
 }
 if (!screenshot) throw new Error('Shared viewer did not return a nonblank model screenshot');
 await writeFile(`${root}output/models/viewer-verification.json`, JSON.stringify({revision, screenshot, models: manifest.models.map(({name, revision, export_id, step}) => ({name, revision, export_id, step}))}, null, 2));

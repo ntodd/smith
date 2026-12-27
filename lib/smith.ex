@@ -1152,15 +1152,20 @@ defmodule Smith do
 
   @spec evaluate(
           Model.t()
+          | Smith.Part.t()
           | Smith.Assembly.t()
           | Smith.Sketch.t()
           | Smith.Path.t()
           | Smith.Text.t()
           | Smith.SVG.t()
         ) ::
-          {:ok, Result.t() | Smith.Assembly.Result.t()} | {:error, Error.t() | atom()}
+          {:ok, Result.t() | Smith.Part.Result.t() | Smith.Assembly.Result.t()}
+          | {:error, Error.t() | Smith.Part.failure()}
   @doc """
-  Builds native geometry from a model, sketch, or assembly recipe.
+  Builds native geometry from a model, sketch, part, or assembly recipe.
+
+  A `Smith.Part` evaluates to a `Smith.Part.Result` after validating material
+  definitions and pairwise overlap. See `Smith.Part.region/4` for failures.
 
   Returns `{:ok, %Smith.Result{}}` for models and sketches, or
   `{:ok, %Smith.Assembly.Result{}}` for assemblies. A bare sketch becomes
@@ -1191,6 +1196,8 @@ defmodule Smith do
       {:error, :invalid_recipe}
   """
   @doc group: "Evaluation and export"
+  def evaluate(%{__struct__: Smith.Part} = part), do: Smith.Part.evaluate(part)
+
   def evaluate(%{__struct__: Smith.Assembly} = assembly), do: Smith.Assembly.evaluate(assembly)
 
   def evaluate(%{__struct__: Smith.Sketch} = sketch), do: evaluate(new(:sketch, [sketch]))
@@ -1434,6 +1441,7 @@ defmodule Smith do
   snapshots and reports are always included. All bundles require printable
   solids and run mesh checks, even when only STEP is requested.
 
+  A `Smith.Part.Result` preserves its regions in a single 3MF.
   For an individual result, options and returned record fields are documented
   in `Smith.Export.write/3`. For an assembly, see the
   [assembly export options](assemblies.html#evaluation-and-export). Assembly
@@ -1448,7 +1456,11 @@ defmodule Smith do
       IO.puts(files.three_mf)
   """
   @doc group: "Evaluation and export"
-  @spec export(Result.t() | Smith.Assembly.Result.t(), String.t(), keyword()) ::
+  @spec export(
+          Result.t() | Smith.Part.Result.t() | Smith.Assembly.Result.t(),
+          String.t(),
+          keyword()
+        ) ::
           {:ok, map()} | {:error, term()}
   def export(%{__struct__: Smith.Assembly.Result} = result, root, opts),
     do: Smith.Assembly.Export.write(result, root, opts)

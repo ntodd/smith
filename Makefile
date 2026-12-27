@@ -41,4 +41,5 @@ models:
 	mix run scripts/svg-keychains.exs
 
 view: models
+	node --test scripts/screenshot.test.mjs
 	node scripts/view.mjs

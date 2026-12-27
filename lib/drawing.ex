@@ -37,6 +37,8 @@ defmodule Smith.Drawing do
           | Smith.Text.t()
           | Smith.SVG.t()
           | Smith.Path.t()
+          | Smith.Part.t()
+          | Smith.Part.Result.t()
           | Assembly.t()
           | Result.t()
           | Assembly.Result.t()
@@ -334,6 +336,8 @@ defmodule Smith.Drawing do
         else: {:error, :revision_mismatch}
     end
   end
+
+  defp result(%Smith.Part.Result{} = result), do: Smith.Geometry.result(result)
 
   defp result(%Assembly.Result{} = result) do
     with :ok <- Assembly.validate_result(result), do: {:ok, result}

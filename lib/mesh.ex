@@ -238,19 +238,80 @@ defmodule Smith.Mesh do
   print mesh checks before producing files.
   """
   @spec to_3mf(map()) :: binary()
-  def to_3mf(%{vertices: vertices, triangles: triangles}) do
+  def to_3mf(mesh) do
+    archive(
+      [~s(<object id="1" type="model">), mesh_xml(mesh), "</object>"],
+      ~s(<item objectid="1"/>)
+    )
+  end
+
+  # IDs span all resources. Material indices within resource 1 are zero-based.
+  # Only the build item moves. Every mesh stays in the part's original frame.
+  @doc false
+  def multipart_3mf(name, regions, placement) do
+    palette = regions |> Enum.map(& &1.material) |> Enum.uniq_by(& &1.id)
+    indices = palette |> Enum.with_index() |> Map.new(fn {m, i} -> {m.id, i} end)
+    bases = for m <- palette, do: ~s(<base name="#{escape(m.id)}" displaycolor="#{m.color}"/>)
+    numbered = Enum.with_index(regions, 2)
+
+    objects =
+      for {r, id} <- numbered do
+        [
+          ~s(<object id="#{id}" type="model" name="#{escape(r.name)}" pid="1" pindex="#{Map.fetch!(indices, r.material.id)}">),
+          mesh_xml(r.mesh),
+          "</object>"
+        ]
+      end
+
+    parent = length(regions) + 2
+    children = for {_, id} <- numbered, do: ~s(<component objectid="#{id}"/>)
+
+    resources = [
+      ~s(<basematerials id="1">),
+      bases,
+      "</basematerials>",
+      objects,
+      ~s(<object id="#{parent}" type="model" name="#{escape(name)}"><components>),
+      children,
+      "</components></object>"
+    ]
+
+    frame =
+      Smith.Assembly.Frame.placement(rotation: placement.rotation, position: placement.offset)
+
+    transform =
+      [frame.u, frame.v, frame.n, frame.origin]
+      |> Enum.flat_map(&Tuple.to_list/1)
+      |> Enum.join(" ")
+
+    archive(resources, ~s(<item objectid="#{parent}" transform="#{transform}"/>))
+  end
+
+  defp escape(text) do
+    text
+    |> String.replace("&", "&amp;")
+    |> String.replace("<", "&lt;")
+    |> String.replace(">", "&gt;")
+    |> String.replace(~s("), "&quot;")
+  end
+
+  defp mesh_xml(%{vertices: vertices, triangles: triangles}) do
     points = Enum.map(vertices, fn {x, y, z} -> ~s(<vertex x="#{x}" y="#{y}" z="#{z}"/>) end)
 
     facets =
       Enum.map(triangles, fn {a, b, c} -> ~s(<triangle v1="#{a}" v2="#{b}" v3="#{c}"/>) end)
 
+    ["<mesh><vertices>", points, "</vertices><triangles>", facets, "</triangles></mesh>"]
+  end
+
+  defp archive(resources, item) do
     model =
       IO.iodata_to_binary([
-        ~s(<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" type="model"><mesh><vertices>),
-        points,
-        "</vertices><triangles>",
-        facets,
-        "</triangles></mesh></object></resources><build><item objectid=\"1\"/></build></model>"
+        ~s(<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>),
+        resources,
+        "</resources><build>",
+        item,
+        "</build></model>"
       ])
 
     types =

@@ -73,7 +73,7 @@ a new validity check on the input shape.
 The print mesh is welded, serialized as binary STL, and read back. Smith then checks:
 
 - Every edge belongs to exactly two triangles, traversed in opposite directions.
-- The number of triangle components connected by shared edges equals the native solid count.
+- The number of triangle components connected by shared edges equals the native solid count for the whole part. Individual material regions use the boundary shell count described below.
 - Signed mesh volume differs from native volume by less than 0.5%.
 
 The STL round trip matters because STL stores coordinates as 32-bit floats.
@@ -86,6 +86,76 @@ This does not compare boundary distances or prove that every dimension
 survived exchange.
 
 Even STEP-only bundles run the mesh checks; this API is for printable solid models. For faces/edges or raw exchange use the lower-level `Smith.export/2` or OCEx operations. Mesh checks do not certify physical fit, printer calibration, supports, strength, or absence of arbitrary triangle self-intersections. Check design clearances and critical dimensions separately. A fully enclosed cavity can produce multiple disconnected boundary shells inside one solid; the current component-count check rejects that arrangement.
+
+## One part with multiple materials
+
+Use `Smith.Part` when several regions print together. The example cuts three
+shallow pockets into a marker and fills them flush with the top surface.
+Each material has a stable ID and a preview color. Reuse the same material
+in several regions to share one base material entry.
+
+```elixir
+alias Smith.{Material, Part}
+
+navy = Material.new(:navy, color: "#244365")
+mint = Material.new(:mint, color: "#39C3B0")
+gold = Material.new(:gold, color: "#F7AD38")
+coral = Material.new(:coral, color: "#F6695B")
+
+blank = Smith.Sketch.rounded_rectangle(54, 24, 6) |> Smith.extrude(4)
+dots = for x <- [-15, 0, 15], do: Smith.cylinder(5.5, 0.8, at: {x, 0, 3.2})
+[left, center, right] = dots
+
+marker =
+  Part.new(:marker, volume_tolerance: 1.0e-7)
+  |> Part.region(:body, Smith.cut_many(blank, dots), material: navy)
+  |> Part.region(:left, left, material: mint)
+  |> Part.region(:center, center, material: gold)
+  |> Part.region(:right, right, material: coral)
+
+{:ok, marked} = Smith.evaluate(marker)
+{:ok, bundle} = Smith.export(marked, "output", name: "marker", on_bed: true)
+IO.puts(bundle.three_mf)
+```
+
+<div class="smith-doc-preview" data-preview="exporting-material-marker" data-model="marked" data-label="Four materials in one flush marker">
+<p>Interactive preview available in HexDocs.</p>
+</div>
+
+The [3MF Core specification](https://github.com/3MFConsortium/spec_core/blob/master/3MF%20Core%20Specification.md)
+defines base materials and components. The file has one mesh object per
+named region, one parent object and one build item. The build item carries
+the entire rotation and translation, including bed centering. Disconnected
+islands can share a region. Material names and display colors travel with
+the geometry. Slicers may still assign every region to the first extruder.
+Check the mapping in your slicer before printing.
+
+- Smith fuses solids within a region before checking it against other regions.
+  Overlapping members of a compound contribute their volume only once.
+  Disconnected members remain separate islands of the same mesh.
+- `volume_tolerance` limits pairwise intersection between regions in mm³ and defaults to zero.
+  Touching faces are allowed. An overlap returns
+  `{:error, {:region_overlap, first, second, volume}}`. Tolerated overlap
+  stays in the component meshes. A gap is empty space. Compare the union
+  against the intended solid with `Smith.Inspection.compare/2` to find gaps.
+- `Smith.Inspection.run/2` measures the union and lists the regions with
+  their revisions and materials. The part revision also changes when
+  an assignment changes. `Smith.Render` and `Smith.Kino` use the region colors.
+  Section images show the union's outline without internal material boundaries.
+- For a fully embedded core, the surrounding region has both an outer
+  boundary and a closed inner one. Each region must have one connected mesh
+  component per native boundary shell, with consistent winding and correct
+  signed volume. The union still needs one component per solid, so an empty
+  sealed cavity can still fail the whole-part check.
+- STEP, STL and BREP carry the union. The display record includes the union
+  mesh and each colored region mesh. The exporter checks the union and
+  each component separately. Curved interfaces are tessellated independently.
+  Mesh checks do not certify exact coincidence of their triangles.
+  If a small round feature reports `{:region, name, :mesh_volume_mismatch}`,
+  try a finer mesh with `angular_tolerance: 0.1` in the export options.
+- Use an assembly when each member needs its own printable files. Material
+  parts are standalone export inputs. Existing geometry-only models and
+  assembly exports keep their original behavior.
 
 ## Assembly exports
 

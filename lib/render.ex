@@ -5,6 +5,7 @@ defmodule Smith.Render do
   Uses OCEx tessellation and an Elixir software depth buffer. It requires no
   browser, GPU, display server, Python, or Kino. Images are mesh observations,
   not metrology: use `Smith.Measure` and `Smith.Inspection` for BREP checks.
+  Material parts use their region colors and include the assignments in PNG metadata.
   Independent opaque layers support colored stage differences.
   """
   alias Smith.{Geometry, Plane, Measure}
@@ -39,7 +40,7 @@ defmodule Smith.Render do
     with {:ok, config} <- config(opts),
          {:ok, frame} <- Plane.frame(view_plane(config.view)),
          {:ok, clip} <- clip_frame(config.clip),
-         {:ok, layers} <- layers(source, config),
+         {:ok, {layers, identity}} <- scene(source, config),
          points =
            Enum.flat_map(layers, fn layer -> layer.mesh.vertices ++ List.flatten(layer.lines) end),
          true <- points != [] do
@@ -103,18 +104,19 @@ defmodule Smith.Render do
         end
 
       metadata =
-        JSON.encode!(%{
+        Map.merge(identity, %{
           revisions: Enum.map(layers, & &1.revision),
           view: Geometry.json(config.view),
           units: "mm",
           tolerance: config.tolerance,
           clip: Geometry.json(config.clip)
         })
+        |> JSON.encode!()
 
       png =
         <<137, 80, 78, 71, 13, 10, 26, 10>> <>
           chunk("IHDR", <<config.width::32, config.height::32, 8, 2, 0, 0, 0>>) <>
-          chunk("tEXt", "Smith" <> <<0>> <> metadata) <>
+          metadata_chunk(identity, metadata) <>
           chunk("IDAT", :zlib.compress(IO.iodata_to_binary(rows))) <> chunk("IEND", <<>>)
 
       {:ok, png}
@@ -123,6 +125,12 @@ defmodule Smith.Render do
       error -> error
     end
   end
+
+  # Region names can contain arbitrary UTF-8. PNG tEXt is Latin-1 only.
+  defp metadata_chunk(%{regions: _}, json),
+    do: chunk("iTXt", "Smith" <> <<0, 0, 0, 0, 0>> <> json)
+
+  defp metadata_chunk(_, json), do: chunk("tEXt", "Smith" <> <<0>> <> json)
 
   @doc "Writes a PNG after successful rendering. The parent directory must exist; returns `{:ok, path}` or a tagged error."
   @spec write(source(), String.t(), keyword()) :: {:ok, String.t()} | {:error, term()}
@@ -170,6 +178,20 @@ defmodule Smith.Render do
 
   defp color?({r, g, b}), do: Enum.all?([r, g, b], &(is_integer(&1) and &1 in 0..255))
   defp color?(_), do: false
+
+  defp scene({:ok, source}, config), do: scene(source, config)
+
+  defp scene(source, config)
+       when is_struct(source, Smith.Part) or is_struct(source, Smith.Part.Result) do
+    with {:ok, part} <- Geometry.result(source),
+         {:ok, layers} <- layers(Smith.Part.layers(part), config) do
+      {:ok, {layers, %{revision: part.revision, regions: Smith.Part.summary(part)}}}
+    end
+  end
+
+  defp scene(source, config) do
+    with {:ok, layers} <- layers(source, config), do: {:ok, {layers, %{}}}
+  end
 
   defp layers(source, config) do
     sources = if is_list(source), do: source, else: [{source, config.color}]

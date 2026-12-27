@@ -41,6 +41,14 @@ In an existing Mix project, add `{:smith, "~> 0.4.0"}` to `deps/0`. Smith requir
 
 The [HexDocs version of this README](https://hexdocs.pm/smith/readme.html) includes interactive previews below the examples. Drag to rotate, scroll to zoom, or open a preview fullscreen. GitHub shows still images.
 
+## Multimaterial parts
+
+Assign solids to named regions with `Smith.Part` and reuse `Smith.Material`
+values across regions. [Build a four-color marker](guides/exporting.md#one-part-with-multiple-materials)
+and export it as one multipart 3MF with a shared placement.
+
+![Three flush, colored inlays in a blue marker](guides/images/material-marker.png)
+
 ## Font-backed lettering
 
 Smith supports explicit TTF/OTF font snapshots, shaped text outlines, raised or

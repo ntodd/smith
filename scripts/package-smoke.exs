@@ -47,6 +47,19 @@ true = mesh.watertight and mesh.winding_consistent
 true = Enum.any?(entries, fn {name, xml} -> name == ~c"3D/3dmodel.model" and String.contains?(xml, "<triangle") end)
 IO.puts("Verified isolated archive: native geometry, STEP round trip, watertight STL, and 3MF")
 
+marker = Smith.Part.new(:marker)
+  |> Smith.Part.region(:base, Smith.box(10, 8, 2), material: Smith.Material.new(:white, color: "#FFFFFF"))
+  |> Smith.Part.region(:dot, Smith.cylinder(1, 1, at: {5, 4, 2}), material: Smith.Material.new(:ink, color: "#000000"))
+{:ok, marker} = Smith.evaluate(marker)
+{:ok, files} = Smith.export(marker, "output", name: "archive-marker", formats: [:three_mf],
+  on_bed: true, angular_tolerance: 0.1)
+{:ok, archive} = :zip.extract(File.read!(files.three_mf), [:memory])
+xml = Map.fetch!(Map.new(archive), ~c"3D/3dmodel.model")
+true = xml =~ "<basematerials" and xml =~ ~s(name="ink") and xml =~ "<components>"
+{:ok, preview} = Smith.Render.png(marker, view: :top, width: 96, height: 96)
+true = preview =~ "#FFFFFF" and preview =~ "#000000"
+IO.puts("Verified archive-installed materials, multipart 3MF and colored preview without Kino")
+
 alias Smith.{Path, Plane, Selector, Sketch}
 path = Path.new([Smith.line({0, 0, 0}, {0, 0, 10})])
 models = [

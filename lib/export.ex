@@ -15,13 +15,21 @@ defmodule Smith.Export do
 
   See `write/3` for all options and returned fields, `mesh/3` for the
   precise checks, and the [exporting guide](exporting.html) for examples.
-  Assembly exports go through `Smith.export/3`; this module's writers
-  accept individual `Smith.Result` values.
+  Assembly exports go through `Smith.export/3`. This module's writers
+  accept individual `Smith.Result` and `Smith.Part.Result` values.
   """
-  alias Smith.{Mesh, Result}
+  alias Smith.{Mesh, Result, Part, Geometry}
+  @type source :: Result.t() | Part.Result.t()
 
   @doc """
-  Writes a checked export bundle for one evaluated `Smith.Result`.
+  Writes a checked export bundle for an evaluated `Smith.Result` or `Smith.Part.Result`.
+
+  A material part gets one multipart 3MF with named regions, one base
+  material per material ID and a shared build transform. Each region is
+  mesh-checked separately against the boundary shells of its solids, so
+  an internal material can occupy a closed pocket. STEP, STL, BREP and the
+  top-level display mesh use the union. The record adds `:regions` with colored display meshes,
+  and verification includes each region's mesh checks and material.
 
   `root` is an output directory, created as needed. Returns
   `{:ok, record}` after writing files and updating `current.json`.
@@ -77,8 +85,9 @@ defmodule Smith.Export do
   previous manifest and earlier export directories. Run writers to one
   root sequentially.
   """
-  @spec write(Result.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
-  def write(%Result{} = result, root, opts) when is_binary(root) do
+  @spec write(source(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
+  def write(result, root, opts)
+      when is_binary(root) and (is_struct(result, Result) or is_struct(result, Part.Result)) do
     with {:ok, record} <- write_files(result, root, opts),
          {:ok, :ok} <- publish(record, root),
          do: {:ok, record}
@@ -90,7 +99,8 @@ defmodule Smith.Export do
   Writes several part bundles and publishes their records together.
 
   `entries` is a nonempty list of `{result, options}` pairs. Each result
-  is a `Smith.Result`; options follow `write/3`. Names must be distinct.
+  is a `Smith.Result` or `Smith.Part.Result`. Options follow `write/3`.
+  Names must be distinct.
   Returns `{:ok, records}` in input order.
 
   Invalid batch options return `:invalid_options`. A part write failure
@@ -98,7 +108,7 @@ defmodule Smith.Export do
   until every bundle passes, although completed unpublished files may
   remain. This groups exports without creating a named assembly or ZIP.
   """
-  @spec write_many([{Result.t(), keyword()}], String.t()) :: {:ok, [map()]} | {:error, term()}
+  @spec write_many([{source(), keyword()}], String.t()) :: {:ok, [map()]} | {:error, term()}
   def write_many(entries, root) when is_list(entries) and is_binary(root) do
     with {:ok, records} <- stage_many(entries, root),
          {:ok, :ok} <- publish(records, root),
@@ -128,7 +138,7 @@ defmodule Smith.Export do
   defp write_files(result, root, opts) do
     with :ok <- options(opts),
          {:ok, brep} <- OCEx.to_brep(result.shape),
-         :ok <- ensure(revision(brep) == result.revision, :revision_mismatch),
+         :ok <- validate(result, brep),
          {:ok, metadata} <- metadata(Keyword.get(opts, :metadata, %{})),
          {:ok, printable, placement} <- place(result.shape, opts),
          {:ok, print} <-
@@ -138,12 +148,8 @@ defmodule Smith.Export do
              Keyword.get(opts, :angular_tolerance, 0.5)
            ),
          :ok <- check_bed(print, opts),
-         {:ok, display} <-
-           OCEx.translate(
-             if(opts[:display_orientation] == :installed, do: result.shape, else: printable),
-             Keyword.get(opts, :display_offset, {0, 0, 0})
-           ),
-         {:ok, display_mesh} <- OCEx.mesh(display, 0.03),
+         {:ok, regions} <- regions(result, placement, opts),
+         {:ok, display_mesh} <- display_mesh(result.shape, printable, opts),
          {:ok, volume} <- OCEx.volume(result.shape) do
       export_id = :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower)
       directory = Path.join([root, opts[:name], result.revision, export_id])
@@ -157,7 +163,7 @@ defmodule Smith.Export do
              verified_step(result.shape, step, Keyword.get(opts, :step_tolerance, 1.0e-6)),
            :ok <- File.write(Path.join(directory, "model.brep"), brep),
            :ok <- write_optional(stl, fn -> print.stl end),
-           :ok <- write_optional(three_mf, fn -> Mesh.to_3mf(print.mesh) end) do
+           :ok <- write_optional(three_mf, fn -> three_mf(result, print, regions, placement) end) do
         record = %{
           name: opts[:name],
           revision: result.revision,
@@ -176,12 +182,80 @@ defmodule Smith.Export do
             })
         }
 
+        record = add_regions(record, result, regions)
+
         with :ok <- File.write(Path.join(directory, "model.json"), encode(record)),
              :ok <-
                File.write(Path.join(directory, "verification.json"), encode(record.verification)),
              do: {:ok, record}
       end
     end
+  end
+
+  defp validate(%Part.Result{} = result, brep), do: Part.validate(result, brep)
+
+  defp validate(result, brep),
+    do: ensure(Geometry.hash(brep) == result.revision, :revision_mismatch)
+
+  defp display_mesh(installed, printable, opts) do
+    source = if opts[:display_orientation] == :installed, do: installed, else: printable
+
+    with {:ok, display} <- OCEx.translate(source, Keyword.get(opts, :display_offset, {0, 0, 0})),
+         do: OCEx.mesh(display, 0.03)
+  end
+
+  defp regions(%Result{}, _, _), do: {:ok, []}
+
+  defp regions(part, placement, opts) do
+    Geometry.collect(part.regions, fn r ->
+      shape = r.result.shape
+
+      with {:ok, print} <-
+             checked_mesh(
+               shape,
+               Keyword.get(opts, :tolerance, 0.03),
+               Keyword.get(opts, :angular_tolerance, 0.5),
+               :region
+             ),
+           {:ok, rotated} <- rotate(shape, placement.rotation),
+           {:ok, placed} <- OCEx.translate(rotated, placement.offset),
+           {:ok, display} <- display_mesh(shape, placed, opts) do
+        {:ok,
+         %{
+           name: r.name,
+           material: Map.from_struct(r.material),
+           revision: r.result.revision,
+           mesh: print.mesh,
+           checks: print.checks,
+           display: display
+         }}
+      else
+        {:error, reason} -> {:error, {:region, r.name, reason}}
+      end
+    end)
+  end
+
+  defp three_mf(%Result{}, print, _, _), do: Mesh.to_3mf(print.mesh)
+
+  defp three_mf(part, _, regions, placement),
+    do: Mesh.multipart_3mf(part.name, regions, placement)
+
+  defp add_regions(record, _, []), do: record
+
+  defp add_regions(record, part, regions) do
+    checks = Enum.map(regions, &Map.drop(&1, [:mesh, :display]))
+
+    previews =
+      Enum.map(regions, fn r -> Map.drop(%{r | mesh: r.display}, [:checks, :display]) end)
+
+    verification =
+      Map.merge(record.verification, %{
+        regions: checks,
+        part: part.name,
+        volume_tolerance: part.volume_tolerance
+      })
+
+    Map.put(%{record | verification: verification}, :regions, previews)
   end
 
   @doc """
@@ -222,8 +296,13 @@ defmodule Smith.Export do
   """
   @spec mesh(OCEx.Shape.t(), number(), number()) :: {:ok, map()} | {:error, term()}
   def mesh(shape, tolerance \\ 0.03, angular_tolerance \\ 0.5) do
+    checked_mesh(shape, tolerance, angular_tolerance, :whole)
+  end
+
+  defp checked_mesh(shape, tolerance, angular_tolerance, kind) do
     with {:ok, solids} <- OCEx.solids(shape),
          :ok <- ensure(solids != [], :no_solids),
+         {:ok, components} <- component_count(solids, kind),
          {:ok, volume} <- OCEx.volume(shape),
          :ok <- ensure(volume > 0, :non_positive_volume),
          {:ok, raw} <- OCEx.mesh(shape, tolerance, angular_tolerance) do
@@ -235,7 +314,7 @@ defmodule Smith.Export do
       with :ok <-
              ensure(
                checks.watertight and checks.winding_consistent and
-                 checks.components == length(solids),
+                 checks.components == components,
                :invalid_print_mesh
              ),
            :ok <- ensure(error < 0.005, :mesh_volume_mismatch) do
@@ -252,6 +331,15 @@ defmodule Smith.Export do
          }}
       end
     end
+  end
+
+  defp component_count(solids, :whole), do: {:ok, length(solids)}
+
+  # Each closed interior pocket adds one disconnected boundary to its solid.
+  # Count only shells belonging to solids, never loose surfaces.
+  defp component_count(solids, :region) do
+    with {:ok, groups} <- Geometry.collect(solids, &OCEx.shells/1),
+         do: {:ok, Enum.sum(Enum.map(groups, &length/1))}
   end
 
   @doc """
@@ -360,7 +448,7 @@ defmodule Smith.Export do
     valid =
       entries != [] and
         Enum.all?(entries, fn
-          {%Result{}, opts} -> options(opts) == :ok
+          {r, opts} when is_struct(r, Result) or is_struct(r, Part.Result) -> options(opts) == :ok
           _ -> false
         end)
 
@@ -488,7 +576,6 @@ defmodule Smith.Export do
   defp rotate(_, _), do: {:error, :invalid_options}
   defp ensure(true, _), do: :ok
   defp ensure(false, reason), do: {:error, reason}
-  defp revision(brep), do: :crypto.hash(:sha256, brep) |> Base.encode16(case: :lower)
 
   defp current_manifest(path) do
     case File.read(path) do

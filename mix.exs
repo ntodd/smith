@@ -89,7 +89,15 @@ defmodule Smith.MixProject do
           Reference: ~r/(guides\/(agent-modeling|errors-and-limits)|skills\/|CHANGELOG|LICENSE)/
         ],
         groups_for_modules: [
-          Modeling: [Smith, Smith.Model, Smith.Result, Smith.Error],
+          Modeling: [
+            Smith,
+            Smith.Model,
+            Smith.Result,
+            Smith.Error,
+            Smith.Material,
+            Smith.Part,
+            Smith.Part.Result
+          ],
           Sketches: [
             Smith.Plane,
             Smith.Sketch,
