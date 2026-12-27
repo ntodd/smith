@@ -70,60 +70,13 @@ Default alignment preserves the document origin. Use `:min`, `:center`, `:max`,
 or `:origin` for each axis, `at: {x,y}` for the anchor and `on:` for the plane.
 Scalar extrusion follows the plane's normal.
 
-## Engraved and raised volleyball tags
-
-```elixir
-base = Sketch.slot(80, 24)
-  |> Sketch.cut(Sketch.circle(2, at: {-34, 0}))
-  |> Smith.extrude(3)
-{:ok, font} = Font.load(Path.join(:code.priv_dir(:smith), "fonts/Graduate-Regular.ttf"))
-text = Text.new("ALEX", font: font, size: 10, align: {:center, :center},
-  at: {10, 0}, on: Plane.xy(z: 2.8))
-{:ok, text} = Text.fit(text, {38, 15}, margin: 1, min_size: 5)
-base = Smith.fuse(base, Smith.extrude(text, 1))
-engraving = SVG.new(artwork, width: 18, align: {:center, :center},
-  at: {-20, 0}, on: Plane.xy(z: 3))
-raised = SVG.new(artwork, width: 18, align: {:center, :center},
-  at: {-20, 0}, on: Plane.xy(z: 2.8))
-engraved_tag = Smith.cut(base, Smith.extrude(engraving, -0.6))
-raised_tag = Smith.fuse(base, Smith.extrude(raised, 0.8))
-{:ok, engraved_result} = Smith.evaluate(engraved_tag)
-{:ok, raised_result} = Smith.evaluate(raised_tag)
-{:ok, files} = Smith.export(engraved_result, "output/svg-keychains", name: "engraved", on_bed: true)
-```
-
-<div class="smith-doc-preview" data-preview="svg-keychain" data-model="engraved_result" data-label="SVG volleyball and personalized name">
-<p>Interactive preview of the engraved volleyball keychain.</p>
-</div>
-
-Both versions should remain one printable solid. Raised artwork overlaps the
-base by 0.2 mm. The engraving leaves 2.4 mm of base beneath it. Region count,
-width and height are not printer-resolution or minimum-wall guarantees.
-
-The bundled MIT-licensed original is stroked. `volleyball-outlined.svg` contains
-filled outlines of the same motif, generated with 0.001 mm sampling. Tests
-compare their symmetric difference against boundary length times that tolerance.
-User artwork and team assets belong in private consumer projects.
-
-## Reuse centerlines
-
-`SVG.paths/1` returns positioned wire models with element IDs and closed/open
-metadata. Open paths also expose a `Smith.Path` for the existing sweep API;
-closed loops expose `path: nil` because Smith sweeps require open paths.
-
-```elixir
-{:ok, line_asset} = SVG.from_binary("<svg viewBox='0 0 20 20'><path fill='none' stroke='black' d='M0 0H20'/></svg>")
-{:ok, [%{path: spine}]} = SVG.paths(SVG.new(line_asset, width: 20))
-swept = Smith.Sketch.circle(0.3, on: Plane.yz()) |> Smith.sweep(spine)
-{:ok, swept_result} = Smith.evaluate(swept)
-```
-
 ## Flush multicolor inlays
 
 `SVG.inlay/3` cuts pockets and fills them with the visible paint from a
 positioned SVG. The result is one evaluated `Smith.Part.Result`. In this
 64 × 40 mm badge, the ridge covers the sun, the snow covers the peaks, and
-the navy stripe exposes the original tile. The face stays flat.
+the navy stripe across the left slope exposes the original tile. The stripe
+is intentional. Remove the path with `fill="navy"` for a solid teal slope.
 
 ```elixir
 alias Smith.{Material, Plane, SVG}
@@ -198,10 +151,27 @@ printing. Each call clips to the planar faces of that half, respecting holes.
 For a face already on Z = 0 with solid material above, use `Plane.xy()` and
 the default positive direction. Leave out the print rotation in that case.
 
+### Checking your artwork
+
 A plane that misses the face or points the cut outward gives
-`:no_inlay_surface`. A pocket reaching the far side, including a hidden
-recess, gives `:inlay_breakthrough`. The depth check probes an extra
-0.0001 mm. Allow enough backing for your print process.
+`:no_inlay_surface`. Straight pockets must stay inside the solid. Reaching
+a hidden recess, crossing the back or exiting through a tapered side wall
+gives `:inlay_breakthrough`. The depth check probes an extra 0.0001 mm.
+Allow enough backing for your print process.
+
+A successful inlay can still fail mesh validation. For example, two square
+patches touching only at one corner leave four surfaces meeting along an
+edge of the pocket. Export can return
+`{:error, {:region, "white", :invalid_print_mesh}}` even when the white
+base printed fine by itself. Separate the patches with a real gap or join
+them with a bridge that has positive width. Smith preserves the artwork
+and leaves that choice to you.
+
+`bounds: :viewport` sizes and aligns the drawing. Paint beyond the viewBox
+can still reach a larger face. Trim it in the source when you want a crop.
+Circular primitives that stay circular use exact disks and rings. Other
+curved strokes are sampled, so nearly coincident boundaries can leave thin
+islands. Use filled outlines with shared edges where exact contact matters.
 
 Each material pair is checked for overlapping volume. The default tolerance
 is zero. Use `volume_tolerance: 0.001` for up to 0.001 mm³ of numerical noise
@@ -213,13 +183,61 @@ reproduce the base, check both differences for each part.
 true = delta.added_mm3 <= 0.001 and delta.removed_mm3 <= 0.001
 ```
 
+## Engraved and raised volleyball tags
+
+```elixir
+base = Sketch.slot(80, 24)
+  |> Sketch.cut(Sketch.circle(2, at: {-34, 0}))
+  |> Smith.extrude(3)
+{:ok, font} = Font.load(Path.join(:code.priv_dir(:smith), "fonts/Graduate-Regular.ttf"))
+text = Text.new("ALEX", font: font, size: 10, align: {:center, :center},
+  at: {10, 0}, on: Plane.xy(z: 2.8))
+{:ok, text} = Text.fit(text, {38, 15}, margin: 1, min_size: 5)
+base = Smith.fuse(base, Smith.extrude(text, 1))
+engraving = SVG.new(artwork, width: 18, align: {:center, :center},
+  at: {-20, 0}, on: Plane.xy(z: 3))
+raised = SVG.new(artwork, width: 18, align: {:center, :center},
+  at: {-20, 0}, on: Plane.xy(z: 2.8))
+engraved_tag = Smith.cut(base, Smith.extrude(engraving, -0.6))
+raised_tag = Smith.fuse(base, Smith.extrude(raised, 0.8))
+{:ok, engraved_result} = Smith.evaluate(engraved_tag)
+{:ok, raised_result} = Smith.evaluate(raised_tag)
+{:ok, files} = Smith.export(engraved_result, "output/svg-keychains", name: "engraved", on_bed: true)
+```
+
+<div class="smith-doc-preview" data-preview="svg-keychain" data-model="engraved_result" data-label="SVG volleyball and personalized name">
+<p>Interactive preview of the engraved volleyball keychain.</p>
+</div>
+
+Both versions should remain one printable solid. Raised artwork overlaps the
+base by 0.2 mm. The engraving leaves 2.4 mm of base beneath it. Region count,
+width and height are not printer-resolution or minimum-wall guarantees.
+
+The bundled MIT-licensed original is stroked. `volleyball-outlined.svg` contains
+filled outlines of the same motif, generated with 0.001 mm sampling. Tests
+compare their symmetric difference against boundary length times that tolerance.
+User artwork and team assets belong in private consumer projects.
+
+## Reuse centerlines
+
+`SVG.paths/1` returns positioned wire models with element IDs and closed/open
+metadata. Open paths also expose a `Smith.Path` for the existing sweep API;
+closed loops expose `path: nil` because Smith sweeps require open paths.
+
+```elixir
+{:ok, line_asset} = SVG.from_binary("<svg viewBox='0 0 20 20'><path fill='none' stroke='black' d='M0 0H20'/></svg>")
+{:ok, [%{path: spine}]} = SVG.paths(SVG.new(line_asset, width: 20))
+swept = Smith.Sketch.circle(0.3, on: Plane.yz()) |> Smith.sweep(spine)
+{:ok, swept_result} = Smith.evaluate(swept)
+```
+
 ## Supported content and failures
 
 Paths support absolute/relative M/L/H/V/C/S/Q/T/A/Z, implicit repetition,
 compact arc flags, and SVG's implicit closure for fills. Quadratic/cubic curves
-and elliptical arcs remain native curves. Native stroke expansion samples curved
-centerlines using `tolerance: 0.01` in final mm; straight edges and round caps are
-analytic. `SVG.outline_svg/2` exports sampled filled boundaries for reuse.
+and elliptical arcs remain native curves. Native stroke expansion samples general curves
+using `tolerance: 0.01` in final mm. Straight edges, round caps and circular
+primitives that stay circular are analytic. `SVG.outline_svg/2` exports sampled filled boundaries for reuse.
 
 Basic shapes, rounded rectangles, nested group transforms, local `<use>`
 references, inline styles and inherited presentation attributes are supported.

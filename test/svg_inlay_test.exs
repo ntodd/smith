@@ -1,6 +1,7 @@
 defmodule Smith.SVGInlayTest do
   use ExUnit.Case, async: true
-  alias Smith.{Inspection, Material, Plane, SVG}
+  alias Smith.{Inspection, Material, Mesh, Plane, SVG}
+  import Smith.Test.ThreeMF
 
   @white Material.new(:white, color: "#FFFFFF")
   @blue Material.new(:navy, color: "#01355A")
@@ -96,16 +97,93 @@ defmodule Smith.SVGInlayTest do
       assert {:ok, bundle} =
                Smith.export(part, root, name: to_string(name), on_bed: true, formats: [:three_mf])
 
-      assert {:ok, files} = :zip.extract(File.read!(bundle.three_mf), [:memory])
-      xml = Map.fetch!(Map.new(files), ~c"3D/3dmodel.model")
-      assert length(Regex.scan(~r/<item /, xml)) == 1
-      assert length(Regex.scan(~r/<component /, xml)) == 4
-      for id <- ~w(white navy coral gold), do: assert(xml =~ ~s(<base name="#{id}"))
+      model = model_xml(bundle.three_mf)
+      [item] = one(model, "build").children
+      resources = one(model, "resources")
+      objects = Map.new(children(resources, "object"), &{&1.attrs["id"], &1})
+      parent = Map.fetch!(objects, item.attrs["objectid"])
+      colors = one(resources, "basematerials")
 
-      for %{mesh: mesh} <- bundle.regions do
-        assert_in_delta Enum.min(Enum.map(mesh.vertices, &elem(&1, 2))), 0, 1.0e-6
-      end
+      names =
+        for component <- one(parent, "components").children do
+          refute component.attrs["transform"]
+          object = Map.fetch!(objects, component.attrs["objectid"])
+          id = object.attrs["name"]
+          assert object.attrs["pid"] == colors.attrs["id"]
+
+          assert Enum.fetch!(colors.children, String.to_integer(object.attrs["pindex"])).attrs[
+                   "name"
+                 ] == id
+
+          mesh = read_mesh(one(object, "mesh"), item.attrs["transform"])
+          checks = Mesh.inspect(mesh)
+          assert checks.watertight and checks.winding_consistent
+          assert_in_delta checks.volume, volume(Map.fetch!(results, id)), 0.001
+          {low, high} = Enum.min_max(Enum.map(mesh.vertices, &elem(&1, 2)))
+          assert_in_delta low, 0, 1.0e-6
+          assert_in_delta high, if(id == "white", do: 2.0, else: 0.6), 1.0e-6
+          id
+        end
+
+      assert Enum.sort(names) == ~w(coral gold navy white)
     end
+  end
+
+  @tag :tmp_dir
+  test "corner-only contact is not a printable edge, a real gap exports", %{tmp_dir: root} do
+    patches = fn x ->
+      art("""
+      <rect x="16" y="6" width="4" height="4" fill="blue"/>
+      <rect x="#{x}" y="10" width="4" height="4" fill="blue"/>
+      """)
+    end
+
+    assert {:ok, touching} = apply_art(block(), patches.(20))
+
+    assert {:error, {:region, "white", :invalid_print_mesh}} =
+             Smith.export(touching, root, name: "corner", formats: [:three_mf])
+
+    assert {:ok, spaced} = apply_art(block(), patches.(21))
+    assert {:ok, _} = Smith.export(spaced, root, name: "gap", formats: [:three_mf])
+  end
+
+  @tag :tmp_dir
+  test "opaque paint can consume the entire face above an unmapped layer", %{tmp_dir: root} do
+    svg = art(dot() <> ~s(<rect width="40" height="20" fill="red"/>))
+    assert {:ok, p} = apply_art(block(), svg, materials: %{"red" => @red})
+    assert map_size(regions(p)) == 2
+    assert_in_delta volume(regions(p)["coral"]), 480, 1.0e-6
+    assert {:ok, _} = Smith.export(p, root, name: "covered", formats: [:three_mf])
+  end
+
+  @tag :tmp_dir
+  test "coincident circle fill and stroke leave a single disk, with no slivers", %{tmp_dir: root} do
+    markup = """
+    <circle cx="20" cy="10" r="8" fill="blue"/>
+    <circle cx="20" cy="10" r="7" fill="none" stroke="red" stroke-width="2"/>
+    """
+
+    for {name, k, options} <- [{"source", 1, []}, {"override", 0.5, [width: 20, stroke_width: 1]}] do
+      assert {:ok, p} = apply_art(block(), art(markup, options))
+      assert {:ok, [_]} = OCEx.solids(regions(p)["navy"].shape)
+      assert_in_delta volume(regions(p)["navy"]), 36 * :math.pi() * k * k * 0.6, 1.0e-5
+      assert_in_delta volume(regions(p)["coral"]), 28 * :math.pi() * k * k * 0.6, 1.0e-5
+
+      assert {:ok, _} =
+               Smith.export(p, root, name: name, formats: [:three_mf], angular_tolerance: 0.1)
+    end
+  end
+
+  test "a straight pocket must stay inside a tapered side wall" do
+    base =
+      Smith.loft([
+        Smith.Sketch.rectangle(40, 20),
+        Smith.Sketch.rectangle(30, 10, on: Plane.xy(z: 5))
+      ])
+
+    svg = art(~s(<rect width="40" height="20" fill="red"/>))
+    assert {:error, :inlay_breakthrough} = apply_art(base, svg)
+    assert {:ok, _} = apply_art(base, art(dot()))
   end
 
   test "alternating paints retain document order, even with a reordered selection" do
@@ -164,7 +242,8 @@ defmodule Smith.SVGInlayTest do
              apply_art(block(), bad)
   end
 
-  test "a transformed circle crosses a seam at the same scale on both parts" do
+  @tag :tmp_dir
+  test "a transformed circle crosses a seam at the same scale on both parts", %{tmp_dir: root} do
     svg =
       art(
         """
@@ -180,6 +259,13 @@ defmodule Smith.SVGInlayTest do
       assert {:ok, p} = apply_art(half, svg, volume_tolerance: 0)
       assert_in_delta volume(regions(p)["coral"]), 2 * :math.pi() * 0.6, 1.0e-5
       assert_material(regions(p), "coral", if(x == 0, do: 1, else: -1), 3, 0.3)
+
+      assert {:ok, _} =
+               Smith.export(p, root,
+                 name: "half#{x}",
+                 formats: [:three_mf],
+                 angular_tolerance: 0.1
+               )
     end
   end
 
@@ -233,6 +319,12 @@ defmodule Smith.SVGInlayTest do
     assert {:ok, q} = apply_art(block(), art(dot(), at: {70, 0}), materials: %{})
     assert_in_delta volume(q), 1600, 1.0e-6
     assert Map.keys(regions(q)) == ["white"]
+  end
+
+  test "rejects a single material or enumerable struct supplied instead of a paint map" do
+    for palette <- [@blue, MapSet.new([{"blue", @blue}])] do
+      assert {:error, :invalid_options} = apply_art(block(), art(dot()), materials: palette)
+    end
   end
 
   test "rejects invalid options, stale snapshots, material conflicts and invalid artwork" do

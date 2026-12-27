@@ -20,6 +20,28 @@ defmodule Smith.SVGTest do
     assert_in_delta l.report.area, 400, 1.0e-5
   end
 
+  test "circle primitives keep exact disk and ring areas after scaling and reflection" do
+    circle = ~s|<circle cx="10" cy="10" r="8" stroke="red" stroke-width="2"/>|
+
+    for {mode, area} <- [fill: 16, strokes: 8, painted: 20.25] do
+      shape = layout(circle, bounds: :viewport, width: 10, mode: mode)
+      assert_in_delta shape.report.area, area * :math.pi(), 1.0e-6
+    end
+
+    wide =
+      ~s|<ellipse transform="scale(-1 1)" rx="2" ry="2" fill="none" stroke="red" stroke-width="5"/>|
+
+    assert_in_delta layout(wide, bounds: :viewport, width: 20).report.area,
+                    20.25 * :math.pi(),
+                    1.0e-6
+
+    stretched = ~s|<circle transform="scale(2 1)" r="2"/>|
+
+    assert_in_delta layout(stretched, bounds: :viewport, width: 20).report.area,
+                    8 * :math.pi(),
+                    1.0e-5
+  end
+
   test "open strokes become cutters, with predictable physical width" do
     {:ok, a} =
       asset(

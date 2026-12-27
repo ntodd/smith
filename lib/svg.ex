@@ -17,12 +17,13 @@ defmodule Smith.SVG do
 
   Supported: paths (all commands), basic shapes, groups, local use references,
   affine transforms, viewBox, physical units, inherited presentation attributes
-  and inline styles. Fill curves remain native curves; stroke centerlines are
-  sampled with an explicit final-mm tolerance. Fill rules retain holes,
+  and inline styles. Fill curves remain native curves. Circular primitives
+  that stay circular use exact stroke boundaries. General curved strokes
+  are sampled with a final-mm tolerance. Fill rules retain holes,
   self-intersections and disconnected islands.
 
-  Painted mode unions selected fill and stroke regions. Paint colors are
-  metadata, not Boolean operations or material assignments. No scripts, DTDs,
+  Ordinary layout unions selected fills and strokes. Only `inlay/3` assigns
+  paint to material regions. No scripts, DTDs,
   external resources, stylesheets, raster tracing, masks, filters, gradients,
   dashes or partial opacity are rendered. Unsupported visible content returns
   an element-specific error. Convert embedded text to paths or use `Smith.Text`.
@@ -151,9 +152,13 @@ defmodule Smith.SVG do
   Returns `{:error, {:unmapped_paint, element, kind, paint}}` for an unmapped
   visible fill or stroke on this part. The element is its ID or zero-based
   index. A mismatched plane or direction returns `:no_inlay_surface`.
-  A cut reaching the other side or leaving less than 0.0001 mm backing
-  returns `:inlay_breakthrough`. Invalid settings return `:invalid_options`.
-  SVG, material, model and kernel errors propagate.
+  A cut leaving the solid through a side or the back, or leaving less than
+  0.0001 mm backing, returns `:inlay_breakthrough`. Invalid settings return
+  `:invalid_options`. SVG, material, model and kernel errors propagate.
+
+  Mesh checks happen at export. Artwork touching only at a corner can cause
+  `{:region, name, :invalid_print_mesh}` even on the base region. Leave a
+  gap or join such islands with a bridge of positive width.
 
   See the [inlay example](svg.html#flush-multicolor-inlays).
   """

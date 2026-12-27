@@ -96,14 +96,15 @@ defmodule Smith.SVG.Inlay do
     depth = opts[:depth]
     direction = Keyword.get(opts, :direction, :positive)
     tolerance = Keyword.get(opts, :volume_tolerance, 0)
+    mapping = opts[:materials]
 
     unless is_number(depth) and depth > 1.0e-7 and direction in [:positive, :negative] and
-             is_number(tolerance) and tolerance >= 0 and is_map(opts[:materials]) and
-             Keyword.has_key?(opts, :name),
+             is_number(tolerance) and tolerance >= 0 and is_map(mapping) and
+             not is_struct(mapping) and Keyword.has_key?(opts, :name),
            do: fail(:invalid_options)
 
     background = Part.normalize_material(opts[:base_material]) |> G.unwrap()
-    palette = palette(opts[:materials], background)
+    palette = palette(mapping, background)
     {depth, direction, tolerance, background, palette}
   end
 
