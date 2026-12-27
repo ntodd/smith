@@ -12,6 +12,9 @@ defmodule Smith.MeshTest do
 
     assert_in_delta volume, 24, 1.0e-8
 
+    reversed = for {a, b, c} <- mesh.triangles, do: {a, c, b}
+    assert_in_delta Smith.Mesh.inspect(%{mesh | triangles: reversed}).volume, -24, 1.0e-8
+
     assert Smith.Mesh.from_stl(Smith.Mesh.to_stl(mesh)) |> Smith.Mesh.inspect() ==
              Smith.Mesh.inspect(mesh)
 

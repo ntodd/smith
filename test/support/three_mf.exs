@@ -22,7 +22,12 @@ defmodule Smith.Test.ThreeMF do
     target = String.replace_prefix(link.attrs["Target"], "/", "")
     refute Enum.any?(String.split(target, "/"), &(&1 in ["", ".", ".."]))
     assert content_type(types, target) == "application/vnd.ms-package.3dmanufacturing-3dmodel+xml"
-    xml(files, target, "model", "http://schemas.microsoft.com/3dmanufacturing/core/2015/02")
+
+    model =
+      xml(files, target, "model", "http://schemas.microsoft.com/3dmanufacturing/core/2015/02")
+
+    assert Enum.map(model.children, & &1.name) == ["resources", "build"]
+    model
   end
 
   defp content_type(types, name) do
@@ -65,15 +70,18 @@ defmodule Smith.Test.ThreeMF do
 
   def read_mesh(mesh, transform \\ "1 0 0 0 1 0 0 0 1 0 0 0") do
     [a, b, c, d, e, f, g, h, i, j, k, l] = numbers(transform)
+    [%{name: "vertices"} = points, %{name: "triangles"} = facets] = mesh.children
 
     vertices =
-      for v <- one(mesh, "vertices").children do
+      for v <- points.children do
+        assert v.name == "vertex"
         [x, y, z] = for key <- ~w(x y z), do: coordinate(v.attrs[key])
         {a * x + d * y + g * z + j, b * x + e * y + h * z + k, c * x + f * y + i * z + l}
       end
 
     triangles =
-      for t <- one(mesh, "triangles").children do
+      for t <- facets.children do
+        assert t.name == "triangle"
         List.to_tuple(for key <- ~w(v1 v2 v3), do: String.to_integer(t.attrs[key]))
       end
 
