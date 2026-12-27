@@ -34,9 +34,9 @@ a shorthand. Evaluation and reports use the same geometry snapshot.
 | `:fill` | Filled contours, with holes and disconnected islands |
 | `:strokes` | Visible stroke areas, including open centerlines, caps and joins |
 
-Source colors are metadata. A white background is material in painted mode; it
-is not automatically subtracted. Select the intended group or use stroke mode
-for line art. Overlapping paint colors are not browser-style compositing.
+A regular extrusion merges painted regions, including a white background.
+Select the intended group or use stroke mode for line art. For separate
+colors, use [a flush inlay](#flush-multicolor-inlays).
 
 ```elixir
 seams = SVG.new(artwork, select: "seams", mode: :strokes,
@@ -116,6 +116,101 @@ closed loops expose `path: nil` because Smith sweeps require open paths.
 {:ok, [%{path: spine}]} = SVG.paths(SVG.new(line_asset, width: 20))
 swept = Smith.Sketch.circle(0.3, on: Plane.yz()) |> Smith.sweep(spine)
 {:ok, swept_result} = Smith.evaluate(swept)
+```
+
+## Flush multicolor inlays
+
+`SVG.inlay/3` cuts pockets and fills them with the visible paint from a
+positioned SVG. The result is one evaluated `Smith.Part.Result`. In this
+64 × 40 mm badge, the ridge covers the sun, the snow covers the peaks, and
+the navy stripe exposes the original tile. The face stays flat.
+
+```elixir
+alias Smith.{Material, Plane, SVG}
+
+{:ok, scene} = SVG.from_binary("""
+<svg viewBox="0 0 60 36">
+  <circle cx="36" cy="15" r="11" fill="orange"/>
+  <path fill="teal" d="M2 29 L20 8 L32 22 L41 13 L57 29 Z"/>
+  <path fill="ivory" d="M14 15 L20 8 L26 15 L22 14 L19 17 L17 15 Z"/>
+  <path fill="ivory" d="M36 18 L41 13 L47 19 L42 17 L40 19 L38 17 Z"/>
+  <path fill="navy" d="M9 25 H23 L27 27 H9 Z"/>
+  <g fill="ivory">
+    <circle cx="9" cy="9" r="1.2"/>
+    <circle cx="53" cy="12" r="1.2"/>
+    <circle cx="13" cy="5" r="0.8"/>
+  </g>
+</svg>
+""")
+
+tile = Smith.Sketch.rounded_rectangle(64, 40, 6) |> Smith.extrude(3)
+art = SVG.new(scene, width: 60, bounds: :viewport, align: {:center, :center},
+  on: Plane.xy(z: 3))
+
+{:ok, badge} = SVG.inlay(tile, art,
+  name: :summit, depth: 0.6, direction: :negative,
+  base_material: Material.new(:night, color: "#162F4B"),
+  materials: %{
+    "orange" => Material.new(:sun, color: "#FF884D"),
+    "teal" => Material.new(:ridge, color: "#27BAAA"),
+    "ivory" => Material.new(:snow, color: "#FFF1CF"),
+    "navy" => :base
+  })
+
+{:ok, files} = Smith.export(badge, "output", name: "summit", formats: [:three_mf],
+  print_rotation: {{1, 0, 0}, 180}, on_bed: true, angular_tolerance: 0.1)
+```
+
+<div class="smith-doc-preview" data-preview="svg-inlay" data-model="badge" data-label="Four materials in a flush mountain badge">
+<p>Rotate the badge to see the flush surface and solid backing.</p>
+</div>
+
+The artwork sits on the top face at Z = 3. With `direction: :negative`, the
+pockets extend down to Z = 2.4. The export turns the whole part face down
+so the color spans three 0.20 mm layers at a uniform layer height. Assign
+filaments and arrange the part in the slicer.
+
+### Paint and material mapping
+
+Use `SVG.elements(scene)` to inspect each element's resolved `style`. Keys in
+`:materials` match the exact paint string, so `"red"` and `"#ff0000"` need
+separate entries. Map several paints to the same material to collect all
+their islands in one region. Each material ID names its region and must
+have a consistent color, including the base. Map a paint to `:base` to hide
+earlier ink without adding a new region.
+
+Later elements cover earlier ones, even if a selection lists them out of
+order. A stroke covers its fill unless `paint-order` reverses them.
+Use `mode: :fill` or `mode: :strokes` on the SVG recipe to use just one.
+Holes and transparent paint reveal what lies underneath. Flatten gradients,
+masks, filters, markers and partial opacity to opaque paths before importing.
+
+An error like `{:error, {:unmapped_paint, 2, :fill, "ivory"}}` identifies
+the element by ID or zero-based index, the paint kind and the missing key.
+Only paint visible on this part needs a mapping. A part that the artwork
+misses keeps a single base region.
+
+### Across a seam
+
+Position the artwork **once** in the original assembly coordinates. Pass the
+same recipe to `SVG.inlay/3` for each half before moving either half for
+printing. Each call clips to the planar faces of that half, respecting holes.
+For a face already on Z = 0 with solid material above, use `Plane.xy()` and
+the default positive direction. Leave out the print rotation in that case.
+
+A plane that misses the face or points the cut outward gives
+`:no_inlay_surface`. A pocket reaching the far side, including a hidden
+recess, gives `:inlay_breakthrough`. The depth check probes an extra
+0.0001 mm. Allow enough backing for your print process.
+
+Each material pair is checked for overlapping volume. The default tolerance
+is zero. Use `volume_tolerance: 0.001` for up to 0.001 mm³ of numerical noise
+per pair. This does not add a gap. To verify that the assembled regions
+reproduce the base, check both differences for each part.
+
+```elixir
+{:ok, delta} = Smith.Inspection.compare(tile, badge)
+true = delta.added_mm3 <= 0.001 and delta.removed_mm3 <= 0.001
 ```
 
 ## Supported content and failures

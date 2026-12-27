@@ -11,6 +11,16 @@ true = abs(svg_volume - 280) < 1.0e-6
 {:ok, _} = Smith.export(svg_part, "output", name: "archive-svg", on_bed: true)
 IO.puts("Verified archive-installed Smith #{smith_version}: SVG holes, extrusion and printable export")
 
+{:ok, inlay} = Smith.SVG.inlay(Smith.box(20, 10, 2), Smith.svg(artwork, align: {:min, :min}),
+  name: :tile, depth: 0.6, base_material: Smith.Material.new(:white, color: "#FFFFFF"),
+  materials: %{"black" => Smith.Material.new(:ink, color: "#121212")})
+[%{name: "white"}, %{name: "ink", result: ink}] = inlay.regions
+{:ok, ink_volume} = OCEx.volume(ink.shape)
+true = abs(ink_volume - 84) < 1.0e-6
+{:ok, inlaid} = Smith.export(inlay, "output", name: "archive-inlay", formats: [:three_mf])
+true = File.regular?(inlaid.three_mf)
+IO.puts("Verified archive-installed flush SVG inlay and multipart export")
+
 {:ok, font} = Smith.Font.load(Path.join(:code.priv_dir(:smith), "fonts/Graduate-Regular.ttf"))
 text = Smith.text("TEAM", font: font, size: 8, align: {:center, :center}, on: Smith.Plane.xy(z: 1.8))
 {:ok, label} = Smith.Text.validate(text, within: {{-15,-6},{15,6}})

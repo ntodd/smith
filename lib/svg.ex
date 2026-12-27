@@ -12,7 +12,8 @@ defmodule Smith.SVG do
   `load/1` snapshots a local file; `new/2` records a recipe. `layout/1` evaluates
   actual geometry and returns a result and revision-linked measurements.
   Extrude the recipe with `Smith.extrude/2`, then fuse raised artwork or cut
-  an engraving. SVG's downward Y axis is converted to upward CAD Y.
+  an engraving. Use `inlay/3` for flush, multicolor artwork. SVG's downward Y
+  axis is converted to upward CAD Y.
 
   Supported: paths (all commands), basic shapes, groups, local use references,
   affine transforms, viewBox, physical units, inherited presentation attributes
@@ -98,16 +99,7 @@ defmodule Smith.SVG do
   @spec layout(t()) :: {:ok, layout()} | {:error, term()}
   def layout(%__MODULE__{asset: %Asset{} = asset, options: opts}) do
     guarded(fn ->
-      validate(asset, opts)
-      chosen = select(asset.document.elements, Keyword.get(opts, :select, :all))
-      if chosen == [], do: throw({:svg, :empty_selection})
-
-      reference =
-        if Keyword.get(opts, :reference, :document) == :document,
-          do: asset.document.elements,
-          else: chosen
-
-      {scale, reference_bounds} = sizing(reference, asset.document.viewport, opts)
+      {chosen, scale, reference_bounds} = layout_frame(asset, opts)
       shape = G.build(chosen, opts, scale)
       if G.unwrap(OCEx.faces(shape)) == [], do: throw({:svg, :empty_svg})
       shift = placement(reference_bounds, opts)
@@ -139,6 +131,45 @@ defmodule Smith.SVG do
   end
 
   def layout(_), do: {:error, :invalid_svg}
+
+  @doc """
+  Cuts and fills a planar inlay, returning one evaluated `Smith.Part.Result`.
+
+  Pass a solid model or checked result and a positioned `new/2` recipe. Place
+  the artwork plane on the exterior face. The inlay extends into the solid
+  along the plane normal by default. Use `direction: :negative` for the reverse.
+
+  Required options are `:name` for the part, `:base_material` for the original
+  solid, a positive `:depth` in mm, and `:materials`, a map from exact resolved
+  paint strings to `Smith.Material` values or `:base`. Each material ID names
+  one region. Later elements cover earlier ones. Strokes cover their own fills
+  unless SVG `paint-order` reverses them. Map paint to `:base` to restore the
+  original surface. A part missed by the artwork retains just the base
+  region. The optional `:volume_tolerance` is passed to `Smith.Part.new/2`
+  for pairwise overlap checks.
+
+  Returns `{:error, {:unmapped_paint, element, kind, paint}}` for an unmapped
+  visible fill or stroke on this part. The element is its ID or zero-based
+  index. A mismatched plane or direction returns `:no_inlay_surface`.
+  A cut reaching the other side or leaving less than 0.0001 mm backing
+  returns `:inlay_breakthrough`. Invalid settings return `:invalid_options`.
+  SVG, material, model and kernel errors propagate.
+
+  See the [inlay example](svg.html#flush-multicolor-inlays).
+  """
+  @spec inlay(Smith.Model.t() | Smith.Result.t(), t(), keyword()) ::
+          {:ok, Smith.Part.Result.t()} | {:error, term()}
+  def inlay(base, %__MODULE__{asset: %Asset{} = asset, options: opts}, options) do
+    guarded(fn ->
+      {chosen, scale, bounds} = layout_frame(asset, opts)
+      shift = placement(bounds, opts)
+      frame = Plane.frame(Keyword.get(opts, :on, Plane.xy())) |> G.unwrap()
+      layers = Smith.SVG.Inlay.layers(chosen, opts, scale, shift, frame)
+      Smith.SVG.Inlay.build(base, layers, frame, options)
+    end)
+  end
+
+  def inlay(_, _, _), do: {:error, :invalid_svg}
 
   @doc "Uniformly fits artwork within `{width,height}` mm, with optional `margin: 0`. Preserves placement and selection."
   @spec fit(t(), {number(), number()}, keyword()) :: {:ok, t()} | {:error, term()}
@@ -260,16 +291,7 @@ defmodule Smith.SVG do
   @spec paths(t()) :: {:ok, [map()]} | {:error, term()}
   def paths(%__MODULE__{asset: %Asset{} = asset, options: opts}) do
     guarded(fn ->
-      validate(asset, opts)
-      chosen = select(asset.document.elements, Keyword.get(opts, :select, :all))
-      if chosen == [], do: throw({:svg, :empty_selection})
-
-      reference =
-        if Keyword.get(opts, :reference, :document) == :document,
-          do: asset.document.elements,
-          else: chosen
-
-      {scale, reference_bounds} = sizing(reference, asset.document.viewport, opts)
+      {chosen, scale, reference_bounds} = layout_frame(asset, opts)
       shift = placement(reference_bounds, opts)
       frame = Plane.frame(Keyword.get(opts, :on, Plane.xy())) |> G.unwrap()
 
@@ -340,6 +362,20 @@ defmodule Smith.SVG do
     catch
       {:svg, reason} -> {:error, reason}
     end
+  end
+
+  defp layout_frame(asset, opts) do
+    validate(asset, opts)
+    chosen = select(asset.document.elements, Keyword.get(opts, :select, :all))
+    if chosen == [], do: throw({:svg, :empty_selection})
+
+    reference =
+      if Keyword.get(opts, :reference, :document) == :document,
+        do: asset.document.elements,
+        else: chosen
+
+    {scale, reference_bounds} = sizing(reference, asset.document.viewport, opts)
+    {chosen, scale, reference_bounds}
   end
 
   defp validate(asset, opts) do

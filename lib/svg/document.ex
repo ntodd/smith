@@ -13,7 +13,7 @@ defmodule Smith.SVG.Document do
     "visibility" => "visible",
     "color" => "black"
   }
-  @styles ~w(fill stroke fill-rule stroke-width stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset opacity fill-opacity stroke-opacity display visibility color clip-path mask filter vector-effect marker marker-start marker-mid marker-end)
+  @styles ~w(fill stroke fill-rule paint-order stroke-width stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset opacity fill-opacity stroke-opacity display visibility color clip-path mask filter vector-effect marker marker-start marker-mid marker-end)
   def parse(root) do
     try do
       ids = index(root, %{})

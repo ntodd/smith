@@ -4,6 +4,8 @@
 
 - Add `Smith.Material` and `Smith.Part` for named, checked material regions,
   colored previews, inspection reports and a single multipart 3MF per part.
+- Add `Smith.SVG.inlay/3` to clip layered artwork to a planar face, cut blind
+  pockets and return flush material regions in a shared coordinate frame.
 
 ## 0.4.0
 
