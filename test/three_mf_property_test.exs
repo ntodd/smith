@@ -103,13 +103,22 @@ defmodule Smith.ThreeMFPropertyTest do
     table = one(resources, "basematerials")
     assert length(table.children) == length(Enum.uniq_by(regions, & &1.material))
 
-    nodes = children(resources, "object")
+    # Only dependencies constrain resource order. Each mesh uses the table,
+    # and the parent references every mesh, in any order.
+    [^table | nodes] = resources.children
     assert length(nodes) == length(regions) + 1
+
+    for node <- nodes do
+      assert node.name == "object"
+      assert node.attrs["type"] == "model"
+    end
+
     for resource <- [table | nodes], do: assert(String.to_integer(resource.attrs["id"]) > 0)
     objects = Map.new(nodes, &{&1.attrs["id"], &1})
     assert map_size(objects) == length(nodes)
     refute Map.has_key?(objects, table.attrs["id"])
     parent = Map.fetch!(objects, item.attrs["objectid"])
+    assert List.last(nodes) == parent
     assert parent.attrs["name"] == "steps"
     refute parent.attrs["pid"] || parent.attrs["pindex"]
     parts = one(parent, "components").children
@@ -123,6 +132,7 @@ defmodule Smith.ThreeMFPropertyTest do
         step = Map.fetch!(expected, object.attrs["name"])
         assert material(object, table) == step.material
         mesh = one(object, "mesh")
+        check_faces(read_mesh(mesh), step)
         check_mesh(read_mesh(mesh, item.attrs["transform"]), step, rotation, offset)
         step.name
       end
@@ -143,6 +153,28 @@ defmodule Smith.ThreeMFPropertyTest do
     end
 
     {base.attrs["name"], base.attrs["displaycolor"]}
+  end
+
+  # In the original part frame every facet must lie on a box face. This
+  # allows further subdivision while excluding equal-volume dents and bumps.
+  defp check_faces(mesh, %{at: {x, y, z}, size: {w, d, h}}) do
+    bounds = [{0, x, x + w}, {1, y, y + d}, {2, z, z + h}]
+
+    for point <- mesh.vertices, {axis, lo, hi} <- bounds do
+      value = elem(point, axis)
+      assert value >= lo - 1.0e-6 and value <= hi + 1.0e-6
+    end
+
+    points = List.to_tuple(mesh.vertices)
+    planes = for {axis, lo, hi} <- bounds, value <- [lo, hi], do: {axis, value}
+
+    for {a, b, c} <- mesh.triangles do
+      triangle = [elem(points, a), elem(points, b), elem(points, c)]
+
+      assert Enum.any?(planes, fn {axis, value} ->
+               Enum.all?(triangle, &(abs(elem(&1, axis) - value) < 1.0e-6))
+             end)
+    end
   end
 
   defp check_mesh(mesh, %{size: {w, d, h}} = step, rotation, {dx, dy, dz}) do
