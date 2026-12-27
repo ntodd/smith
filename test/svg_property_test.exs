@@ -127,11 +127,11 @@ defmodule Smith.SVGPropertyTest do
         backing = if name == "white", do: 20 * 20 * (2 - @depth), else: 0
         assert_in_delta v, backing + length(cells) * @depth, 1.0e-6
 
-        if name != "white" do
-          assert {:ok, {x, y, z}} = OCEx.center_of_mass(shape)
-          assert_in_delta x, Enum.sum(Enum.map(cells, &elem(&1, 0))) / length(cells), 1.0e-6
-          assert_in_delta y, Enum.sum(Enum.map(cells, &elem(&1, 1))) / length(cells), 1.0e-6
-          assert_in_delta z, @depth / 2, 1.0e-6
+        # Probe every painted cell in the inlay itself. Aggregate measures
+        # alone cannot distinguish two layouts with equal volumes.
+        for {x, y} <- cells do
+          assert {:ok, distance} = OCEx.distance_to_point(shape, {x, y, 0})
+          assert_in_delta distance, 0, 1.0e-7
         end
       end
 

@@ -42,9 +42,9 @@ Node 22+ and a service at `http://127.0.0.1:3939/viewer`; modeling and Livebook 
 `mix test` runs four StreamData properties with 24 cases each. They check
 circle strokes near the diameter, coincident paint boundaries, clipping
 across a seam, and hidden recesses under inlays. The paint test counts
-square millimeters and averages their centers independently of the CAD
-operations. It checks both color volumes and positions so a flipped design
-cannot pass on area alone. StreamData is a test-only dependency.
+square millimeters independently of the CAD operations. It checks each
+color volume and probes every cell center so a flipped design cannot pass
+on area alone. StreamData is a test-only dependency.
 
 For a larger sample, supply a positive case count per property and a seed.
 
