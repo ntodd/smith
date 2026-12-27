@@ -37,6 +37,21 @@ Public clip and plant stand sources and frozen-reference tests live in [models](
 Run `make view` to export both and reload the shared CAD viewer. The viewer requires
 Node 22+ and a service at `http://127.0.0.1:3939/viewer`; modeling and Livebook do not.
 
+## Checking evaluation optimizations
+
+`test/evaluation_property_test.exs` runs 24 cases per property by default.
+It compares batched and cached recipes with stepwise evaluation. Edits that
+move a boss can leave the volume unchanged, so the tests check for material
+differences in both directions. Invalid recipes must still identify the
+first failing operation.
+
+To repeat a larger run, use the seed printed by ExUnit and the same case
+count, for example
+
+```sh
+SMITH_PROPERTY_RUNS=400 mix test test/evaluation_property_test.exs --seed 1408 --timeout 300000
+```
+
 ## Reproducing generated geometry tests
 
 `mix test` runs four StreamData properties with 24 cases each. They check
