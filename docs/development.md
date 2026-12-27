@@ -37,6 +37,25 @@ Public clip and plant stand sources and frozen-reference tests live in [models](
 Run `make view` to export both and reload the shared CAD viewer. The viewer requires
 Node 22+ and a service at `http://127.0.0.1:3939/viewer`; modeling and Livebook do not.
 
+## Reproducing generated geometry tests
+
+`mix test` runs four StreamData properties with 24 cases each. They check
+circle strokes near the diameter, coincident paint boundaries, clipping
+across a seam, and hidden recesses under inlays. The paint test counts
+square millimeters and averages their centers independently of the CAD
+operations. It checks both color volumes and positions so a flipped design
+cannot pass on area alone. StreamData is a test-only dependency.
+
+For a larger sample, supply a positive case count per property and a seed.
+
+```sh
+SMITH_PROPERTY_RUNS=400 mix test test/svg_property_test.exs --seed 1408 --timeout 180000
+```
+
+Replay a failure with the same ExUnit seed, case count and dependency lock.
+StreamData shrinks the generated inputs. Keep the smallest reproducer as a
+regression test alongside the property when fixing a defect.
+
 ## Test an unpublished OCEx dependency
 
 Build OCEx's archive in its own repository, then pass the archive explicitly:
