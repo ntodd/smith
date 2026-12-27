@@ -56,14 +56,19 @@ defmodule Smith.Test.ThreeMF do
     item
   end
 
-  def numbers(str), do: for(s <- String.split(str), do: elem(Float.parse(s), 0))
+  defp coordinate(str) do
+    {value, ""} = Float.parse(str)
+    value
+  end
+
+  def numbers(str), do: Enum.map(String.split(str), &coordinate/1)
 
   def read_mesh(mesh, transform \\ "1 0 0 0 1 0 0 0 1 0 0 0") do
     [a, b, c, d, e, f, g, h, i, j, k, l] = numbers(transform)
 
     vertices =
       for v <- one(mesh, "vertices").children do
-        [x, y, z] = for key <- ~w(x y z), do: elem(Float.parse(v.attrs[key]), 0)
+        [x, y, z] = for key <- ~w(x y z), do: coordinate(v.attrs[key])
         {a * x + d * y + g * z + j, b * x + e * y + h * z + k, c * x + f * y + i * z + l}
       end
 
