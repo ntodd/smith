@@ -58,12 +58,14 @@ defmodule Smith.EvaluationPropertyTest do
   end
 
   property "automatic Boolean batches match separately evaluated steps", %{trace: trace} do
+    position = tuple({integer(-3..22), integer(4..6)})
+
     check all(
             {op, batch} <- member_of([{:cut, :cut_many}, {:fuse, :fuse_many}]),
             width <- integer(3..6),
             x <- integer(1..8),
             offset <- member_of([0, 1, width, width + 1]),
-            more <- list_of(tuple({integer(-3..22), integer(4..6)}), min_length: 1, max_length: 3),
+            more <- list_of(position, min_length: 1, max_length: 3),
             max_runs: @runs
           ) do
       IncrementalCache.clear()
