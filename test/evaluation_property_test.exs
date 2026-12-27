@@ -7,7 +7,7 @@ defmodule Smith.EvaluationPropertyTest do
   @runs String.to_integer(System.get_env("SMITH_PROPERTY_RUNS", "24"))
   if @runs < 1, do: raise("SMITH_PROPERTY_RUNS must be positive")
 
-  @native [cut: 2, cut_many: 2, fuse: 2, fuse_many: 2, from_brep: 1]
+  @native [box: 3, cut: 2, cut_many: 2, fuse: 2, fuse_many: 2, from_brep: 1]
 
   setup do
     Code.ensure_loaded!(OCEx)
@@ -39,10 +39,21 @@ defmodule Smith.EvaluationPropertyTest do
     result = Smith.evaluate(recipe)
 
     for {name, n} <- expected_calls do
-      assert count(trace, name) - Map.fetch!(before, name) == n
+      actual = count(trace, name) - Map.fetch!(before, name)
+      assert actual == n, "expected #{n} OCEx.#{name} calls, got #{actual}"
     end
 
     result
+  end
+
+  defp stepwise(base, operations) do
+    assert {:ok, blank} = Smith.evaluate(base)
+
+    Enum.reduce(operations, blank, fn {op, tool}, prior ->
+      recipe = apply(Smith, op, [Smith.from_result(prior), tool])
+      assert {:ok, result} = Smith.evaluate(recipe)
+      result
+    end)
   end
 
   defp assert_same_geometry(a, b) do
@@ -78,19 +89,10 @@ defmodule Smith.EvaluationPropertyTest do
         for {u, v} <- [{x, 5}, {x + offset, 5} | more],
             do: Smith.translate(tool, {u, v, -1})
 
-      assert {:ok, actual} =
-               evaluate(trace, apply(Smith, op, [base, tools]), [{batch, 1}, {op, 0}])
-
-      assert {:ok, blank} = Smith.evaluate(base)
-
-      expected =
-        Enum.reduce(tools, blank, fn cutter, prior ->
-          recipe = apply(Smith, op, [Smith.from_result(prior), cutter])
-          assert {:ok, result} = Smith.evaluate(recipe)
-          result
-        end)
-
-      assert_same_geometry(actual, expected)
+      # Only two boxes should be built, the blank and one shared tool.
+      recipe = apply(Smith, op, [base, tools])
+      assert {:ok, actual} = evaluate(trace, recipe, [{batch, 1}, {op, 0}, {:box, 2}])
+      assert_same_geometry(actual, stepwise(base, Enum.map(tools, &{op, &1})))
     end
   end
 
@@ -107,28 +109,33 @@ defmodule Smith.EvaluationPropertyTest do
   defp prime(recipe) do
     assert {:ok, result} = Smith.evaluate(recipe)
     assert {:ok, snapshot} = OCEx.to_brep(result.shape)
-    IncrementalCache.put(checkpoint_key(recipe), snapshot)
+    key = checkpoint_key(recipe)
+    IncrementalCache.put(key, snapshot)
+    assert {^key, ^snapshot} = IncrementalCache.fetch([key])
     result
   end
 
-  defp prefix(n) do
-    slots = for i <- 1..n, do: Smith.box(2, 3, 6, at: {i * 4, 2, -1})
-    Smith.cut(Smith.box(24, 16, 4), slots)
+  defp slots(n) do
+    for i <- 1..n, do: Smith.box(2, 3, 6, at: {i * 4, 2, -1})
   end
 
-  property "moving a boss reuses only the shared prefix of a cached recipe", %{trace: trace} do
+  property "edits reuse the longest unchanged prefix and invalidate its descendants", %{
+    trace: trace
+  } do
     check all(
-            slots <- integer(1..5),
+            n <- integer(1..5),
             x <- integer(1..10),
             shift <- integer(3..9),
             height <- integer(1..5),
             max_runs: @runs
           ) do
       IncrementalCache.clear()
-      prefix = prefix(slots)
+      tools = slots(n)
+      prefix = Smith.cut(Smith.box(24, 16, 4), tools)
       original = prime(prefix)
-      old = Smith.fuse(prefix, Smith.box(3, 3, height, at: {x, 9, 4}))
-      prime(old)
+      boss = Smith.box(3, 3, height, at: {x, 9, 4})
+      old = Smith.fuse(prefix, boss)
+      complete = prime(old)
 
       # Same volume, different location. A stale final snapshot must miss.
       moved = Smith.box(3, 3, height, at: {x + shift, 9, 4})
@@ -136,10 +143,20 @@ defmodule Smith.EvaluationPropertyTest do
       refute checkpoint_key(edited) == checkpoint_key(old)
       assert {:ok, actual} = evaluate(trace, edited, from_brep: 1, cut: 0, cut_many: 0, fuse: 1)
 
-      assert {:ok, expected} =
-               Smith.from_result(original) |> Smith.fuse(moved) |> Smith.evaluate()
+      assert_same_geometry(actual, stepwise(Smith.from_result(original), fuse: moved))
 
-      assert_same_geometry(actual, expected)
+      # Both checkpoints apply. Replaying the boss would give the same shape.
+      notch = Smith.box(1, 1, 6, at: {1, 6, -1})
+      extended = Smith.cut(old, notch)
+      assert {:ok, actual} = evaluate(trace, extended, from_brep: 1, fuse: 0, cut: 1)
+      assert_same_geometry(actual, stepwise(Smith.from_result(complete), cut: notch))
+
+      # Identical slots and boss on a wider blank must miss both snapshots.
+      wider = Smith.box(24 + shift, 16, 4)
+      resized = wider |> Smith.cut(tools) |> Smith.fuse(boss)
+      assert {:ok, actual} = evaluate(trace, resized, from_brep: 0, fuse: 1)
+      operations = Enum.map(tools, &{:cut, &1}) ++ [fuse: boss]
+      assert_same_geometry(actual, stepwise(wider, operations))
     end
   end
 
@@ -147,24 +164,32 @@ defmodule Smith.EvaluationPropertyTest do
     trace: trace
   } do
     check all(
-            slots <- integer(1..5),
+            n <- integer(1..5),
             good <- integer(0..4),
+            bad <- member_of([:cylinder, :box, :sphere]),
             max_runs: @runs
           ) do
       IncrementalCache.clear()
-      prefix = prefix(slots)
+      prefix = Smith.cut(Smith.box(24, 16, 4), slots(n))
       prime(prefix)
 
       tools = for i <- 1..good//1, do: Smith.box(2, 2, 1, at: {i * 4, 9, 4})
-      invalid = [Smith.cylinder(-1, 2), Smith.box(-1, 1, 1), Smith.box(1, 1, 1)]
-      recipe = Smith.fuse(prefix, tools ++ invalid)
-      step = 1 + slots + good + 1
+
+      invalid = [
+        cylinder: Smith.cylinder(-1, 2),
+        box: Smith.box(-1, 1, 1),
+        sphere: Smith.sphere(-1)
+      ]
+
+      failures = [invalid[bad] | Keyword.values(Keyword.delete(invalid, bad))]
+      recipe = Smith.fuse(prefix, tools ++ failures)
+      step = 1 + n + good + 1
 
       assert {:error,
               %Error{
                 step: ^step,
                 operation: :fuse,
-                reason: %Error{step: 1, operation: :cylinder, reason: :invalid_argument}
+                reason: %Error{step: 1, operation: ^bad, reason: :invalid_argument}
               }} = evaluate(trace, recipe, from_brep: 1, cut: 0, cut_many: 0, fuse: good)
     end
   end
