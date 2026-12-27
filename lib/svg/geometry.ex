@@ -67,14 +67,74 @@ defmodule Smith.SVG.Geometry do
     if edges == [], do: nil, else: OCEx.wire(edges) |> unwrap()
   end
 
-  defp convert(element, opts, scale) do
+  # Keep concentric fills and strokes on exact circles. Sampling only the
+  # stroke can leave a thin island between every pair of sample points.
+  defp convert(
+         %{kind: kind, paths: [%{segments: [{:arc, center, r, r, _, _, _, _}, _]}]} = element,
+         opts,
+         scale
+       )
+       when kind in ["circle", "ellipse"] do
+    transform = matrix(element, scale)
+    {a, b, c, d, _, _} = transform
+    u = a * a + b * b
+    v = c * c + d * d
+
+    if u > 0 and abs(u - v) < u * 1.0e-12 and abs(a * c + b * d) < u * 1.0e-12 do
+      # The transformed centerline is circular, even under reflection.
+      factor = :math.sqrt(u)
+      circle(element.style, opts, Document.point(transform, center), r * factor, factor)
+    else
+      convert_paths(element, opts, scale)
+    end
+  end
+
+  defp convert(element, opts, scale), do: convert_paths(element, opts, scale)
+
+  defp circle(style, opts, center, radius, factor) do
+    mode = Keyword.get(opts, :mode, :painted)
+    fill = mode in [:fill, :painted] and painted?(style, "fill")
+
+    width =
+      if mode in [:strokes, :painted] and painted?(style, "stroke") do
+        source = source_width(style)
+        opts[:stroke_width] || source * factor
+      else
+        0
+      end
+
+    cond do
+      not fill and width == 0 ->
+        []
+
+      # Endpoint-to-center conversion can round the radius slightly up.
+      # A diameter-wide stroke has no inner edge at native precision.
+      fill or radius - width / 2 <= 1.0e-7 ->
+        [disk(center, radius + width / 2)]
+
+      true ->
+        outer = disk(center, radius + width / 2)
+        inner = disk(center, radius - width / 2)
+        [OCEx.cut(outer, inner) |> unwrap()]
+    end
+  end
+
+  defp painted?(style, kind), do: style[kind] != "none" and style[kind <> "-opacity"] != "0"
+
+  defp source_width(style) do
+    width = Document.length_value(style["stroke-width"])
+    if width < 0, do: throw({:svg, :invalid_stroke_width})
+    width
+  end
+
+  defp convert_paths(element, opts, scale) do
     mode = Keyword.get(opts, :mode, :painted)
     style = element.style
     tolerance = Keyword.get(opts, :tolerance, 0.01)
     matrix = matrix(element, scale)
 
     fills =
-      if mode in [:fill, :painted] and style["fill"] != "none" and style["fill-opacity"] != "0" do
+      if mode in [:fill, :painted] and painted?(style, "fill") do
         wires =
           element.paths
           |> Enum.map(&wire(&1, true))
@@ -95,10 +155,8 @@ defmodule Smith.SVG.Geometry do
       end
 
     strokes =
-      if mode in [:strokes, :painted] and style["stroke"] != "none" and
-           style["stroke-opacity"] != "0" do
-        source_width = Document.length_value(style["stroke-width"])
-        if source_width < 0, do: throw({:svg, :invalid_stroke_width})
+      if mode in [:strokes, :painted] and painted?(style, "stroke") do
+        source_width = source_width(style)
         override = opts[:stroke_width]
 
         if source_width == 0 and override == nil do
@@ -155,11 +213,13 @@ defmodule Smith.SVG.Geometry do
     fills ++ strokes
   end
 
-  defp point_stroke({x, y}, width, "round") do
-    edge = OCEx.circle(width / 2) |> unwrap()
+  defp disk({x, y}, radius) do
+    edge = OCEx.circle(radius) |> unwrap()
     wire = OCEx.wire([edge]) |> unwrap()
     OCEx.face(wire) |> unwrap() |> OCEx.translate({x, y, 0}) |> unwrap()
   end
+
+  defp point_stroke(center, width, "round"), do: disk(center, width / 2)
 
   defp point_stroke({x, y}, width, "square") do
     r = width / 2

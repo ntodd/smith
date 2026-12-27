@@ -66,6 +66,12 @@ their source bytes; inspection reports and PNG/filled-SVG previews share the
 converted geometry revision. See [SVG artwork](guides/svg.md) and the
 [volleyball keychain notebook](examples/svg.livemd) for a file-upload workflow.
 
+Use [`Smith.SVG.inlay/3`](guides/svg.md#flush-multicolor-inlays) to turn
+layered artwork into flush colored regions. One placement keeps the design
+aligned across a seam.
+
+![Four-color mountain badge with flush snowcaps and a setting sun](guides/images/svg-inlay.png)
+
 ## Model inspection
 
 Smith 0.2 includes geometry-derived measurements, named inspection reports,

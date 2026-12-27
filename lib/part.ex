@@ -23,8 +23,9 @@ defmodule Smith.Part do
 
   Build regions as solid models. They may touch, and a region may have several
   disconnected islands. Solids within one region are fused before testing
-  for overlap with other regions. Smith does not cut a pocket automatically. Use
-  `Smith.cut/2` to make space for an insert before assigning the two materials.
+  for overlap with other regions. Use `Smith.cut/2` to make space for an insert
+  before assigning the two materials, or use `Smith.SVG.inlay/3` to cut and
+  fill pockets from layered artwork.
   Preview the part with `Smith.Render` or `Smith.Kino`, and use `Smith.export/3`
   for a single multipart 3MF. STEP and STL represent the union.
 
@@ -89,7 +90,7 @@ defmodule Smith.Part do
   defp evaluate_region({key, model, opts}) do
     with {:ok, name} <- name(key),
          true <- Geometry.options(opts, [:material]),
-         {:ok, material} <- material(opts[:material]) do
+         {:ok, material} <- normalize_material(opts[:material]) do
       with %Model{} <- model,
            {:ok, result} <- Smith.evaluate(model),
            {:ok, result} <- region_solid(result) do
@@ -106,7 +107,8 @@ defmodule Smith.Part do
 
   # A compound preserves overlaps. A region represents the occupied volume
   # of its material, so intersecting members must be counted only once.
-  defp region_solid(result) do
+  @doc false
+  def region_solid(result) do
     with {:ok, solids} <- OCEx.solids(result.shape) do
       case solids do
         [] -> {:error, :no_solids}
@@ -127,7 +129,8 @@ defmodule Smith.Part do
 
   defp name(_), do: {:error, :invalid_name}
 
-  defp material(%Material{id: id, color: color}) when is_binary(color) do
+  @doc false
+  def normalize_material(%Material{id: id, color: color}) when is_binary(color) do
     with {:ok, id} <- name(id), true <- Regex.match?(~r/\A#[0-9a-fA-F]{6}\z/, color) do
       {:ok, %Material{id: id, color: String.upcase(color)}}
     else
@@ -135,7 +138,7 @@ defmodule Smith.Part do
     end
   end
 
-  defp material(_), do: {:error, :invalid_material}
+  def normalize_material(_), do: {:error, :invalid_material}
 
   defp validate_regions([]), do: {:error, :no_regions}
 

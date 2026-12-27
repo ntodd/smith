@@ -12,16 +12,18 @@ defmodule Smith.SVG do
   `load/1` snapshots a local file; `new/2` records a recipe. `layout/1` evaluates
   actual geometry and returns a result and revision-linked measurements.
   Extrude the recipe with `Smith.extrude/2`, then fuse raised artwork or cut
-  an engraving. SVG's downward Y axis is converted to upward CAD Y.
+  an engraving. Use `inlay/3` for flush, multicolor artwork. SVG's downward Y
+  axis is converted to upward CAD Y.
 
   Supported: paths (all commands), basic shapes, groups, local use references,
   affine transforms, viewBox, physical units, inherited presentation attributes
-  and inline styles. Fill curves remain native curves; stroke centerlines are
-  sampled with an explicit final-mm tolerance. Fill rules retain holes,
+  and inline styles. Fill curves remain native curves. Circular primitives
+  that stay circular use exact stroke boundaries. General curved strokes
+  are sampled with a final-mm tolerance. Fill rules retain holes,
   self-intersections and disconnected islands.
 
-  Painted mode unions selected fill and stroke regions. Paint colors are
-  metadata, not Boolean operations or material assignments. No scripts, DTDs,
+  Ordinary layout unions selected fills and strokes. Only `inlay/3` assigns
+  paint to material regions. No scripts, DTDs,
   external resources, stylesheets, raster tracing, masks, filters, gradients,
   dashes or partial opacity are rendered. Unsupported visible content returns
   an element-specific error. Convert embedded text to paths or use `Smith.Text`.
@@ -98,16 +100,7 @@ defmodule Smith.SVG do
   @spec layout(t()) :: {:ok, layout()} | {:error, term()}
   def layout(%__MODULE__{asset: %Asset{} = asset, options: opts}) do
     guarded(fn ->
-      validate(asset, opts)
-      chosen = select(asset.document.elements, Keyword.get(opts, :select, :all))
-      if chosen == [], do: throw({:svg, :empty_selection})
-
-      reference =
-        if Keyword.get(opts, :reference, :document) == :document,
-          do: asset.document.elements,
-          else: chosen
-
-      {scale, reference_bounds} = sizing(reference, asset.document.viewport, opts)
+      {chosen, scale, reference_bounds} = layout_frame(asset, opts)
       shape = G.build(chosen, opts, scale)
       if G.unwrap(OCEx.faces(shape)) == [], do: throw({:svg, :empty_svg})
       shift = placement(reference_bounds, opts)
@@ -139,6 +132,49 @@ defmodule Smith.SVG do
   end
 
   def layout(_), do: {:error, :invalid_svg}
+
+  @doc """
+  Cuts and fills a planar inlay, returning one evaluated `Smith.Part.Result`.
+
+  Pass a solid model or checked result and a positioned `new/2` recipe. Place
+  the artwork plane on the exterior face. The inlay extends into the solid
+  along the plane normal by default. Use `direction: :negative` for the reverse.
+
+  Required options are `:name` for the part, `:base_material` for the original
+  solid, a positive `:depth` in mm, and `:materials`, a map from exact resolved
+  paint strings to `Smith.Material` values or `:base`. Each material ID names
+  one region. Later elements cover earlier ones. Strokes cover their own fills
+  unless SVG `paint-order` reverses them. Map paint to `:base` to restore the
+  original surface. A part missed by the artwork retains just the base
+  region. The optional `:volume_tolerance` is passed to `Smith.Part.new/2`
+  for pairwise overlap checks.
+
+  Returns `{:error, {:unmapped_paint, element, kind, paint}}` for an unmapped
+  visible fill or stroke on this part. The element is its ID or zero-based
+  index. A mismatched plane or direction returns `:no_inlay_surface`.
+  A cut leaving the solid through a side or the back, or leaving less than
+  0.0001 mm backing, returns `:inlay_breakthrough`. Invalid settings return
+  `:invalid_options`. SVG, material, model and kernel errors propagate.
+
+  Mesh checks happen at export. Artwork touching only at a corner can cause
+  `{:region, name, :invalid_print_mesh}` even on the base region. Leave a
+  gap or join such islands with a bridge of positive width.
+
+  See the [inlay example](svg.html#flush-multicolor-inlays).
+  """
+  @spec inlay(Smith.Model.t() | Smith.Result.t(), t(), keyword()) ::
+          {:ok, Smith.Part.Result.t()} | {:error, term()}
+  def inlay(base, %__MODULE__{asset: %Asset{} = asset, options: opts}, options) do
+    guarded(fn ->
+      {chosen, scale, bounds} = layout_frame(asset, opts)
+      shift = placement(bounds, opts)
+      frame = Plane.frame(Keyword.get(opts, :on, Plane.xy())) |> G.unwrap()
+      layers = Smith.SVG.Inlay.layers(chosen, opts, scale, shift, frame)
+      Smith.SVG.Inlay.build(base, layers, frame, options)
+    end)
+  end
+
+  def inlay(_, _, _), do: {:error, :invalid_svg}
 
   @doc "Uniformly fits artwork within `{width,height}` mm, with optional `margin: 0`. Preserves placement and selection."
   @spec fit(t(), {number(), number()}, keyword()) :: {:ok, t()} | {:error, term()}
@@ -260,16 +296,7 @@ defmodule Smith.SVG do
   @spec paths(t()) :: {:ok, [map()]} | {:error, term()}
   def paths(%__MODULE__{asset: %Asset{} = asset, options: opts}) do
     guarded(fn ->
-      validate(asset, opts)
-      chosen = select(asset.document.elements, Keyword.get(opts, :select, :all))
-      if chosen == [], do: throw({:svg, :empty_selection})
-
-      reference =
-        if Keyword.get(opts, :reference, :document) == :document,
-          do: asset.document.elements,
-          else: chosen
-
-      {scale, reference_bounds} = sizing(reference, asset.document.viewport, opts)
+      {chosen, scale, reference_bounds} = layout_frame(asset, opts)
       shift = placement(reference_bounds, opts)
       frame = Plane.frame(Keyword.get(opts, :on, Plane.xy())) |> G.unwrap()
 
@@ -340,6 +367,20 @@ defmodule Smith.SVG do
     catch
       {:svg, reason} -> {:error, reason}
     end
+  end
+
+  defp layout_frame(asset, opts) do
+    validate(asset, opts)
+    chosen = select(asset.document.elements, Keyword.get(opts, :select, :all))
+    if chosen == [], do: throw({:svg, :empty_selection})
+
+    reference =
+      if Keyword.get(opts, :reference, :document) == :document,
+        do: asset.document.elements,
+        else: chosen
+
+    {scale, reference_bounds} = sizing(reference, asset.document.viewport, opts)
+    {chosen, scale, reference_bounds}
   end
 
   defp validate(asset, opts) do

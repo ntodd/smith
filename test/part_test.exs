@@ -1,6 +1,7 @@
 defmodule Smith.PartTest do
   use ExUnit.Case, async: true
   alias Smith.{Inspection, Material, Mesh, Part}
+  import Smith.Test.ThreeMF
 
   # A 10 × 4 × 2 block. Its top row is red, yellow, blue, yellow, red.
   # The two red islands share a mesh. The yellow regions share a material.
@@ -388,41 +389,5 @@ defmodule Smith.PartTest do
     assert one(object, "mesh")
     refute object.attrs["pid"]
     refute Map.has_key?(b, :regions)
-  end
-
-  # Reuse the bounded, entity-safe XML parser for small test documents.
-  defp model_xml(path) do
-    {:ok, files} = :zip.extract(File.read!(path), [:memory])
-    data = Map.fetch!(Map.new(files), ~c"3D/3dmodel.model")
-    xml = Regex.replace(~r/\A<\?xml[^>]*>/, data, "")
-    {:ok, %{children: [model]}} = Smith.SVG.XML.parse("<svg>" <> xml <> "</svg>")
-    assert model.name == "model"
-    model
-  end
-
-  defp children(node, name), do: Enum.filter(node.children, &(&1.name == name))
-
-  defp one(node, name) do
-    [item] = children(node, name)
-    item
-  end
-
-  defp numbers(str), do: for(s <- String.split(str), do: elem(Float.parse(s), 0))
-
-  defp read_mesh(mesh, transform) do
-    [a, b, c, d, e, f, g, h, i, j, k, l] = numbers(transform)
-
-    vertices =
-      for v <- one(mesh, "vertices").children do
-        [x, y, z] = for key <- ~w(x y z), do: elem(Float.parse(v.attrs[key]), 0)
-        {a * x + d * y + g * z + j, b * x + e * y + h * z + k, c * x + f * y + i * z + l}
-      end
-
-    triangles =
-      for t <- one(mesh, "triangles").children do
-        List.to_tuple(for key <- ~w(v1 v2 v3), do: String.to_integer(t.attrs[key]))
-      end
-
-    %{vertices: vertices, triangles: triangles}
   end
 end
