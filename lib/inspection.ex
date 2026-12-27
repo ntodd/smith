@@ -54,6 +54,8 @@ defmodule Smith.Inspection do
       — compares a `Smith.Measure` to its target in the measurement's units.
       The measurement revision must match the named source.
 
+  Material parts report the union's measurements and an ordered list of
+  named regions with their material IDs, colors and geometry revisions.
   Names normalize to strings; atom/string duplicates are rejected. Invalid
   options and source evaluation failures return `{:error, reason}`. Failures
   while executing a check are recorded with their reason in the report.
@@ -281,7 +283,7 @@ defmodule Smith.Inspection do
     |> Geometry.collect(fn {{name, source, {kind, view}}, index} ->
       with {:ok, result} <-
              if(kind == :section,
-               do: source |> Smith.from_result() |> Smith.section(view) |> Smith.evaluate(),
+               do: section(source, view),
                else: {:ok, source}
              ),
            file = "view-#{index}.png",
@@ -308,6 +310,13 @@ defmodule Smith.Inspection do
     end)
   end
 
+  defp section(%Smith.Part.Result{} = part, view) do
+    with {:ok, union} <- Geometry.snapshot(part.shape), do: section(union, view)
+  end
+
+  defp section(source, view),
+    do: source |> Smith.from_result() |> Smith.section(view) |> Smith.evaluate()
+
   defp names(sources) do
     if Enum.all?(Map.keys(sources), &(is_atom(&1) or is_binary(&1))) do
       pairs =
@@ -332,7 +341,20 @@ defmodule Smith.Inspection do
 
   defp fetch(_, _), do: {:error, :invalid_name}
 
-  defp summary(%Result{} = result) do
+  defp summary(%Smith.Part.Result{} = part) do
+    with {:ok, summary} <- geometry_summary(part) do
+      {:ok,
+       Map.merge(summary, %{
+         name: part.name,
+         regions: Smith.Part.summary(part),
+         volume_tolerance: part.volume_tolerance
+       })}
+    end
+  end
+
+  defp summary(%Result{} = result), do: geometry_summary(result)
+
+  defp geometry_summary(result) do
     with {:ok, valid} <- OCEx.valid?(result.shape),
          {:ok, volume} <- OCEx.volume(result.shape),
          {:ok, area} <- OCEx.area(result.shape),

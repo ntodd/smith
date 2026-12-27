@@ -55,6 +55,7 @@ defmodule Smith.Kino do
   `Smith.evaluate/1` before rendering. The preview does not run the print
   export checks.
 
+  A `Smith.Part` uses its material colors and shared frame.
   A list of `{source, {red, green, blue}}` layers creates a colored scene;
   RGB channels are integers from 0 through 255. This is useful for rendering
   the added and removed results of `Smith.Inspection.compare/2`. Layers are
@@ -107,10 +108,12 @@ defmodule Smith.Kino do
           | Smith.Sketch.t()
           | Smith.Text.t()
           | Smith.SVG.t()
+          | Smith.Part.t()
+          | Smith.Part.Result.t()
           | Smith.Assembly.t()
           | Smith.Result.t()
           | Smith.Assembly.Result.t()
-          | {:ok, Smith.Result.t() | Smith.Assembly.Result.t()}
+          | {:ok, Smith.Result.t() | Smith.Part.Result.t() | Smith.Assembly.Result.t()}
           | {:error, term()},
           keyword()
         ) ::
@@ -170,6 +173,8 @@ defmodule Smith.Kino do
     if Code.ensure_loaded?(Smith.Kino.Renderer), do: :ok, else: {:error, :kino_not_available}
   end
 
+  defp result({:ok, %Smith.Part.Result{} = part}), do: result(part)
+  defp result(%Smith.Part.Result{} = part), do: Smith.Geometry.result(part)
   defp result(%OCEx.Shape{} = shape), do: Smith.Geometry.snapshot(shape)
   defp result({:ok, %OCEx.Shape{} = shape}), do: Smith.Geometry.snapshot(shape)
   defp result({:ok, %Smith.Result{} = result}), do: {:ok, result}

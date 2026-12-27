@@ -12,6 +12,12 @@ defmodule Smith.Geometry do
     end
   end
 
+  def result(%Smith.Part.Result{} = result) do
+    with {:ok, brep} <- OCEx.to_brep(result.shape),
+         :ok <- Smith.Part.validate(result, brep),
+         do: {:ok, result}
+  end
+
   def result(%Assembly.Result{} = result) do
     with :ok <- Assembly.validate_result(result), do: snapshot(result.shape)
   end

@@ -10,8 +10,16 @@ if (process.argv[2]) {
   manifest.models = manifest.models.filter(model => model.name === process.argv[2] || model.name.startsWith(process.argv[2] + '-'));
   if (!manifest.models.length) throw new Error('No current model matches the requested name');
 }
+// Expand a printable part only for display. Keep the originating export ID
+// and part revision, and translate all its regions together in exploded views.
+let displayModels = manifest.models.flatMap(model => model.regions
+  ? model.regions.map((region, index) => ({
+      ...model, mesh: region.mesh, color: region.material.color,
+      label: `${model.name} · ${region.name} (${region.material.id})`, regionIndex: index
+    }))
+  : [model]);
 if (process.argv.includes('--explode')) {
-  manifest.models = manifest.models.map(model => {
+  displayModels = displayModels.map(model => {
     const offset = model.verification?.exploded_offset ?? [0, 0, 0];
     return {...model, mesh: {...model.mesh, vertices: model.mesh.vertices.map(p => p.map((v, i) => v + offset[i]))}};
   });
@@ -65,10 +73,10 @@ function communicate(message, response = true) {
   });
 }
 const colors = ['#48a9d1', '#efb65a', '#86bfa4'];
-const parts = manifest.models.map((model, ref) => ({
-  id: `/OCEx/${model.name}-${model.revision.slice(0,12)}-${model.export_id ?? "legacy"}`,
-  name: `${model.name} · ${model.revision.slice(0,12)}`, type: 'shapes', subtype: 'solid',
-  shape: {ref}, state: [1, 0], color: colors[ref % colors.length], alpha: 1,
+const parts = displayModels.map((model, ref) => ({
+  id: `/OCEx/${model.name}-${model.revision.slice(0,12)}-${model.export_id ?? "legacy"}${model.regionIndex == null ? "" : "-" + model.regionIndex}`,
+  name: `${model.label ?? model.name} · ${model.revision.slice(0,12)}`, type: 'shapes', subtype: 'solid',
+  shape: {ref}, state: [1, 0], color: model.color ?? colors[ref % colors.length], alpha: 1,
   loc: null, renderback: false, accuracy: null, bb: bounds(model.mesh.vertices)
 }));
 const config = await communicate('C:"config"');
@@ -76,9 +84,9 @@ Object.assign(config, {reset_camera: 'iso', ortho: true, axes: false, axes0: tru
   grid: [false, false, false], render_edges: false, _splash: false,
   states: Object.fromEntries(parts.map(p => [p.id, p.state]))});
 const payload = {type: 'data', count: parts.length, config,
-  data: {instances: manifest.models.map(m => instance(m.mesh)), shapes: {
+  data: {instances: displayModels.map(m => instance(m.mesh)), shapes: {
     version: 3, id: '/OCEx', name: `Smith · ${revision}`, loc: null, parts,
-    bb: bounds(manifest.models.flatMap(m => m.mesh.vertices))
+    bb: bounds(displayModels.flatMap(m => m.mesh.vertices))
   }}};
 // Browser screenshots can capture the cleared canvas before its first frame,
 // especially in a background tab. Reject blank frames rather than an old image.

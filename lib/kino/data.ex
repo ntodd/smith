@@ -2,6 +2,12 @@ defmodule Smith.Kino.Data do
   @moduledoc false
   alias Smith.{Geometry, Plane}
 
+  def build(%Smith.Part.Result{} = part, opts) do
+    with {:ok, data} <- build_layers(Smith.Part.layers(part), opts) do
+      {:ok, Map.merge(data, %{revision: part.revision, regions: Smith.Part.summary(part)})}
+    end
+  end
+
   def build(result, opts) do
     tolerance = Keyword.get(opts, :tolerance, 0.03)
     angular = Keyword.get(opts, :angular_tolerance, 0.5)
