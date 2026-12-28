@@ -2,13 +2,16 @@ defmodule Smith.Render do
   @moduledoc """
   Headless orthographic PNG observations of evaluated geometry.
 
-  Uses OCEx tessellation and an Elixir software depth buffer. It requires no
+  Uses OCEx tessellation and an Elixir software depth buffer by default.
+  An optional CPU ray tracer adds soft shadows and highlights. Neither path needs a
   browser, GPU, display server, Python, or Kino. Images are mesh observations,
   not metrology: use `Smith.Measure` and `Smith.Inspection` for BREP checks.
   Material parts use their region colors and include the assignments in PNG metadata.
   Independent opaque layers support colored stage differences.
   """
   alias Smith.{Geometry, Plane, Measure}
+  # Older OCEx packages still support the entire raster path.
+  @compile {:no_warn_undefined, OCEx.Raytrace}
   @type view :: :isometric | :top | :bottom | :front | :back | :left | :right | Plane.t()
   @type color :: {0..255, 0..255, 0..255}
   @type source :: Measure.source() | [{Measure.source(), color()}]
@@ -18,6 +21,14 @@ defmodule Smith.Render do
 
   Options:
 
+    * `renderer: :raster` — use `:raytrace` for opaque studio lighting with
+      contact shadows, ambient occlusion and highlights. Requires an OCEx
+      build with the ray tracer. See [studio previews](inspection.html#studio-previews).
+    * Ray tracing accepts `quality: :draft` or `:final`, `threads:` from 1 to 8
+      and `timeout:` from 1 to 120000 ms for the native job. Defaults are
+      draft, up to eight online schedulers and 60000 ms. Final is limited to
+      1,048,576 pixels. Edge overlays, clipping and wire-only layers return
+      `:unsupported_edges`, `:unsupported_clip` and `:unsupported_wire`.
     * `view: :isometric` — named view or explicit `Smith.Plane`. Top looks
       from +Z, front from −Y, right from +X. Opposite views reverse those axes.
       Plane-local X is screen-right and local Y screen-up.
@@ -30,17 +41,30 @@ defmodule Smith.Render do
       side for observation. Clipping does not cap the mesh or alter geometry;
       use `Smith.section/2` for a measured section face.
 
-  Shading is flat, surfaces are opaque, and a depth buffer resolves visibility.
+  The rasterizer uses flat shading and depth testing. Both paths fit the same
+  camera and opaque layers. A missing native helper returns `:renderer_unavailable`.
+  A busy helper pool returns `:renderer_busy`. No automatic fallback occurs.
+  Scenes exceeding the studio layer or mesh limits return `:invalid_scene`.
+  Empty layers retain their revisions without contributing surfaces.
   PNG metadata records source revisions and view. Empty geometry returns
   `:empty_shape`. Invalid options return `:invalid_options`; geometry failures
   propagate. Rendering runs synchronously in the calling process.
   """
   @spec png(source(), keyword()) :: {:ok, binary()} | {:error, term()}
   def png(source, opts \\ []) do
+    with {:ok, scene} <- prepare(source, opts),
+         {:ok, rows} <- pixels(scene) do
+      {:ok, encode(scene, rows)}
+    end
+  end
+
+  @doc false
+  def prepare(source, opts) do
     with {:ok, config} <- config(opts),
          {:ok, frame} <- Plane.frame(view_plane(config.view)),
          {:ok, clip} <- clip_frame(config.clip),
          {:ok, {layers, identity}} <- scene(source, config),
+         :ok <- supported(layers, config),
          points =
            Enum.flat_map(layers, fn layer -> layer.mesh.vertices ++ List.flatten(layer.lines) end),
          true <- points != [] do
@@ -64,66 +88,147 @@ defmodule Smith.Render do
          (z - zmin) / max(zmax - zmin, 1.0e-9)}
       end
 
-      buffer = :atomics.new(config.width * config.height, signed: false)
+      fit = %{x: (xmin + xmax) / 2, y: (ymin + ymax) / 2, z: (zmin + zmax) / 2, scale: scale}
 
-      for layer <- layers do
-        vertices = List.to_tuple(layer.mesh.vertices)
-
-        for {i, j, k} <- layer.mesh.triangles do
-          world = Enum.map([i, j, k], &elem(vertices, &1))
-          [a, b, c] = Enum.map(world, screen)
-          rgb = shade(world, layer.color, frame)
-          distances = Enum.map(world, &clip_distance(&1, clip))
-          triangle(buffer, [a, b, c], distances, rgb, config)
-        end
-      end
-
-      for layer <- layers,
-          line <- layer.lines,
-          [a, b] <- Enum.chunk_every(line, 2, 1, :discard) do
-        edge(
-          buffer,
-          screen.(a),
-          screen.(b),
-          clip_distance(a, clip),
-          clip_distance(b, clip),
-          config
-        )
-      end
-
-      rows =
-        for y <- 0..(config.height - 1) do
-          pixels =
-            for x <- 0..(config.width - 1), into: <<>> do
-              pixel = :atomics.get(buffer, y * config.width + x + 1)
-              rgb = if pixel == 0, do: 0xF0F5FA, else: Bitwise.band(pixel, 0xFFFFFF)
-              <<rgb::24>>
-            end
-
-          <<0, pixels::binary>>
-        end
-
-      metadata =
-        Map.merge(identity, %{
-          revisions: Enum.map(layers, & &1.revision),
-          view: Geometry.json(config.view),
-          units: "mm",
-          tolerance: config.tolerance,
-          clip: Geometry.json(config.clip)
-        })
-        |> JSON.encode!()
-
-      png =
-        <<137, 80, 78, 71, 13, 10, 26, 10>> <>
-          chunk("IHDR", <<config.width::32, config.height::32, 8, 2, 0, 0, 0>>) <>
-          metadata_chunk(identity, metadata) <>
-          chunk("IDAT", :zlib.compress(IO.iodata_to_binary(rows))) <> chunk("IEND", <<>>)
-
-      {:ok, png}
+      {:ok,
+       %{
+         frame: frame,
+         fit: fit,
+         config: config,
+         layers: layers,
+         identity: identity,
+         screen: screen,
+         clip: clip
+       }}
     else
       false -> {:error, :empty_shape}
       error -> error
     end
+  end
+
+  defp supported(layers, %{renderer: :raytrace}) do
+    cond do
+      Enum.any?(layers, &(&1.mesh.triangles == [] and &1.lines != [])) ->
+        {:error, :unsupported_wire}
+
+      Enum.all?(layers, &(&1.mesh.triangles == [])) ->
+        {:error, :empty_shape}
+
+      not Code.ensure_loaded?(OCEx.Raytrace) ->
+        {:error, :renderer_unavailable}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp supported(_, _), do: :ok
+
+  @doc false
+  def studio_input(%{frame: f, fit: fit, config: c, layers: layers}) do
+    center =
+      f.origin
+      |> Geometry.add(Geometry.scale(f.u, fit.x))
+      |> Geometry.add(Geometry.scale(f.v, fit.y))
+      |> Geometry.add(Geometry.scale(f.n, fit.z))
+
+    camera = %{
+      width: c.width,
+      height: c.height,
+      right: f.u,
+      up: f.v,
+      view: f.n,
+      center: center,
+      span: c.width / fit.scale
+    }
+
+    # Purely subtractive or additive comparisons have an empty side.
+    # Keep all revision identities, but send only surfaces to OCEx.
+    meshes =
+      for %{mesh: %{triangles: [_ | _]} = mesh, color: color} <- layers,
+          do: Map.put(mesh, :color, color)
+
+    {camera, meshes, [quality: c.quality, timeout: c.timeout, threads: c.threads]}
+  end
+
+  defp pixels(%{config: %{renderer: :raytrace}} = scene) do
+    {camera, meshes, opts} = studio_input(scene)
+
+    with {:ok, rgb} <- OCEx.Raytrace.render(camera, meshes, opts),
+         do: {:ok, rows(rgb, camera.width)}
+  end
+
+  defp pixels(%{config: config, frame: frame, layers: layers, screen: screen, clip: clip}) do
+    buffer = :atomics.new(config.width * config.height, signed: false)
+
+    for layer <- layers do
+      vertices = List.to_tuple(layer.mesh.vertices)
+
+      for {i, j, k} <- layer.mesh.triangles do
+        world = Enum.map([i, j, k], &elem(vertices, &1))
+        [a, b, c] = Enum.map(world, screen)
+        rgb = shade(world, layer.color, frame)
+        distances = Enum.map(world, &clip_distance(&1, clip))
+        triangle(buffer, [a, b, c], distances, rgb, config)
+      end
+    end
+
+    for layer <- layers,
+        line <- layer.lines,
+        [a, b] <- Enum.chunk_every(line, 2, 1, :discard) do
+      edge(
+        buffer,
+        screen.(a),
+        screen.(b),
+        clip_distance(a, clip),
+        clip_distance(b, clip),
+        config
+      )
+    end
+
+    rows =
+      for y <- 0..(config.height - 1) do
+        pixels =
+          for x <- 0..(config.width - 1), into: <<>> do
+            pixel = :atomics.get(buffer, y * config.width + x + 1)
+            rgb = if pixel == 0, do: 0xF0F5FA, else: Bitwise.band(pixel, 0xFFFFFF)
+            <<rgb::24>>
+          end
+
+        <<0, pixels::binary>>
+      end
+
+    {:ok, rows}
+  end
+
+  @doc false
+  def rows(rgb, width) do
+    stride = width * 3
+    for <<row::binary-size(^stride) <- rgb>>, do: [0, row]
+  end
+
+  @doc false
+  def encode(%{config: config, layers: layers, identity: identity}, rows) do
+    identity =
+      case config.renderer do
+        :raster -> identity
+        :raytrace -> Map.merge(identity, %{renderer: :raytrace, quality: config.quality})
+      end
+
+    metadata =
+      Map.merge(identity, %{
+        revisions: Enum.map(layers, & &1.revision),
+        view: Geometry.json(config.view),
+        units: "mm",
+        tolerance: config.tolerance,
+        clip: Geometry.json(config.clip)
+      })
+      |> JSON.encode!()
+
+    <<137, 80, 78, 71, 13, 10, 26, 10>> <>
+      chunk("IHDR", <<config.width::32, config.height::32, 8, 2, 0, 0, 0>>) <>
+      metadata_chunk(identity, metadata) <>
+      chunk("IDAT", :zlib.compress(IO.iodata_to_binary(rows))) <> chunk("IEND", <<>>)
   end
 
   # Region names can contain arbitrary UTF-8. PNG tEXt is Latin-1 only.
@@ -151,6 +256,10 @@ defmodule Smith.Render do
 
   defp config(opts) do
     defaults = %{
+      renderer: :raster,
+      quality: :draft,
+      threads: min(System.schedulers_online(), 8),
+      timeout: 60_000,
       view: :isometric,
       width: 640,
       height: 480,
@@ -169,12 +278,39 @@ defmodule Smith.Render do
            color?(c.color) and view_plane(c.view) != nil and is_boolean(c.edges) and
            is_number(c.tolerance) and c.tolerance > 1.0e-7 and
            is_number(c.angular_tolerance) and c.angular_tolerance > 1.0e-7,
-         do: {:ok, c},
+         do: renderer(c, opts),
          else: {:error, :invalid_options}
     else
       {:error, :invalid_options}
     end
   end
+
+  defp renderer(%{renderer: :raster} = c, opts) do
+    if Enum.any?([:quality, :threads, :timeout], &Keyword.has_key?(opts, &1)),
+      do: {:error, :invalid_options},
+      else: {:ok, c}
+  end
+
+  defp renderer(%{renderer: :raytrace} = c, _) do
+    cond do
+      c.edges ->
+        {:error, :unsupported_edges}
+
+      c.clip != nil ->
+        {:error, :unsupported_clip}
+
+      c.quality not in [:draft, :final] or c.threads not in 1..8 or c.timeout not in 1..120_000 ->
+        {:error, :invalid_options}
+
+      c.quality == :final and c.width * c.height > 1_048_576 ->
+        {:error, :invalid_options}
+
+      true ->
+        {:ok, c}
+    end
+  end
+
+  defp renderer(_, _), do: {:error, :invalid_options}
 
   defp color?({r, g, b}), do: Enum.all?([r, g, b], &(is_integer(&1) and &1 in 0..255))
   defp color?(_), do: false
@@ -192,6 +328,9 @@ defmodule Smith.Render do
   defp scene(source, config) do
     with {:ok, layers} <- layers(source, config), do: {:ok, {layers, %{}}}
   end
+
+  defp layers(source, %{renderer: :raytrace}) when is_list(source) and length(source) > 64,
+    do: {:error, :invalid_scene}
 
   defp layers(source, config) do
     sources = if is_list(source), do: source, else: [{source, config.color}]

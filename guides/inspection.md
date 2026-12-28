@@ -239,12 +239,74 @@ images of the excess material. Read the returned manifest rather than selecting
 an old image by its filename. An image generation failure does not write a final
 report manifest; partial image files can remain in that run's directory.
 
-`Smith.Render.write/3` writes an individual PNG. It uses an orthographic software
+`Smith.Render.write/3` writes an individual PNG. By default it uses an orthographic software
 depth buffer, with no GPU, browser, display server, or additional renderer install.
 Top looks from +Z, front from −Y, and right from +X. Named views use world axes,
 not inferred product orientation. Pass a `Smith.Plane` for another convention.
 Images use tessellation. Mesh deflection, numerical measurement tolerance,
 manufacturing tolerance, and printer compensation are different quantities.
+
+## Studio previews
+
+Use `renderer: :raytrace` on an evaluated model, a material part or a list of
+opaque layers. For example, add a contrasting button to the drilled plate
+from the first section.
+
+```elixir
+alias Smith.{Material, Part, Render}
+
+controls =
+  Part.new(:controls)
+  |> Part.region(:base, Smith.from_result(drilled), material: Material.new(:navy, color: "#2C4B72"))
+  |> Part.region(:key, Smith.cylinder(4, 3, at: {20, 12, 6}),
+    material: Material.new(:gold, color: "#FFC446"))
+
+{:ok, controls} = Smith.evaluate(controls)
+opts = [view: :isometric, width: 720, height: 540]
+{:ok, _} = Render.png(controls, opts)
+
+if Code.ensure_loaded?(OCEx.Raytrace) do
+  studio = [renderer: :raytrace, quality: :final] ++ opts
+  {:ok, _} = Render.write(controls, "controls.png", studio)
+end
+```
+
+<div class="smith-doc-preview" data-preview="inspection-controls" data-model="controls" data-label="Gold button on a drilled plate">
+<p>Interactive preview available in HexDocs.</p>
+</div>
+
+Compare the same camera and four material regions on a
+[recessed keypad](https://github.com/ntodd/smith/blob/main/benchmarks/studio.exs).
+Look at the gap around the low green key and the rounded edges of the buttons.
+
+| Default raster | Final studio preview |
+| --- | --- |
+| ![Flat shading on a navy keypad with three colored buttons](figures/studio-raster.png) | ![The same keypad with shadows inside the recesses and highlights on the buttons](figures/studio-final.png) |
+
+Both `Render.png/2` and `Render.write/3` accept the same options. Studio images
+include the renderer and quality in the PNG metadata along with the view,
+revisions and material identities. The fixed lighting uses a virtual floor
+just below the model in world Z. It casts no new geometry into the model.
+
+| Quality | Primary samples per pixel | Light samples per primary | Pixel limit |
+| --- | ---: | ---: | ---: |
+| `:draft` (studio default) | 1 | 6 | 2,097,152 |
+| `:final` | 4 | 16 | 1,048,576 |
+
+Use the default rasterizer for clipping, edges and wire geometry. Studio
+requests for those features return `:unsupported_clip`, `:unsupported_edges`
+or `:unsupported_wire`. Avoid coincident colored surfaces. Each scene can
+have up to 64 layers, 500,000 vertices and 500,000 triangles in total.
+Exceeding those limits returns `:invalid_scene`. Empty comparison layers
+keep their revision in the PNG. A wholly empty scene returns `:empty_shape`.
+
+Studio previews require an OCEx package with the CPU helper. OCEx 0.4.0
+supports raster previews only. A missing helper returns `:renderer_unavailable`.
+Up to two jobs can run at once. A third gets `:renderer_busy` after scene
+packing. Set `:threads` to 1–8 per job (default up to eight online schedulers).
+The native round trip has a 60,000 ms default timeout, adjustable from 1 to
+120,000 ms. On `:render_timeout` the helper stops. To cancel earlier, stop the
+task calling Smith. Scene preparation and PNG encoding are outside that limit.
 
 ## Compare modeling stages
 

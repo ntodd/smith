@@ -64,6 +64,22 @@ jobs:
         run: make check docs notebooks
       - name: Package and isolated consumer
         run: make package package-smoke
+      # Remove this separate integration pass once the locked Hex package ships the helper.
+      - name: Check out the reviewed OCEx renderer for integration only
+        uses: actions/checkout@v4
+        with:
+          repository: ntodd/ocex
+          ref: c6752d9e0e14ef060cba824367fd5d47645cbe4b
+          path: .ci/render-ocex
+          persist-credentials: false
+      - name: Studio previews with the candidate source and packaged helper
+        env:
+          SMITH_REQUIRE_RAYTRACE: '1'
+        run: |
+          (cd .ci/render-ocex && mix hex.build)
+          OCEX_PATH="$GITHUB_WORKSPACE/.ci/render-ocex" MIX_BUILD_ROOT="$GITHUB_WORKSPACE/_build/studio" \
+            mix test test/render_test.exs test/raytrace_property_test.exs
+          OCEX_ARCHIVE="$(find "$GITHUB_WORKSPACE/.ci/render-ocex" -maxdepth 1 -name 'ocex-*.tar')" make package-smoke
       - uses: actions/upload-artifact@v4
         with:
           name: smith-${{ matrix.os }}-${{ matrix.beam.elixir }}

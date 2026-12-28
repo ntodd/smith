@@ -25,7 +25,11 @@ make models
 This variable is an explicit development option, not an automatic sibling lookup.
 The standalone model scripts honor it too. Unset it before public dependency or
 publication checks. Hosted CI always resolves the locked OCEx dependency from
-public Hex. For a release, run `make release-check` and follow the
+public Hex. Until the locked package includes the CPU renderer, CI also tests a
+pinned OCEx revision in a separate build and smoke-tests the two built archives.
+Set `SMITH_REQUIRE_RAYTRACE=1` to require the integration tests with that
+override. See [studio benchmarks](../benchmarks/STUDIO.md) for the pinned
+revision and setup. For a release, run `make release-check` and follow the
 [coordinated release checklist](releasing.md).
 
 `make check` runs formatting, warnings-as-errors compilation, behavioral tests,
