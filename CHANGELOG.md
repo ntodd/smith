@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Support tangent inside and outside rounds on simple polygons with
+  `Smith.Sketch.fillet/2` in either winding.
 - Add sampled wall thickness, feature width and overhang checks to
   `Smith.Inspection` with revision-linked locations and sampling details.
 

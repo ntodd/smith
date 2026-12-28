@@ -119,8 +119,8 @@ defmodule Smith.Sketch do
   Describes a closed polygon from at least three local `{u, v}` points.
 
   Closure is implicit; do not repeat the first point. The outline must
-  enclose nonzero area and form a valid face. Concave polygons are allowed
-  without `fillet/2`.
+  enclose nonzero area and form a valid face. Both convex and concave
+  polygons support `fillet/2`.
 
   Supports `:on`, `:at`, and `:align` as in `rectangle/3`. Alignment
   defaults to `:none`: supplied coordinates are retained, then shifted by
@@ -236,12 +236,16 @@ defmodule Smith.Sketch do
   def on(%__MODULE__{} = sketch, plane), do: %{sketch | plane: plane}
 
   @doc """
-  Sets a common corner radius on the original rectangle or convex polygon.
+  Sets a common corner radius on the original rectangle or simple polygon.
 
-  Accepts only `radius:`, a positive distance in millimeters. Each corner
-  is replaced by a tangent circular arc; adjacent arcs must leave a positive
-  straight segment. Concave, collinear, degenerate, or overlarge fillets
-  fail with `:invalid_fillet`. Circles and authored arc profiles return
+  Accepts only `radius:`, in millimeters. Replaces every outside and inside
+  corner with a tangent circular arc in either polygon winding. The radius
+  and the straight segment left between each pair of arcs must both exceed
+  the native tolerance of 1.0e-7 mm.
+
+  Collinear or degenerate corners, intersecting edges and radii that do
+  not fit return `:invalid_fillet`. A zero-area polygon fails earlier
+  with `:invalid_polygon`. Circles and authored profiles return
   `:unsupported_sketch_fillet`.
 
   Calling this again replaces the earlier radius. Rounding is applied
@@ -500,12 +504,15 @@ defmodule Smith.Sketch do
   defp anchor(values, :max), do: Enum.max(values)
   defp anchor(values, :center), do: (Enum.min(values) + Enum.max(values)) / 2
 
+  @edge_tolerance 1.0e-7
+
   defp rounding(_, :none), do: :ok
 
   defp rounding(%{kind: kind}, opts) when kind in [:rectangle, :polygon] do
-    if Plane.keywords?(opts, [:radius]) and is_number(opts[:radius]) and opts[:radius] > 0,
-      do: :ok,
-      else: {:error, :invalid_fillet}
+    if Plane.keywords?(opts, [:radius]) and is_number(opts[:radius]) and
+         opts[:radius] > @edge_tolerance,
+       do: :ok,
+       else: {:error, :invalid_fillet}
   end
 
   defp rounding(_, _), do: {:error, :unsupported_sketch_fillet}
@@ -523,7 +530,23 @@ defmodule Smith.Sketch do
   defp face(%{points: points}, frame, :none), do: edges_face(lines(points), frame)
 
   defp face(%{points: points}, frame, opts) do
-    with {:ok, edges} <- rounded(points, opts[:radius]), do: edges_face(edges, frame)
+    # OCEx checks the rounded wire when constructing its planar face. Check
+    # the original segments too: trimming can erase a crossing or contact.
+    with {:ok, edges} <- rounded(points, opts[:radius]),
+         true <- simple?(lines(points)),
+         {:ok, face} <- edges_face(edges, frame) do
+      {:ok, face}
+    else
+      false ->
+        {:error, :invalid_fillet}
+
+      {:error, reason}
+      when reason in [:invalid_shape, :open_wire, :disconnected_wire, :invalid_argument] ->
+        {:error, :invalid_fillet}
+
+      error ->
+        error
+    end
   end
 
   defp edges_face(edges, frame) do
@@ -595,44 +618,17 @@ defmodule Smith.Sketch do
     points = if area(points) < 0, do: Enum.reverse(points), else: points
 
     corners =
-      Enum.with_index(points)
-      |> Enum.map(fn {p, i} ->
-        incoming = sub(p, Enum.at(points, i - 1))
-        outgoing = sub(Enum.at(points, rem(i + 1, length(points))), p)
-        turn = :math.atan2(cross(incoming, outgoing), dot(incoming, outgoing))
+      ([List.last(points) | points] ++ [hd(points)])
+      |> Enum.chunk_every(3, 1, :discard)
+      |> Enum.map(fn [a, b, c] -> corner(a, b, c, radius) end)
 
-        if norm(incoming) > 1.0e-9 and norm(outgoing) > 1.0e-9 and turn > 1.0e-9 and
-             turn < :math.pi() - 1.0e-9 do
-          u = scale(incoming, 1 / norm(incoming))
-          v = scale(outgoing, 1 / norm(outgoing))
-          distance = radius * :math.tan(turn / 2)
-          start = sub(p, scale(u, distance))
-          finish = add(p, scale(v, distance))
-          center = add(start, scale({-elem(u, 1), elem(u, 0)}, radius))
+    pairs = Enum.zip(corners, tl(corners) ++ [hd(corners)])
 
-          %{
-            start: start,
-            finish: finish,
-            center: center,
-            distance: distance,
-            length: norm(outgoing),
-            turn: turn
-          }
-        else
-          nil
-        end
-      end)
-
-    if Enum.all?(corners, &is_map/1) and
-         Enum.with_index(corners)
-         |> Enum.all?(fn {c, i} ->
-           next = Enum.at(corners, rem(i + 1, length(corners)))
-           c.distance + next.distance < c.length - 1.0e-9
-         end) do
+    if Enum.all?(pairs, fn {a, b} ->
+         a != nil and b != nil and a.distance + b.distance < a.length - @edge_tolerance
+       end) do
       {:ok,
-       Enum.with_index(corners)
-       |> Enum.flat_map(fn {c, i} ->
-         next = Enum.at(corners, rem(i + 1, length(corners)))
+       Enum.flat_map(pairs, fn {c, next} ->
          {x, y} = sub(c.start, c.center)
 
          [
@@ -643,6 +639,60 @@ defmodule Smith.Sketch do
     else
       {:error, :invalid_fillet}
     end
+  rescue
+    ArithmeticError -> {:error, :invalid_fillet}
+  end
+
+  defp corner(previous, p, following, radius) do
+    incoming = sub(p, previous)
+    outgoing = sub(following, p)
+    turn = :math.atan2(cross(incoming, outgoing), dot(incoming, outgoing))
+
+    if norm(incoming) > @edge_tolerance and norm(outgoing) > @edge_tolerance and
+         abs(turn) > 1.0e-9 and abs(turn) < :math.pi() - 1.0e-9 do
+      u = {ux, uy} = scale(incoming, 1 / norm(incoming))
+      v = scale(outgoing, 1 / norm(outgoing))
+      # Both turns shorten the incident lines. A reflex turn puts the
+      # center on the right of the incoming line and sweeps clockwise.
+      distance = radius * :math.tan(abs(turn) / 2)
+      start = sub(p, scale(u, distance))
+      offset = if turn < 0, do: -radius, else: radius
+
+      %{
+        start: start,
+        finish: add(p, scale(v, distance)),
+        center: add(start, scale({-uy, ux}, offset)),
+        distance: distance,
+        length: norm(outgoing),
+        turn: turn
+      }
+    end
+  end
+
+  defp simple?(lines) do
+    indexed = Enum.with_index(lines)
+    last = length(lines) - 1
+
+    Enum.all?(indexed, fn {{:line, a, b}, i} ->
+      Enum.all?(indexed, fn {{:line, c, d}, j} ->
+        j <= i + 1 or (i == 0 and j == last) or disjoint?(a, b, c, d)
+      end)
+    end)
+  end
+
+  # For collinear segments use the coordinate ranges. For other pairs,
+  # test whether one segment lies strictly to one side of the other.
+  defp disjoint?({ax, ay} = a, {bx, by} = b, {cx, cy} = c, {dx, dy} = d) do
+    max(ax, bx) < min(cx, dx) or max(cx, dx) < min(ax, bx) or
+      max(ay, by) < min(cy, dy) or max(cy, dy) < min(ay, by) or
+      same_side?(a, b, c, d) or same_side?(c, d, a, b)
+  end
+
+  defp same_side?(a, b, c, d) do
+    direction = sub(b, a)
+    u = cross(direction, sub(c, a))
+    v = cross(direction, sub(d, a))
+    (u > 0 and v > 0) or (u < 0 and v < 0)
   end
 
   defp lines(points),

@@ -153,7 +153,31 @@ Use `Smith.extrude/3` for symmetric depth (`both: true`) or wall taper in degree
 (`taper: 5`). Use `Smith.extrude_until/3` to terminate at an infinite plane.
 The [extrusion guide](extrusion.html) explains extent, hole behavior, and limits.
 
-`Sketch.fillet(sketch, radius: r)` sets a uniform 2D corner radius on a rectangle or strictly convex polygon. Calling it again replaces the radius. It constructs tangent lines and circular arcs, accounting for each corner angle and either polygon winding. The radius must leave a positive straight segment between adjacent arcs. Concave polygons, collinear/degenerate corners, arbitrary arc profiles, circles, and overlapping fillets are rejected. Fillets apply to the original outline, before any sketch cuts, regardless of call order. They do not round corners introduced by a cut. Sketch constraint solving and general corner editing remain unsupported.
+`Sketch.fillet(sketch, radius: r)` rounds every corner of a rectangle or
+simple polygon with a tangent circular arc. Either winding works. On this
+L, five outside rounds remove material and the inside round adds it back
+between the tangent points `{5, 4}` and `{4, 5}`.
+
+```elixir
+bracket =
+  Sketch.polygon([{0, 0}, {12, 0}, {12, 4}, {4, 4}, {4, 12}, {0, 12}])
+  |> Sketch.fillet(radius: 1)
+  |> Smith.extrude(3)
+
+{:ok, rounded} = Smith.evaluate(bracket)
+{:ok, volume} = OCEx.volume(rounded.shape)
+true = abs(volume - 3 * (76 + :math.pi())) < 1.0e-6
+```
+
+The radius and each remaining straight segment must exceed 1.0e-7 mm.
+Both the original and rounded outlines must be free of self-intersections.
+Collinear corners, repeated vertices and radii that consume an edge fail
+at evaluation. Circles and authored profiles do not support this operation.
+
+Calling `Sketch.fillet/2` again replaces the radius. Rounding applies to the
+original outline before any sketch cuts, regardless of call order. It leaves
+corners introduced by a cut unchanged. Sketch constraint solving and general
+corner editing remain unsupported.
 
 `Smith.extrude(sketch, distance)` uses the plane's normal. Positive distances extend along the normal and negative distances extend behind the plane. Zero is invalid. Polygon winding does not change the extrusion direction. Bare `Smith.evaluate(sketch)` returns an evaluated face for queries such as `OCEx.area/1`; extrude before printable export or adding it as an assembly part.
 

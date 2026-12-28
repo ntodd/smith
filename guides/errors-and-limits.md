@@ -60,7 +60,7 @@ rendering when the notebook needs to recover from an error.
   wire. It does not infer holes or choose a hit. See [projection](projection.md).
 
 - Sketches have one connected region; cutouts may create multiple inner loops. Sketch union/intersection, constraint solving, and face-attached planes are not implemented. Solid Boolean union and intersection are available through `Smith.fuse/2` and `Smith.common/2`.
-- Sketch fillets round the original convex outline before cuts; they do not round new cut corners.
+- Sketch fillets round inside and outside corners of a simple polygon before cuts. Each edge must retain a straight segment. New cut corners stay sharp.
 - Revolve uses positive angles through 360 degrees; reverse its axis to reverse the sweep.
 - Loft defaults to ruled; `ruled: false` enables smooth interpolation. Both require one closed boundary per section. There are no guide rails, seam controls, or hole-bearing sections.
 - Holes support through-all or flat-bottomed blind depth, with counterbore and countersink entries. They do not model threads or drill-point tips. See [mechanical parts](mechanical-parts.md).
