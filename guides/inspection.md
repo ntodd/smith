@@ -189,7 +189,8 @@ therefore pass. Inspect `shortest_corner` for the shortest chord's length,
 endpoints, solid index and any material region. Check sharp tips separately.
 The corner rule works on planar patches. Tessellated curves can leave
 facets touching a rim only at a vertex, so even a thick cone can yield
-an inconclusive result.
+an inconclusive result. A slanted end on a planar part can also be
+inconclusive when the chord projects beyond the shared edge.
 
 For other oblique exits, `sampling.excluded_samples` counts the rays.
 With one subdivision, each such first ray triggers three extra probes on

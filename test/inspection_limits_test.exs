@@ -2,6 +2,7 @@ defmodule Smith.InspectionLimitsTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
   alias Smith.{Geometry, Inspection, Material, SVG}
+  alias Smith.Inspection.Corners
 
   @runs String.to_integer(System.get_env("SMITH_PROPERTY_RUNS", "24"))
   if @runs < 1, do: raise("SMITH_PROPERTY_RUNS must be positive")
@@ -242,12 +243,77 @@ defmodule Smith.InspectionLimitsTest do
     end
   end
 
-  test "a V groove that breaks through the base only exempts chords along the actual edge" do
+  property "both chord endpoints must lie over the same finite edge in either order" do
+    check all(
+            degrees <- integer(-180..180),
+            rise <- integer(-3..3),
+            first <- integer(1..20),
+            gap <- integer(1..10),
+            last <- integer(1..20),
+            max_runs: @runs
+          ) do
+      # Determine the answer in one dimension before placing the edge in 3D.
+      second = first + gap
+      finish = second + last
+      intervals = [{0, first}, {second, finish}]
+      angle = degrees * :math.pi() / 180
+      {c, s} = {:math.cos(angle), :math.sin(angle)}
+      axis = Geometry.scale({c, s, rise}, 1 / :math.sqrt(1 + rise * rise))
+
+      point = fn x, y ->
+        {a, b, d} = Geometry.scale(axis, x)
+        {a - s * y + 5, b + c * y - 8, d + 7}
+      end
+
+      edges = for {lo, hi} <- intervals, do: {1, {point.(lo, 0), axis, hi - lo}}
+      source = %{corners: edges}
+
+      coordinates = [
+        -1,
+        0,
+        first / 2,
+        first,
+        first + gap / 2,
+        second,
+        second + last / 2,
+        finish,
+        finish + 1
+      ]
+
+      for a <- coordinates, b <- coordinates do
+        same = Enum.any?(intervals, fn {lo, hi} -> lo <= min(a, b) and max(a, b) <= hi end)
+        assert Corners.along_edge?(source, %{patch: 1}, point.(a, 2), point.(b, -3)) == same
+      end
+
+      refute Corners.along_edge?(source, %{patch: 2}, point.(0, 1), point.(first, 2))
+    end
+  end
+
+  defp ramped_plate(breakthrough) do
+    # Cutter tip height at y is (breakthrough - y) / 50 mm.
+    h = (breakthrough + 5) / 50
+
     cutter =
-      Smith.polygon([{10, -5, 0.8}, {11, -5, 2.532}, {9, -5, 2.532}])
+      Smith.polygon([{10, -5, h}, {11, -5, h + 1.732}, {9, -5, h + 1.732}])
       |> Smith.extrude({0, 50, -1})
 
-    plate = Smith.box(20, 40, 1) |> Smith.cut(cutter)
+    Smith.box(20, 40, 1) |> Smith.cut(cutter)
+  end
+
+  property "moving a groove's breakthrough preserves evidence of its thin web" do
+    check all(y <- integer(20..38), n <- integer(1..4), max_runs: @runs) do
+      plate = ramped_plate(y)
+      check = inspect_source(plate, :wall_thickness, @wall ++ [subdivisions: n])
+      assert check.status == :error
+      assert check.reason == :inconclusive_width
+      span = check.shortest_excluded
+      assert span.depth_mm < 0.8
+      assert min(elem(span.point_a, 1), elem(span.point_b, 1)) < y
+    end
+  end
+
+  test "a V groove that breaks through the base only exempts chords along the actual edge" do
+    plate = ramped_plate(35)
 
     # The groove runs above the bottom until y=35, then breaks through.
     for n <- [1, 2, 16],
