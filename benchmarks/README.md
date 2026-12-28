@@ -1,5 +1,7 @@
 # Performance review
 
+See [studio preview measurements](STUDIO.md) for raster and ray-traced PNG timings.
+
 For the next evaluator pass, see [incremental evaluation and transform fusion](INCREMENTAL_EVALUATION.md),
 including cold-cache costs and warm incremental reuse.
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add optional CPU studio lighting to `Smith.Render.png/2` and `write/3` with
+  `renderer: :raytrace` on a compatible OCEx build. Raster remains the default.
 - Support tangent inside and outside rounds on simple polygons with
   `Smith.Sketch.fillet/2` in either winding.
 - Add sampled wall thickness, feature width and overhang checks to

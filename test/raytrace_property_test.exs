@@ -1,6 +1,6 @@
 defmodule Smith.RaytraceTest do
   use ExUnit.Case
-  alias Smith.{Material, Part, Plane, Render}
+  alias Smith.{Plane, Render}
 
   test "raster stays the default, including bytes, edges and clipping" do
     for opts <- [[], [edges: true, clip: {Plane.xy(), :positive}]] do
@@ -19,6 +19,8 @@ defmodule Smith.RaytraceTest do
           [quality: :draft],
           [renderer: :raytrace, quality: :preview],
           [renderer: :raytrace, timeout: -1],
+          [renderer: :raytrace, threads: 0],
+          [renderer: :raytrace, threads: 9],
           [renderer: :raytrace, quality: :final, width: 1500, height: 1000]
         ] do
       assert {:error, :invalid_options} = Render.png(model, opts)
@@ -34,6 +36,65 @@ defmodule Smith.RaytraceTest do
 
     assert {:error, :unsupported_wire} =
              Render.png([{model, {0, 1, 2}}, {line, {4, 5, 6}}], renderer: :raytrace)
+  end
+
+  unless Code.ensure_loaded?(OCEx.Raytrace) do
+    @tag :tmp_dir
+    test "a missing helper cannot silently substitute a raster or overwrite a file", %{
+      tmp_dir: tmp
+    } do
+      path = Path.join(tmp, "previous.png")
+      File.write!(path, "previous")
+      model = Smith.box(2, 2, 2)
+      assert {:error, :renderer_unavailable} = Render.png(model, renderer: :raytrace)
+      assert {:error, :renderer_unavailable} = Render.write(model, path, renderer: :raytrace)
+      assert File.read!(path) == "previous"
+    end
+  end
+end
+
+defmodule Smith.StudioIntegrationTest do
+  use ExUnit.Case
+  use ExUnitProperties
+  alias Smith.{Material, Part, Plane, Render}
+
+  unless Code.ensure_loaded?(OCEx.Raytrace) or System.get_env("SMITH_REQUIRE_RAYTRACE") == "1" do
+    @moduletag skip: "requires an OCEx build containing the ray tracer"
+  end
+
+  @runs String.to_integer(System.get_env("SMITH_PROPERTY_RUNS", "16"))
+  if @runs < 1, do: raise("SMITH_PROPERTY_RUNS must be positive")
+
+  property "the fitted border follows the raster camera across translated boxes" do
+    check all(
+            w <- integer(3..18),
+            h <- integer(3..18),
+            d <- integer(3..18),
+            offset <- integer(-1000..1000),
+            view <- member_of([:front, :back, :top, :bottom, :left, :right]),
+            max_runs: @runs
+          ) do
+      box = Smith.box(w, h, d, at: {offset, -offset, 2 * offset})
+      compare_bounds(box, view)
+    end
+  end
+
+  @tag :tmp_dir
+  test "a timed-out worker leaves the existing preview intact", %{tmp_dir: tmp} do
+    path = Path.join(tmp, "previous.png")
+    File.write!(path, "previous")
+
+    assert {:error, :render_timeout} =
+             Render.write(Smith.box(1, 2, 3), path,
+               renderer: :raytrace,
+               width: 1024,
+               height: 1024,
+               threads: 1,
+               quality: :final,
+               timeout: 5
+             )
+
+    assert File.read!(path) == "previous"
   end
 
   @tag :tmp_dir
@@ -58,7 +119,8 @@ defmodule Smith.RaytraceTest do
 
     for quality <- [:draft, :final] do
       opts = [renderer: :raytrace, quality: quality, view: :top, width: 180, height: 120]
-      assert {:ok, png} = Render.png(result, opts)
+      assert {:ok, png} = Render.png(result, [threads: 1] ++ opts)
+      assert {:ok, ^png} = Render.png(result, [threads: 4] ++ opts)
       {raw, meta} = decode(png)
       assert meta["revision"] == result.revision
       assert meta["revisions"] == Enum.map(result.regions, & &1.result.revision)
@@ -71,6 +133,10 @@ defmodule Smith.RaytraceTest do
         color = pixel(raw, 180, x, 60)
         for i <- 0..2, i != channel, do: assert(elem(color, channel) > elem(color, i) + 60)
       end
+
+      # On the base just beside a cap, visibility drops toward the contact.
+      total = fn x -> Enum.sum(for y <- 53..66, do: elem(pixel(raw, 180, x, y), 0)) end
+      assert total.(75) < total.(64)
 
       path = Path.join(tmp, "keys.png")
       assert {:ok, ^path} = Render.write(part, path, opts)
@@ -95,11 +161,15 @@ defmodule Smith.RaytraceTest do
           :right,
           Plane.new(normal: {3, 2, 4}, origin: {30, 50, -27})
         ] do
-      opts = [width: 127, height: 94, view: view, color: {208, 30, 30}]
-      assert {:ok, raster} = Render.png(box, opts)
-      assert {:ok, ray} = Render.png(box, [renderer: :raytrace] ++ opts)
-      for {a, b} <- Enum.zip(bounds(raster), bounds(ray)), do: assert_in_delta(a, b, 1)
+      compare_bounds(box, view)
     end
+  end
+
+  defp compare_bounds(box, view) do
+    opts = [width: 127, height: 94, view: view, color: {208, 30, 30}]
+    assert {:ok, raster} = Render.png(box, opts)
+    assert {:ok, ray} = Render.png(box, [renderer: :raytrace] ++ opts)
+    for {a, b} <- Enum.zip(bounds(raster), bounds(ray)), do: assert_in_delta(a, b, 1)
   end
 
   defp bounds(png) do
