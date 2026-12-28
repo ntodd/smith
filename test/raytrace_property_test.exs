@@ -38,6 +38,16 @@ defmodule Smith.RaytraceTest do
              Render.png([{model, {0, 1, 2}}, {line, {4, 5, 6}}], renderer: :raytrace)
   end
 
+  test "empty Boolean results are distinct from wires, even without the helper" do
+    box = Smith.box(4, 5, 2)
+    {:ok, change} = Smith.Inspection.compare(box, box)
+
+    for renderer <- [:raster, :raytrace] do
+      assert {:error, :empty_shape} = Render.png(change.added, renderer: renderer)
+      assert {:error, :empty_shape} = Render.png([], renderer: renderer)
+    end
+  end
+
   unless Code.ensure_loaded?(OCEx.Raytrace) do
     @tag :tmp_dir
     test "a missing helper cannot silently substitute a raster or overwrite a file", %{
@@ -77,6 +87,21 @@ defmodule Smith.StudioIntegrationTest do
       box = Smith.box(w, h, d, at: {offset, -offset, 2 * offset})
       compare_bounds(box, view)
     end
+  end
+
+  test "empty comparison layers keep their revision without changing the visible geometry" do
+    base = Smith.box(12, 8, 2)
+    {:ok, drilled} = base |> Smith.cut(Smith.cylinder(1, 4, at: {4, 4, -1})) |> Smith.evaluate()
+    {:ok, change} = Smith.Inspection.compare(base, drilled)
+    assert change.added_mm3 == 0.0
+    visible = [{drilled, {130, 150, 170}}, {change.removed, {210, 55, 45}}]
+    layers = visible ++ [{change.added, {45, 170, 90}}]
+    opts = [renderer: :raytrace, width: 96, height: 80, view: :top]
+    assert {:ok, reference} = Render.png(visible, opts)
+    assert {:ok, png} = Render.png(layers, opts)
+    {raw, metadata} = decode(png)
+    assert raw == elem(decode(reference), 0)
+    assert metadata["revisions"] == Enum.map(layers, fn {result, _} -> result.revision end)
   end
 
   @tag :tmp_dir
