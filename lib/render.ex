@@ -44,6 +44,8 @@ defmodule Smith.Render do
   The rasterizer uses flat shading and depth testing. Both paths fit the same
   camera and opaque layers. A missing native helper returns `:renderer_unavailable`.
   A busy helper pool returns `:renderer_busy`. No automatic fallback occurs.
+  Scenes exceeding the studio layer or mesh limits return `:invalid_scene`.
+  Empty layers retain their revisions without contributing surfaces.
   PNG metadata records source revisions and view. Empty geometry returns
   `:empty_shape`. Invalid options return `:invalid_options`; geometry failures
   propagate. Rendering runs synchronously in the calling process.
@@ -106,9 +108,17 @@ defmodule Smith.Render do
 
   defp supported(layers, %{renderer: :raytrace}) do
     cond do
-      Enum.any?(layers, &(&1.mesh.triangles == [])) -> {:error, :unsupported_wire}
-      not Code.ensure_loaded?(OCEx.Raytrace) -> {:error, :renderer_unavailable}
-      true -> :ok
+      Enum.any?(layers, &(&1.mesh.triangles == [] and &1.lines != [])) ->
+        {:error, :unsupported_wire}
+
+      Enum.all?(layers, &(&1.mesh.triangles == [])) ->
+        {:error, :empty_shape}
+
+      not Code.ensure_loaded?(OCEx.Raytrace) ->
+        {:error, :renderer_unavailable}
+
+      true ->
+        :ok
     end
   end
 
@@ -132,7 +142,12 @@ defmodule Smith.Render do
       span: c.width / fit.scale
     }
 
-    meshes = Enum.map(layers, &Map.put(&1.mesh, :color, &1.color))
+    # Purely subtractive or additive comparisons have an empty side.
+    # Keep all revision identities, but send only surfaces to OCEx.
+    meshes =
+      for %{mesh: %{triangles: [_ | _]} = mesh, color: color} <- layers,
+          do: Map.put(mesh, :color, color)
+
     {camera, meshes, [quality: c.quality, timeout: c.timeout, threads: c.threads]}
   end
 
@@ -326,7 +341,7 @@ defmodule Smith.Render do
              {:ok, result} <- Geometry.result(source),
              {:ok, mesh} <- OCEx.mesh(result.shape, config.tolerance, config.angular_tolerance),
              {:ok, lines} <-
-               if(config.edges or (config.renderer == :raster and mesh.triangles == []),
+               if(config.edges or mesh.triangles == [],
                  do: OCEx.polylines(result.shape, config.tolerance, config.angular_tolerance),
                  else: {:ok, []}
                ) do

@@ -36,7 +36,11 @@ A BREP revision identifies that serialized geometry. It is not a semantic design
 
 OCEx performs CPU-bound work on dirty schedulers, with a mutex serializing native operations. Other ordinary BEAM processes remain schedulable, but submitting more geometry tasks does not create parallel kernel throughput. Evaluation is synchronous. Timing out or killing the caller cannot interrupt an already running native operation.
 
-C++ exceptions are caught and translated. A native memory fault can still terminate the VM. Run experimental or untrusted modeling workloads in a separate OS process when isolation is required. NIF hot upgrade, hard cancellation, and external worker orchestration are not included.
+C++ exceptions are caught and translated. A native memory fault can still terminate the VM. Run experimental or untrusted modeling workloads in a separate OS process when isolation is required. Geometry operations in the NIF do not support hot upgrade or hard cancellation.
+
+The optional [studio renderer](inspection.html#studio-previews) uses a separate
+CPU process. The native rendering job stops on timeout or caller exit. This
+does not cancel geometry evaluation or tessellation already running in the NIF.
 
 ## Inspection and drawing failures
 

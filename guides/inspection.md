@@ -281,7 +281,7 @@ Look at the gap around the low green key and the rounded edges of the buttons.
 
 | Default raster | Final studio preview |
 | --- | --- |
-| ![Flat shading on a navy keypad with three colored buttons](guides/images/studio-raster.png) | ![The same keypad with shadows inside the recesses and highlights on the buttons](guides/images/studio-final.png) |
+| ![Flat shading on a navy keypad with three colored buttons](figures/studio-raster.png) | ![The same keypad with shadows inside the recesses and highlights on the buttons](figures/studio-final.png) |
 
 Both `Render.png/2` and `Render.write/3` accept the same options. Studio images
 include the renderer and quality in the PNG metadata along with the view,
@@ -297,6 +297,8 @@ Use the default rasterizer for clipping, edges and wire geometry. Studio
 requests for those features return `:unsupported_clip`, `:unsupported_edges`
 or `:unsupported_wire`. Avoid coincident colored surfaces. Each scene can
 have up to 64 layers, 500,000 vertices and 500,000 triangles in total.
+Exceeding those limits returns `:invalid_scene`. Empty comparison layers
+keep their revision in the PNG. A wholly empty scene returns `:empty_shape`.
 
 Studio previews require an OCEx package with the CPU helper. OCEx 0.4.0
 supports raster previews only. A missing helper returns `:renderer_unavailable`.
