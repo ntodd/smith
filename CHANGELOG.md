@@ -1,20 +1,39 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
-- Add optional CPU studio lighting to `Smith.Render.png/2` and `write/3` with
-  `renderer: :raytrace` on a compatible OCEx build. Raster remains the default.
-- Support tangent inside and outside rounds on simple polygons with
-  `Smith.Sketch.fillet/2` in either winding.
-- Add sampled wall thickness, feature width and overhang checks to
-  `Smith.Inspection` with revision-linked locations and sampling details.
+### Materials and SVG artwork
 
-- Add `Smith.Material` and `Smith.Part` for named, checked material regions,
-  colored previews, inspection reports and a single multipart 3MF per part.
-- Add `Smith.SVG.inlay/3` to clip layered artwork to a planar face, cut blind
-  pockets and return flush material regions in a shared coordinate frame.
-- Preserve exact SVG circle fills and strokes under uniform scaling so
-  coincident outlines do not leave thin islands.
+- Assign named materials to regions with `Smith.Material` and `Smith.Part`.
+  Preview and inspect regions together and export a multipart 3MF with
+  the material assignments intact.
+- Use `Smith.SVG.inlay/3` to clip layered artwork to a planar face, cut
+  blind pockets and fill them with flush material regions.
+- Preserve exact SVG circles and strokes under uniform scaling to avoid
+  thin islands between coincident outlines.
+
+### Modeling and inspection
+
+- Round inside and outside corners of simple polygons with
+  `Smith.Sketch.fillet/2`. Both polygon windings are supported.
+- Check sampled wall thickness, feature width and overhangs with
+  `Smith.Inspection`. Reports include measurement locations and the
+  geometry revision for tracing results back to the model.
+
+### Studio previews
+
+- Pass `renderer: :raytrace` to `Smith.Render.png/2` or `Smith.Render.write/3`
+  for CPU-rendered shadows and highlights. Choose `:draft` or `:final`.
+  The existing rasterizer remains the default.
+- Studio previews preserve the fitted camera, material identities and
+  revisions. Empty comparison layers keep their revision without adding
+  geometry to the render.
+
+### Upgrading
+
+Update Smith to `~> 0.5.0`. This release requires OCEx `~> 0.5.0` and
+continues to use OCCT 7.9.3. Keep the OCEx `priv/ocex_raytrace` executable
+in deployments that generate studio previews.
 
 ## 0.4.0
 

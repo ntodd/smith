@@ -1,8 +1,8 @@
 # Releasing OCEx and Smith
 
 Release **OCEx first, then Smith**. Each is a separate Git repository and Hex
-package. For 0.4.0, OCEx is already published: start at the Smith section.
-Do not rebuild or move the published OCEx tag.
+package. If the required OCEx release is already on public Hex, begin with Smith.
+Leave published tags in place.
 
 ## Before either release
 
@@ -28,8 +28,8 @@ Review the generated docs and package file list, commit the release changes,
 push, and wait for CI to pass. Then tag that commit and publish:
 
 ```sh
-git tag -a v0.4.0 -m "OCEx 0.4.0"
-git push origin v0.4.0
+git tag -a v0.5.0 -m "OCEx 0.5.0"
+git push origin v0.5.0
 mix hex.publish --dry-run
 mix hex.publish
 ```
@@ -53,14 +53,14 @@ cache, then runs formatting, compilation,
 tests, model acceptance checks, executable docs, notebooks, package build and an
 isolated archive installation. The smoke test fetches the locked OCEx version
 from Hex and checks geometry, SVG holes and extrusion, text, STEP, drawings and
-printable exports without Kino. CI also uses public OCEx by default.
+printable exports and ray-traced previews without Kino. CI also uses public OCEx by default.
 
 Review `git diff`, the changelog and `doc/index.html`. Commit all release changes,
 including `mix.lock`, push, and wait for CI to pass. Only then tag and publish:
 
 ```sh
-git tag -a v0.4.0 -m "Smith 0.4.0"
-git push origin v0.4.0
+git tag -a v0.5.0 -m "Smith 0.5.0"
+git push origin v0.5.0
 mix hex.publish --dry-run
 mix hex.publish
 ```
@@ -80,14 +80,14 @@ release_check=$(mktemp -d)
 cp scripts/package-smoke.exs "$release_check/model.exs"
 (
   cd "$release_check"
-  env -u OCEX_PATH -u OCEX_ARCHIVE SMITH_VERSION=0.4.0 \
+  env -u OCEX_PATH -u OCEX_ARCHIVE SMITH_VERSION=0.5.0 \
     HEX_HOME="$release_check/hex" MIX_INSTALL_DIR="$release_check/install" \
     elixir model.exs
 )
 ```
 
 Open an unmodified public Livebook to verify installation with Kino. Inspect
-[Smith 0.4.0 HexDocs](https://hexdocs.pm/smith/0.4.0/), including interactive
+[Smith 0.5.0 HexDocs](https://hexdocs.pm/smith/0.5.0/), including interactive
 previews, SVG sizing, navigation and source links. Keep the native toolkit
 installed on consumer machines; the packages do not ship precompiled NIFs.
 

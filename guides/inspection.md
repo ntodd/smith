@@ -265,10 +265,8 @@ controls =
 opts = [view: :isometric, width: 720, height: 540]
 {:ok, _} = Render.png(controls, opts)
 
-if Code.ensure_loaded?(OCEx.Raytrace) do
-  studio = [renderer: :raytrace, quality: :final] ++ opts
-  {:ok, _} = Render.write(controls, "controls.png", studio)
-end
+studio = [renderer: :raytrace, quality: :final] ++ opts
+{:ok, _} = Render.write(controls, "controls.png", studio)
 ```
 
 <div class="smith-doc-preview" data-preview="inspection-controls" data-model="controls" data-label="Gold button on a drilled plate">
@@ -276,7 +274,7 @@ end
 </div>
 
 Compare the same camera and four material regions on a
-[recessed keypad](https://github.com/ntodd/smith/blob/main/benchmarks/studio.exs).
+[recessed keypad](https://github.com/ntodd/smith/blob/v0.5.0/benchmarks/studio.exs).
 Look at the gap around the low green key and the rounded edges of the buttons.
 
 | Default raster | Final studio preview |
@@ -300,8 +298,9 @@ have up to 64 layers, 500,000 vertices and 500,000 triangles in total.
 Exceeding those limits returns `:invalid_scene`. Empty comparison layers
 keep their revision in the PNG. A wholly empty scene returns `:empty_shape`.
 
-Studio previews require an OCEx package with the CPU helper. OCEx 0.4.0
-supports raster previews only. A missing helper returns `:renderer_unavailable`.
+OCEx 0.5.0 builds the CPU helper alongside the NIF. Keep
+`priv/ocex_raytrace` executable when deploying OCEx. A missing helper
+returns `:renderer_unavailable`.
 Up to two jobs can run at once. A third gets `:renderer_busy` after scene
 packing. Set `:threads` to 1–8 per job (default up to eight online schedulers).
 The native round trip has a 60,000 ms default timeout, adjustable from 1 to

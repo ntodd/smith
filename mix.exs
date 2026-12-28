@@ -4,7 +4,7 @@ defmodule Smith.MixProject do
   def project do
     [
       app: :smith,
-      version: "0.4.0",
+      version: "0.5.0",
       elixir: "~> 1.18",
       name: "Smith",
       description:
@@ -15,7 +15,10 @@ defmodule Smith.MixProject do
       aliases: [docs: ["run scripts/build-doc-previews.exs", "docs"]],
       package: [
         licenses: ["MIT", "OFL-1.1"],
-        links: %{"GitHub" => "https://github.com/ntodd/smith"},
+        links: %{
+          "GitHub" => "https://github.com/ntodd/smith",
+          "Changelog" => "https://hexdocs.pm/smith/0.5.0/changelog.html"
+        },
         files:
           ~w(lib priv guides examples skills llms.txt scripts/build-doc-previews.exs mix.exs .formatter.exs README.md CHANGELOG.md LICENSE)
       ],
@@ -34,8 +37,8 @@ defmodule Smith.MixProject do
         before_closing_body_tag: %{
           html: ~s(<script type="module" src="preview/docs.js"></script>)
         },
-        source_ref: "v0.4.0",
-        source_url_pattern: "https://github.com/ntodd/smith/blob/v0.4.0/%{path}#L%{line}",
+        source_ref: "v0.5.0",
+        source_url_pattern: "https://github.com/ntodd/smith/blob/v0.5.0/%{path}#L%{line}",
         extras: [
           "README.md",
           "guides/getting-started.md",
@@ -127,7 +130,7 @@ defmodule Smith.MixProject do
     # An explicit opt-in for repository development; published consumers use Hex.
     ocex =
       case System.get_env("OCEX_PATH") do
-        nil -> {:ocex, "~> 0.4.0"}
+        nil -> {:ocex, "~> 0.5.0"}
         path -> {:ocex, path: path}
       end
 

@@ -68,10 +68,6 @@ defmodule Smith.StudioIntegrationTest do
   use ExUnitProperties
   alias Smith.{Material, Part, Plane, Render}
 
-  unless Code.ensure_loaded?(OCEx.Raytrace) or System.get_env("SMITH_REQUIRE_RAYTRACE") == "1" do
-    @moduletag skip: "requires an OCEx build containing the ray tracer"
-  end
-
   @runs String.to_integer(System.get_env("SMITH_PROPERTY_RUNS", "16"))
   if @runs < 1, do: raise("SMITH_PROPERTY_RUNS must be positive")
 

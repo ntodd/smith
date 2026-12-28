@@ -1,4 +1,4 @@
-Mix.install([{:smith, "~> 0.4.0"}])
+Mix.install([{:smith, "~> 0.5.0"}])
 
 alias Smith.{Drawing, Inspection, Measure}
 

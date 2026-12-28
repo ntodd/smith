@@ -70,14 +70,9 @@ true = xml =~ "<basematerials" and xml =~ ~s(name="ink") and xml =~ "<components
 true = preview =~ "#FFFFFF" and preview =~ "#000000"
 IO.puts("Verified archive-installed materials, multipart 3MF and colored preview without Kino")
 
-if Code.ensure_loaded?(OCEx.Raytrace) or System.get_env("SMITH_REQUIRE_RAYTRACE") == "1" do
-  {:ok, studio} = Smith.Render.png(marker, renderer: :raytrace, quality: :final, width: 96, height: 96)
-  true = studio =~ "raytrace" and studio =~ "#FFFFFF" and studio =~ "#000000"
-  IO.puts("Verified archive-installed studio helper through Smith")
-else
-  {:error, :renderer_unavailable} = Smith.Render.png(marker, renderer: :raytrace)
-  IO.puts("Verified explicit error with the older OCEx archive")
-end
+{:ok, studio} = Smith.Render.png(marker, renderer: :raytrace, quality: :final, width: 96, height: 96)
+true = studio =~ "raytrace" and studio =~ "#FFFFFF" and studio =~ "#000000"
+IO.puts("Verified archive-installed studio helper through Smith")
 
 alias Smith.{Path, Plane, Selector, Sketch}
 path = Path.new([Smith.line({0, 0, 0}, {0, 0, 10})])

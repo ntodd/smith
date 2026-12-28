@@ -15,7 +15,7 @@ each stage.
 Install the native toolkit using the [installation guide](https://hexdocs.pm/ocex/installation.html), then save this as `mount.exs`:
 
 ```elixir
-Mix.install([{:smith, "~> 0.4.0"}])
+Mix.install([{:smith, "~> 0.5.0"}])
 alias Smith.Sketch
 
 model =
@@ -37,7 +37,7 @@ IO.puts(files.three_mf)
 
 Run `elixir mount.exs`. The output bundle includes STEP, BREP, binary STL, and 3MF files, plus a report of the mesh and STEP checks. Every export gets a new directory; earlier exports remain available. 3MF contains printable geometry, without printer or slicer settings.
 
-In an existing Mix project, add `{:smith, "~> 0.4.0"}` to `deps/0`. Smith requires Elixir 1.18+ and a supported native installation; see the installation guide for the tested OS/OTP combinations. No display server is required to model, mesh, or export.
+In an existing Mix project, add `{:smith, "~> 0.5.0"}` to `deps/0`. Smith requires Elixir 1.18+ and a supported native installation; see the installation guide for the tested OS/OTP combinations. No display server is required to model, mesh, or export.
 
 The [HexDocs version of this README](https://hexdocs.pm/smith/readme.html) includes interactive previews below the examples. Drag to rotate, scroll to zoom, or open a preview fullscreen. GitHub shows still images.
 
@@ -203,6 +203,8 @@ Smith covers explicit dimensions, Boolean operations, edge and face selection, e
 There is no sketch constraint solver, persistent topology naming, closed-linkage solver, or STEP product tree. Assembly joints provide directed rigid placement with explicit motion coordinates. Surface offsets follow 3D normals; planar sketch-outline offsets are not implemented. Thickening requires an open surface. Sketch subtraction retains one connected region. Loft and sweep sections cannot contain holes; sweep profiles must be placed explicitly. Shelling requires an opening.
 
 OCEx serializes native operations on dirty CPU schedulers. Kernel calls are synchronous and cannot be forcibly cancelled. A native memory fault can terminate the BEAM. These limits are explained in the error guide. Export checks include mesh connectivity and volume agreement. Run [inspection checks](guides/inspection.md) separately for clearances, sampled wall thickness, feature widths and overhangs. Printer settings belong in the slicer.
+
+See the [changelog](CHANGELOG.md) for new features and upgrade notes.
 
 Source is MIT licensed. OCCT is a separately installed dependency with its own license. See [the repository](https://github.com/ntodd/smith) for development, CI, release instructions, and the full deck clip and plant stand examples.
 

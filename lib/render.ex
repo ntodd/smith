@@ -10,8 +10,6 @@ defmodule Smith.Render do
   Independent opaque layers support colored stage differences.
   """
   alias Smith.{Geometry, Plane, Measure}
-  # Older OCEx packages still support the entire raster path.
-  @compile {:no_warn_undefined, OCEx.Raytrace}
   @type view :: :isometric | :top | :bottom | :front | :back | :left | :right | Plane.t()
   @type color :: {0..255, 0..255, 0..255}
   @type source :: Measure.source() | [{Measure.source(), color()}]
