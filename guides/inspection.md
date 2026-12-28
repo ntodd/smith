@@ -110,6 +110,117 @@ tolerance: 1.0e-6}`. It measures material distance and also checks common volume
 A pin contained inside solid material has zero distance, but that is interference,
 not a successful zero-clearance fit. Linear and volume tolerances are separate.
 
+## Wall thickness, feature width and overhangs
+
+Run these optional checks before export. Set the limits from the design.
+They work without a printer profile or a slicer.
+
+```elixir
+tray = Smith.box(20, 16, 10)
+       |> Smith.shell(openings: Selector.facing(:z), thickness: -0.6, count: 1)
+stripe = Smith.box(0.5, 8, 0.2)
+bracket = Smith.box(4, 6, 8) |> Smith.fuse(Smith.box(7, 6, 1, at: {0, 0, 8}))
+
+{:ok, limits} = Inspection.run(%{tray: tray, stripe: stripe, bracket: bracket}, checks: [
+  {:wall_thickness, :tray, minimum: 0.8, tolerance: 0.001, subdivisions: 2},
+  {:feature_width, :stripe, normal: {0, 0, 1}, minimum: 0.4, tolerance: 0.001},
+  {:overhang, :bracket, build_direction: {0, 0, 1}, maximum: 45, tolerance: 0.01,
+    reference_point: {0, 0, 0}, contact_tolerance: 1.0e-6},
+  {:overhang, :bracket, build_direction: {0, 1, 0}, maximum: 45, tolerance: 0.01,
+    reference_point: {0, 0, 0}, contact_tolerance: 1.0e-6}
+])
+
+[:failed, :passed, :failed, :passed] = Enum.map(limits.checks, & &1.status)
+{:ok, limits_json} = Inspection.json(limits)
+IO.puts(limits_json)
+```
+
+**Wall thickness** measures the shortest sampled span through solid material.
+From each sample, a ray follows the inward facet normal to the first boundary
+of that solid. A void ends the span. The exit normal must be within 45° of
+the ray to count, which filters grazing hits on adjacent sides. The tray wall
+measures 0.6 mm. Each solid in a compound is inspected independently. Fuse
+touching solids first to inspect their continuous material.
+
+**Feature width** uses the same test in planes perpendicular to `normal`.
+It projects the facet normals into these planes. Facets whose normals are
+within 5° of either axis direction are treated as caps and skipped.
+The stripe measures 0.5 mm across even though it is only 0.2 mm deep.
+Use the artwork plane normal for extruded details. The check measures local
+chords, so rounded ends and tapered tips can give small widths. For a
+`Smith.Part`, feature checks examine each material region separately,
+including flush inlays. Wall and overhang checks use the combined body.
+Both width checks report the narrowest pair `point_a`, `point_b` and require
+`measured + tolerance >= minimum` in mm.
+
+**Overhangs** measure downward slope away from a vertical wall. Upward
+faces and vertical walls score 0°, flat undersides 90°. The largest angle
+must be at most `maximum + tolerance` in degrees. The bracket's lip scores
+90° when built along +Z and becomes vertical along +Y. The report gives the
+worst facet's center (`point`) and outward `normal`. The build direction is
+normalized. A contact plane passes through `reference_point` perpendicular
+to that direction. Only facets with **all three vertices** within
+`contact_tolerance` mm of the plane are exempt. Omit both contact options
+to include every facet. The check estimates orientation only. It cannot
+tell whether a bridge will print, generate supports or validate toolpaths.
+
+### Reading a sampled result
+
+Each result includes `source_revision`, a zero-based `solid_index` within
+the source or region and, for material features, `region` and `region_revision`.
+All points use world coordinates in mm. The `sampling` map records the
+tessellation settings (`deflection` defaults to 0.05 mm, minimum 0.001 mm,
+angular deflection 0.2 radians), triangle count, eligible measurements
+(`samples`) and the longest sample triangle edge (`max_edge_mm`).
+Width checks divide each facet into `subdivisions`² equal-area triangles
+(default 1, range 1–16 per edge) and sample their centers. Overhangs use
+one normal per facet.
+
+An oblique ray that clips a convex corner can get arbitrarily short near
+the shared edge. Smith groups connected coplanar triangles and checks
+the actual convex edge segments between patches. Both endpoints of the
+chord must project onto the same segment, allowing 1.0e-7 mm at its ends.
+For example, if a groove cuts through the base at one end, the remaining
+wall elsewhere is still checked.
+
+`sampling.corner_samples` counts these corner chords. They are excluded from
+the width limit. A thin ridge with an apex angle between 45° and 90° can
+therefore pass. Inspect `shortest_corner` for the shortest chord's length,
+endpoints, solid index and any material region. Check sharp tips separately.
+The corner rule works on planar patches. Tessellated curves can leave
+facets touching a rim only at a vertex, so even a thick cone can yield
+an inconclusive result. A slanted end on a planar part can also be
+inconclusive when the chord projects beyond the shared edge.
+
+For other oblique exits, `sampling.excluded_samples` counts the rays.
+With one subdivision, each such first ray triggers three extra probes on
+the same facet (`sampling.refined_samples`). A long inclined ray can cross
+a thin wall, for example under a narrow V-groove. Smith projects the span
+onto the exit normal (the in-plane normal for feature widths).
+`shortest_excluded` identifies the least perpendicular depth (`depth_mm`)
+alongside the ray length (`measured`) and endpoints. A depth below the
+minimum after tolerance turns an otherwise passing check into `:error`
+with `:inconclusive_width`. The projection uses the exit facet's infinite
+plane and could land outside the facet. Confirm with a section through
+the feature.
+
+A pass covers the measured samples. Curves, very narrow details, sharp
+corners and oblique surfaces can produce misleading estimates or go
+unsampled. Deflection controls tessellation. It does not bound the error in
+the measured spans or angles. On curved surfaces the worst measurement can
+change in either direction as deflection decreases. Increase subdivisions
+for large facets and verify critical dimensions with sections or explicit
+measurements.
+Set a numerical tolerance for floating-point comparisons at the threshold.
+Missing solids, invalid meshes, missing ray intersections and solids with no
+eligible samples yield `:error`. Per-solid `errors` identify the solid and
+its region when applicable. If valid measurements remain, the report keeps
+the worst one and its `measurement_status` (`:passed`, `:failed` or
+`:inconclusive`), even if another solid could not be measured.
+Each check allows up to 100,000 potential samples including
+extra probes, then stops with `:sample_limit`. This limit applies after
+native meshing.
+
 ## Images and report files
 
 ```elixir

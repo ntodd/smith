@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add sampled wall thickness, feature width and overhang checks to
+  `Smith.Inspection` with revision-linked locations and sampling details.
+
 - Add `Smith.Material` and `Smith.Part` for named, checked material regions,
   colored previews, inspection reports and a single multipart 3MF per part.
 - Add `Smith.SVG.inlay/3` to clip layered artwork to a planar face, cut blind

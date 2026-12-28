@@ -22,7 +22,10 @@ Build → evaluate → inspect → check → revise:
 - Measure actual geometry with `Smith.Measure`. Circle-center anchors expose
   feature spacing; extents expose overall dimensions. Ambiguous selections are
   errors. Face and edge indices apply only to their recorded revision.
-- Express requirements as bounds, topology counts, containment, clearance, or measurement checks.
+- Express requirements as bounds, topology counts, containment, clearance or measurement checks.
+  For sampled geometric limits use `:wall_thickness`, `:feature_width` or
+  `:overhang`. State the build direction and contact plane for an overhang check.
+  Examine the worst location, sampling resolution and any excluded spans.
   Read `report.status`: `{:ok, report}` alone does not mean checks passed. Keep
   failed requirements separate from kernel errors and unresolved design data.
 - Use `Smith.Inspection.write/3` for JSON and revision-linked PNG observations.
