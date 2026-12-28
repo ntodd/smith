@@ -74,7 +74,7 @@ defmodule Smith.Inspection.RayTree do
          true <- side(t.a, t.b, point, t.normal) >= margin,
          true <- side(t.b, t.c, point, t.normal) >= margin,
          true <- side(t.c, t.a, point, t.normal) >= margin do
-      {distance, point, t.normal}
+      {distance, point, t}
     else
       false -> best
     end

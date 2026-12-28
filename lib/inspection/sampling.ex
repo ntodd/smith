@@ -1,7 +1,7 @@
 defmodule Smith.Inspection.Sampling do
   @moduledoc false
   alias Smith.{Geometry, Mesh}
-  alias Smith.Inspection.RayTree
+  alias Smith.Inspection.{Corners, RayTree}
   import Smith.Plane, only: [add: 2, sub: 2, dot: 2, scale: 2]
 
   @max_samples 100_000
@@ -22,6 +22,7 @@ defmodule Smith.Inspection.Sampling do
         subdivisions: config.subdivisions,
         triangles: 0,
         samples: 0,
+        corner_samples: 0,
         excluded_samples: 0,
         refined_samples: 0,
         max_edge_mm: 0
@@ -59,6 +60,7 @@ defmodule Smith.Inspection.Sampling do
         stats
         | triangles: stats.triangles + count,
           samples: stats.samples + local.samples,
+          corner_samples: stats.corner_samples + local.corner_samples,
           excluded_samples: stats.excluded_samples + local.excluded_samples,
           refined_samples: stats.refined_samples + local.refined_samples,
           max_edge_mm: max(stats.max_edge_mm, max_edge)
@@ -67,7 +69,7 @@ defmodule Smith.Inspection.Sampling do
       result = %{
         acc
         | best: worst(acc.best, identify(local.best, info), config.kind),
-          excluded: worst(acc.excluded, identify(local.excluded, info), :width),
+          excluded: worst(acc.excluded, identify(local.excluded, info), :excluded),
           sampling: next
       }
 
@@ -219,6 +221,7 @@ defmodule Smith.Inspection.Sampling do
     best: nil,
     excluded: nil,
     samples: 0,
+    corner_samples: 0,
     excluded_samples: 0,
     refined_samples: 0,
     missing: false
@@ -236,6 +239,7 @@ defmodule Smith.Inspection.Sampling do
 
   defp sample(triangles, config, remaining) do
     axis = config.metadata[:normal]
+    triangles = Corners.tag(triangles)
     tree = RayTree.build(triangles)
 
     for t <- triangles,
@@ -267,19 +271,30 @@ defmodule Smith.Inspection.Sampling do
       nil ->
         %{acc | missing: true}
 
-      {distance, point, normal} ->
+      {distance, point, exit} ->
         # Project both normals into the same plane for feature widths.
-        opposite = inward(normal, axis)
+        opposite = inward(exit.normal, axis)
         span = %{measured: distance, point_a: origin, point_b: point}
 
-        if opposite && dot(direction, opposite) <= @opposed do
-          accept(acc, span, :width)
-        else
-          %{
-            acc
-            | excluded: worst(acc.excluded, span, :width),
-              excluded_samples: acc.excluded_samples + 1
-          }
+        cond do
+          opposite && dot(direction, opposite) <= @opposed ->
+            accept(acc, span, :width)
+
+          exit.patch in facet.corners ->
+            %{acc | corner_samples: acc.corner_samples + 1}
+
+          true ->
+            # A long oblique chord can cross a very shallow wall. Assess its
+            # component perpendicular to the exit plane, not the chord length.
+            projected = inward(exit.normal, axis, 0)
+            depth = if projected, do: distance * abs(dot(direction, projected)), else: 0.0
+            excluded = Map.put(span, :depth_mm, depth)
+
+            %{
+              acc
+              | excluded: worst(acc.excluded, excluded, :excluded),
+                excluded_samples: acc.excluded_samples + 1
+            }
         end
     end
   end
@@ -296,12 +311,13 @@ defmodule Smith.Inspection.Sampling do
     end)
   end
 
-  defp inward(normal, nil), do: scale(normal, -1)
+  defp inward(normal, axis, cap \\ @cap)
+  defp inward(normal, nil, _), do: scale(normal, -1)
 
-  defp inward(normal, axis) do
+  defp inward(normal, axis, cap) do
     projection = sub(normal, scale(axis, dot(normal, axis)))
     length = norm(projection)
-    if length > @cap, do: scale(projection, -1 / length)
+    if length > cap, do: scale(projection, -1 / length)
   end
 
   # Barycentres of n² equal-area subtriangles, including the inverted ones.
@@ -321,6 +337,9 @@ defmodule Smith.Inspection.Sampling do
 
   defp worst(best, witness, :overhang),
     do: if(witness.measured > best.measured, do: witness, else: best)
+
+  defp worst(best, witness, :excluded),
+    do: if(witness.depth_mm < best.depth_mm, do: witness, else: best)
 
   defp worst(best, witness, _),
     do: if(witness.measured < best.measured, do: witness, else: best)

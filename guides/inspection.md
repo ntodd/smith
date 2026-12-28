@@ -176,14 +176,23 @@ Width checks divide each facet into `subdivisions`² equal-area triangles
 (default 1, range 1–16 per edge) and sample their centers. Overhangs use
 one normal per facet.
 
-When a width ray exits too obliquely, `sampling.excluded_samples` counts it
-and `shortest_excluded` records the shortest such span and its endpoints.
-With one subdivision, each excluded first ray triggers three extra probes
-on the same facet (`sampling.refined_samples`). If an excluded span is
-shorter than the required minimum after tolerance, an otherwise passing
-check returns `:error` with `:inconclusive_width`. For example, a V-groove
-can leave a thin base between steeply inclined faces. Extra samples cannot
-change the angle of those faces. Inspect a section through the groove.
+An oblique ray that clips a convex corner can get arbitrarily short near
+the shared edge. Smith groups connected coplanar triangles, then counts
+oblique hits between patches sharing a convex edge as `sampling.corner_samples`.
+These corner chords are ignored. Inspect sharp tips and tapered edges
+separately if their local thickness matters.
+
+For other oblique exits, `sampling.excluded_samples` counts the rays.
+With one subdivision, each such first ray triggers three extra probes on
+the same facet (`sampling.refined_samples`). A long inclined ray can cross
+a thin wall, for example under a narrow V-groove. Smith projects the span
+onto the exit normal (the in-plane normal for feature widths).
+`shortest_excluded` identifies the least perpendicular depth (`depth_mm`)
+alongside the ray length (`measured`) and endpoints. A depth below the
+minimum after tolerance turns an otherwise passing check into `:error`
+with `:inconclusive_width`. The projection uses the exit facet's infinite
+plane and could land outside the facet. Confirm with a section through
+the feature.
 
 A pass covers the measured samples. Curves, very narrow details, sharp
 corners and oblique surfaces can produce misleading estimates or go
@@ -196,8 +205,9 @@ Set a numerical tolerance for floating-point comparisons at the threshold.
 Missing solids, invalid meshes, missing ray intersections and solids with no
 eligible samples yield `:error`. Per-solid `errors` identify the solid and
 its region when applicable. If valid measurements remain, the report keeps
-the worst one and its `measurement_status`, even if another solid could not
-be measured. Each check allows up to 100,000 potential samples including
+the worst one and its `measurement_status` (`:passed`, `:failed` or
+`:inconclusive`), even if another solid could not be measured.
+Each check allows up to 100,000 potential samples including
 extra probes, then stops with `:sample_limit`. This limit applies after
 native meshing.
 

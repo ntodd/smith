@@ -210,6 +210,48 @@ defmodule Smith.InspectionLimitsTest do
     end
   end
 
+  test "shallow perpendicular depths under narrow grooves cannot hide behind long oblique rays" do
+    for angle <- [10, 30],
+        n <- [1, 2, 16],
+        {kind, opts} <- [
+          {:wall_thickness, @wall},
+          {:feature_width, [normal: {0, 1, 0}] ++ @wall}
+        ] do
+      check = inspect_source(groove(angle), kind, opts ++ [subdivisions: n])
+      assert check.status == :error
+      assert check.reason == :inconclusive_width
+      span = check.shortest_excluded
+      assert span.depth_mm < 0.8
+      assert_in_delta span.depth_mm, span.measured * :math.sin(angle * :math.pi() / 360), 1.0e-7
+      if angle == 10 and n <= 2, do: assert(span.measured > 0.8)
+    end
+  end
+
+  test "convex dovetail corners meeting along an edge contribute no opposing width" do
+    dovetail =
+      Smith.polygon([{0, 0, 0}, {4, 0, 0}, {3.134, 0, 1.5}, {0.866, 0, 1.5}])
+      |> Smith.extrude({0, 20, 0})
+
+    for n <- [1, 2, 16] do
+      check = inspect_source(dovetail, :wall_thickness, @wall ++ [subdivisions: n])
+      assert check.status == :passed
+      assert_in_delta check.measured, 1.5, 1.0e-7
+      assert check.sampling.corner_samples > 0
+      assert check.sampling.excluded_samples == 0
+    end
+  end
+
+  test "per-solid errors preserve an inconclusive width without claiming a pass" do
+    triangle =
+      Smith.polygon([{22, 0, 0}, {24, 0, 0}, {23, 0, :math.sqrt(3)}]) |> Smith.extrude({0, 8, 0})
+
+    source = Smith.compound([triangle, groove(10)])
+    check = inspect_source(source, :feature_width, [normal: {0, 1, 0}] ++ @wall)
+    assert check.reason == :no_samples
+    assert check.measurement_status == :inconclusive
+    assert check.shortest_excluded.depth_mm < 0.8
+  end
+
   test "a solid with no opposing spans preserves another region's measured violation" do
     triangle =
       Smith.polygon([{2, 0, 0}, {4, 0, 0}, {3, :math.sqrt(3), 0}]) |> Smith.extrude({0, 0, 0.2})

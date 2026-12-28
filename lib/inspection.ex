@@ -69,8 +69,8 @@ defmodule Smith.Inspection do
   observation with its location, source revision and sampling resolution.
   Set `deflection: mm` (default 0.05, minimum 0.001) for tessellation and
   `subdivisions: n` (1–16, default 1) for n² initial width samples per eligible
-  triangle. Fine details can fall between samples. An oblique span below
-  the limit makes an otherwise passing check inconclusive. See the
+  triangle. Fine details can fall between samples. Oblique hits with too
+  little perpendicular depth can make a check inconclusive. See the
   [inspection guide](inspection.html) for the methods, limits and errors.
 
   Material parts report the union's measurements and an ordered list of
@@ -610,18 +610,32 @@ defmodule Smith.Inspection do
 
   defp check(_, _), do: {:error, :invalid_check}
 
-  defp sampled_status(%{errors: [error | _]} = check) do
-    Map.merge(check, %{
-      status: :error,
-      reason: error.reason,
-      measurement_status: if(check.measured, do: check.status)
-    })
-  end
+  defp sampled_status(check) do
+    status =
+      cond do
+        is_nil(check.measured) ->
+          nil
 
-  defp sampled_status(%{status: :passed, shortest_excluded: %{measured: span}} = check)
-       when span + check.tolerance < check.expected do
-    Map.merge(check, %{status: :error, reason: :inconclusive_width})
-  end
+        check.status == :failed ->
+          :failed
 
-  defp sampled_status(check), do: check
+        check.shortest_excluded &&
+            check.shortest_excluded.depth_mm + check.tolerance < check.expected ->
+          :inconclusive
+
+        true ->
+          :passed
+      end
+
+    case check.errors do
+      [error | _] ->
+        Map.merge(check, %{status: :error, reason: error.reason, measurement_status: status})
+
+      [] when status == :inconclusive ->
+        Map.merge(check, %{status: :error, reason: :inconclusive_width})
+
+      [] ->
+        check
+    end
+  end
 end
