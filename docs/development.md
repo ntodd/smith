@@ -73,6 +73,25 @@ Replay a failure with the same ExUnit seed, case count and dependency lock.
 StreamData shrinks the generated inputs. Keep the smallest reproducer as a
 regression test alongside the property when fixing a defect.
 
+### 3MF readback
+
+`test/three_mf_property_test.exs` exports 24 generated multi-material
+parts by default. It reads the archive and checks where each region lands
+and which material it uses. Cases include repeated materials and distinct
+materials with the same display color.
+
+### Extended runs
+
+The **Extended geometry properties** workflow runs nightly on Linux, on
+manual dispatch and when a PR changes the workflow itself. Each run uses
+three new seeds and 400 cases per property across `test/*_property_test.exs`.
+The log prints each replay command before the tests start. To reproduce
+a failure, use the same commit, runtime and seed. For example, run
+
+```sh
+SMITH_PROPERTY_RUNS=400 mix test test/*_property_test.exs --seed 1408 --timeout 300000
+```
+
 ## Test an unpublished OCEx dependency
 
 Build OCEx's archive in its own repository, then pass the archive explicitly:
