@@ -131,7 +131,12 @@ defmodule Smith.MixProject do
         path -> {:ocex, path: path}
       end
 
-    [ocex, {:kino, "~> 0.19.0", optional: true}, {:ex_doc, "~> 0.40", only: :dev, runtime: false}]
+    [
+      ocex,
+      {:stream_data, "~> 1.4", only: :test},
+      {:kino, "~> 0.19.0", optional: true},
+      {:ex_doc, "~> 0.40", only: :dev, runtime: false}
+    ]
   end
 
   def application, do: [extra_applications: [:crypto], mod: {Smith.Application, []}]
