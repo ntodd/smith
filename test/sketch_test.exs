@@ -194,19 +194,24 @@ defmodule Smith.SketchTest do
     assert length(lengths) == 7
     assert Enum.all?(lengths, &(&1 > 0))
     assert Enum.count(lengths, &(abs(&1 - (10 - 0.5 - 4 / 3)) < 1.0e-7)) == 2
+  end
 
-    previous_rejection = [{0, 0}, {4, 0}, {2, 1}, {4, 4}, {0, 4}]
-
-    assert volume(
-             Sketch.polygon(previous_rejection)
-             |> Sketch.fillet(radius: 0.1)
-             |> Smith.extrude(1)
-           ) > 0
+  test "an asymmetric notch offsets the area lost at its two different shoulders" do
+    points = [{0, 0}, {4, 0}, {2, 1}, {4, 4}, {0, 4}]
+    sketch = Sketch.polygon(points) |> Sketch.fillet(radius: 0.1)
+    # The three turns on the right have signed half-angle tangents
+    # derived from the 2:1 and 2:3 slopes. The two left corners are square.
+    bottom = :math.sqrt(5) + 2
+    top = (:math.sqrt(13) + 2) / 3
+    notch = -8 / (:math.sqrt(65) - 1)
+    expected = 12 - 0.01 * (2 + bottom + top + notch - :math.pi())
+    assert_in_delta volume(Smith.extrude(sketch, 1)), expected, 1.0e-7
   end
 
   test "rounding cannot hide a crossing or contact between nonadjacent edges" do
     # The two facing tips would be separated once rounded. The source must be simple too.
-    for gap <- [-0.1, 0, 0.1] do
+    # For a positive gap the closest tips are sqrt(2) * gap apart.
+    for gap <- [-0.1, 0, 5.0e-8, 8.0e-8, 0.1] do
       points = [
         {0, 0},
         {-6, 0},
@@ -222,11 +227,28 @@ defmodule Smith.SketchTest do
 
       recipe = Sketch.polygon(points) |> Sketch.fillet(radius: 1) |> Smith.extrude(2)
 
-      if gap > 0 do
+      if gap * :math.sqrt(2) > 1.0e-7 do
         assert volume(recipe) > 0
       else
         assert {:error, %Smith.Error{operation: :sketch_extrude, reason: :invalid_fillet}} =
                  Smith.evaluate(recipe)
+      end
+    end
+  end
+
+  test "a notch touching a nonadjacent slope stays invalid under translation and reversal" do
+    # The line from (0,0) to (6,8) passes through the original tip at (3,4).
+    for dx <- [0, 1.0e-9, 0.0001], at <- [{0, 0}, {0.1, 0.1}] do
+      points = [{0, 0}, {6, 8}, {12, 8}, {3 + dx, 4}, {12, 0}]
+
+      for polygon <- [points, Enum.reverse(points)] do
+        sketch = Sketch.polygon(polygon, at: at) |> Sketch.fillet(radius: 1)
+
+        if dx == 0.0001 do
+          assert {:ok, _} = Smith.evaluate(sketch)
+        else
+          assert {:error, %Smith.Error{reason: :invalid_fillet}} = Smith.evaluate(sketch)
+        end
       end
     end
   end
