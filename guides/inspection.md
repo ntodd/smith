@@ -257,7 +257,7 @@ alias Smith.{Material, Part, Render}
 
 controls =
   Part.new(:controls)
-  |> Part.region(:base, drilled, material: Material.new(:navy, color: "#2C4B72"))
+  |> Part.region(:base, Smith.from_result(drilled), material: Material.new(:navy, color: "#2C4B72"))
   |> Part.region(:key, Smith.cylinder(4, 3, at: {20, 12, 6}),
     material: Material.new(:gold, color: "#FFC446"))
 
