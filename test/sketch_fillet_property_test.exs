@@ -62,4 +62,38 @@ defmodule Smith.SketchFilletPropertyTest do
       end
     end
   end
+
+  property "rotating overlapping source edges cannot make a fillet valid" do
+    check all(degrees <- integer(0..179), max_runs: @runs) do
+      angle = degrees * :math.pi() / 180
+      c = :math.cos(angle)
+      s = :math.sin(angle)
+
+      # A 1 mm overlap on x = 0 disappears when the facing tips are rounded.
+      # Moving the right edge 0.0001 mm away makes the source simple.
+      for gap <- [0, 0.0001] do
+        points = [
+          {0, 0},
+          {-6, 0},
+          {-6, -12},
+          {12, -12},
+          {12, 6},
+          {gap, 6},
+          {gap, -1},
+          {6, -1},
+          {6, -6},
+          {0, -6}
+        ]
+
+        rotated = for {x, y} <- points, do: {c * x - s * y, s * x + c * y}
+        sketch = Sketch.polygon(rotated) |> Sketch.fillet(radius: 1)
+
+        if gap == 0 do
+          assert {:error, %Smith.Error{reason: :invalid_fillet}} = Smith.evaluate(sketch)
+        else
+          assert {:ok, _} = Smith.evaluate(sketch)
+        end
+      end
+    end
+  end
 end
