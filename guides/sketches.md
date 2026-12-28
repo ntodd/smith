@@ -169,6 +169,10 @@ bracket =
 true = abs(volume - 3 * (76 + :math.pi())) < 1.0e-6
 ```
 
+<div class="smith-doc-preview" data-preview="sketches-rounded-bracket" data-model="rounded" data-label="L bracket with inside and outside rounds">
+<p>Interactive preview available in HexDocs.</p>
+</div>
+
 The radius and each remaining straight segment must exceed 1.0e-7 mm.
 Both the original and rounded outlines must be free of self-intersections.
 Keep nonadjacent edges of the original outline more than 1.0e-7 mm apart.

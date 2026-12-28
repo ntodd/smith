@@ -228,7 +228,8 @@ defmodule Smith.SketchTest do
       recipe = Sketch.polygon(points) |> Sketch.fillet(radius: 1) |> Smith.extrude(2)
 
       if gap * :math.sqrt(2) > 1.0e-7 do
-        assert volume(recipe) > 0
+        expected = 2 * (248 - 12 * gap + gap * gap + :math.pi())
+        assert_in_delta volume(recipe), expected, 1.0e-6
       else
         assert {:error, %Smith.Error{operation: :sketch_extrude, reason: :invalid_fillet}} =
                  Smith.evaluate(recipe)
@@ -250,6 +251,22 @@ defmodule Smith.SketchTest do
           assert {:error, %Smith.Error{reason: :invalid_fillet}} = Smith.evaluate(sketch)
         end
       end
+    end
+  end
+
+  test "shallow turns in both directions retain their short circular arcs" do
+    # A small sweep can have a shorter arc than the minimum straight edge.
+    for y <- [-1.0e-7, 1.0e-7] do
+      points = [{0, 0}, {10, y}, {20, 0}, {20, 10}, {0, 10}]
+      sketch = Sketch.polygon(points) |> Sketch.fillet(radius: 1)
+      assert {:ok, face} = Smith.evaluate(sketch)
+      assert {:ok, arcs} = Smith.edges(face, Smith.Selector.type(:circle))
+      assert length(arcs) == 5
+      lengths = for arc <- arcs, {:ok, length} = OCEx.length(arc), do: length
+      assert_in_delta Enum.min(lengths), 2.0e-8, 1.0e-10
+      # The shallow triangle changes area by 10*y. The difference in
+      # rounding at its three corners is below 2e-8 mm².
+      assert_in_delta volume(Smith.extrude(sketch, 1)), 196 + :math.pi() - 10 * y, 1.0e-7
     end
   end
 
