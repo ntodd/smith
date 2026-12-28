@@ -241,7 +241,8 @@ defmodule Smith.Sketch do
   Accepts only `radius:`, in millimeters. Replaces every outside and inside
   corner with a tangent circular arc in either polygon winding. The radius
   and the straight segment left between each pair of arcs must both exceed
-  the native tolerance of 1.0e-7 mm.
+  the native tolerance of 1.0e-7 mm. Nonadjacent original edges must
+  also be more than 1.0e-7 mm apart.
 
   Collinear or degenerate corners, intersecting edges and radii that do
   not fit return `:invalid_fillet`. A zero-area polygon fails earlier
@@ -680,22 +681,33 @@ defmodule Smith.Sketch do
     end)
   end
 
-  # For collinear segments use the coordinate ranges. For other pairs,
-  # test whether one segment lies strictly to one side of the other.
   defp disjoint?({ax, ay} = a, {bx, by} = b, {cx, cy} = c, {dx, dy} = d) do
+    # Skip the distance tests for well-separated bounding boxes.
     max(ax, bx) + @edge_tolerance < min(cx, dx) or max(cx, dx) + @edge_tolerance < min(ax, bx) or
       max(ay, by) + @edge_tolerance < min(cy, dy) or max(cy, dy) + @edge_tolerance < min(ay, by) or
-      same_side?(a, b, c, d) or same_side?(c, d, a, b)
+      separated_segments?(a, b, c, d)
   end
 
-  defp same_side?(a, b, c, d) do
+  # Away from a proper crossing, a closest pair includes an endpoint.
+  # Check actual distance so that rotation does not change the tolerance.
+  defp separated_segments?(a, b, c, d) do
+    not (straddles?(a, b, c, d) and straddles?(c, d, a, b)) and
+      clear_of_segment?(a, c, d) and clear_of_segment?(b, c, d) and
+      clear_of_segment?(c, a, b) and clear_of_segment?(d, a, b)
+  end
+
+  defp straddles?(a, b, c, d) do
     direction = sub(b, a)
     u = cross(direction, sub(c, a))
     v = cross(direction, sub(d, a))
-    # The cross products are signed distances times segment length.
-    # Allow for roundoff when a rotation makes collinear points inexact.
-    limit = @edge_tolerance * norm(direction)
-    (u > limit and v > limit) or (u < -limit and v < -limit)
+    (u < 0 and v > 0) or (u > 0 and v < 0)
+  end
+
+  defp clear_of_segment?(point, a, b) do
+    direction = sub(b, a)
+    offset = sub(point, a)
+    t = min(1, max(0, dot(offset, direction) / dot(direction, direction)))
+    norm(sub(offset, scale(direction, t))) > @edge_tolerance
   end
 
   defp lines(points),

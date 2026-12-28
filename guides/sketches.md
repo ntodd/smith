@@ -171,8 +171,8 @@ true = abs(volume - 3 * (76 + :math.pi())) < 1.0e-6
 
 The radius and each remaining straight segment must exceed 1.0e-7 mm.
 Both the original and rounded outlines must be free of self-intersections.
-Leave clearance between nonadjacent edges. Gaps near the native tolerance
-can count as contact. Collinear corners, repeated vertices and radii that consume an edge fail
+Keep nonadjacent edges of the original outline more than 1.0e-7 mm apart.
+Collinear corners, repeated vertices and radii that consume an edge fail
 at evaluation. Circles and authored profiles do not support this operation.
 
 Calling `Sketch.fillet/2` again replaces the radius. Rounding applies to the
