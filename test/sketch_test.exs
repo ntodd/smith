@@ -244,6 +244,13 @@ defmodule Smith.SketchTest do
                Sketch.polygon(points) |> Sketch.fillet(radius: 1) |> Smith.evaluate()
     end
 
+    for radius <- [1.0e-8, 1.0e308] do
+      assert {:error, %Smith.Error{reason: :invalid_fillet}} =
+               Sketch.polygon([{0, 0}, {10, 0}, {1, 4}])
+               |> Sketch.fillet(radius: radius)
+               |> Smith.evaluate()
+    end
+
     for sketch <- [Sketch.circle(4), Sketch.profile([Sketch.arc({0, 0}, 4, 0, 360)])] do
       assert {:error, %Smith.Error{reason: :unsupported_sketch_fillet}} =
                sketch |> Sketch.fillet(radius: 1) |> Smith.evaluate()

@@ -36,4 +36,30 @@ defmodule Smith.SketchFilletPropertyTest do
       end
     end
   end
+
+  property "a convex and reflex pair must leave a straight edge longer than native tolerance" do
+    check all(
+            scale <- integer(1..100),
+            reverse <- boolean(),
+            max_runs: @runs
+          ) do
+      r = scale / 10
+
+      for spare <- [-0.01, 0.0, 5.0e-8, 0.001] do
+        x = 6 * r + spare
+        points = [{0, 0}, {x, 0}, {x, 4 * r}, {4 * r, 4 * r}, {4 * r, 8 * r}, {0, 8 * r}]
+        polygon = if reverse, do: Enum.reverse(points), else: points
+        sketch = Sketch.polygon(polygon) |> Sketch.fillet(radius: r)
+
+        if spare > 1.0e-7 do
+          assert {:ok, face} = Smith.evaluate(sketch)
+          assert {:ok, edges} = Smith.edges(face, Smith.Selector.type(:line))
+          lengths = for edge <- edges, {:ok, length} = OCEx.length(edge), do: length
+          assert_in_delta Enum.min(lengths), spare, 1.0e-7
+        else
+          assert {:error, %Smith.Error{reason: :invalid_fillet}} = Smith.evaluate(sketch)
+        end
+      end
+    end
+  end
 end
