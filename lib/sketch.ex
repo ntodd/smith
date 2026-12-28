@@ -683,8 +683,8 @@ defmodule Smith.Sketch do
   # For collinear segments use the coordinate ranges. For other pairs,
   # test whether one segment lies strictly to one side of the other.
   defp disjoint?({ax, ay} = a, {bx, by} = b, {cx, cy} = c, {dx, dy} = d) do
-    max(ax, bx) < min(cx, dx) or max(cx, dx) < min(ax, bx) or
-      max(ay, by) < min(cy, dy) or max(cy, dy) < min(ay, by) or
+    max(ax, bx) + @edge_tolerance < min(cx, dx) or max(cx, dx) + @edge_tolerance < min(ax, bx) or
+      max(ay, by) + @edge_tolerance < min(cy, dy) or max(cy, dy) + @edge_tolerance < min(ay, by) or
       same_side?(a, b, c, d) or same_side?(c, d, a, b)
   end
 
@@ -692,7 +692,10 @@ defmodule Smith.Sketch do
     direction = sub(b, a)
     u = cross(direction, sub(c, a))
     v = cross(direction, sub(d, a))
-    (u > 0 and v > 0) or (u < 0 and v < 0)
+    # The cross products are signed distances times segment length.
+    # Allow for roundoff when a rotation makes collinear points inexact.
+    limit = @edge_tolerance * norm(direction)
+    (u > limit and v > limit) or (u < -limit and v < -limit)
   end
 
   defp lines(points),
