@@ -149,6 +149,107 @@ defmodule Smith.SketchTest do
     assert_in_delta volume(recipe), expected, 1.0e-6
   end
 
+  test "inside rounds on an L are tangent in either winding and sketch plane" do
+    points = [{0, 0}, {12, 0}, {12, 4}, {4, 4}, {4, 12}, {0, 12}]
+
+    for plane <- [Plane.xy(), Plane.yz(x: 10)], polygon <- [points, Enum.reverse(points)] do
+      sketch = Sketch.polygon(polygon, on: plane) |> Sketch.fillet(radius: 1)
+      assert_in_delta volume(Smith.extrude(sketch, 3)), 3 * (76 + :math.pi()), 1.0e-6
+
+      assert {:ok, face} = Smith.evaluate(sketch)
+      assert {:ok, arcs} = Smith.edges(face, Smith.Selector.type(:circle))
+      assert length(arcs) == 6
+      {:ok, center} = Plane.to_world(plane, {5, 5})
+
+      assert [inside] =
+               Enum.filter(arcs, fn arc ->
+                 {:ok, info} = OCEx.edge_info(arc)
+                 near?(info.center, center)
+               end)
+
+      assert {:ok, info} = OCEx.edge_info(inside)
+      assert_in_delta info.radius, 1, 1.0e-8
+      assert_in_delta info.length, :math.pi() / 2, 1.0e-8
+      {:ok, origin} = Plane.to_world(plane, {0, 0})
+
+      for {fraction, point, direction} <- [{0, {5, 4}, {-1, 0}}, {1, {4, 5}, {0, 1}}] do
+        {:ok, expected} = Plane.to_world(plane, point)
+        {:ok, tip} = Plane.to_world(plane, direction)
+        assert {:ok, sample} = OCEx.edge_sample(inside, fraction)
+        assert near?(sample.point, expected)
+        assert near?(sample.tangent, Smith.Geometry.vector(tip, origin))
+      end
+    end
+  end
+
+  defp near?(a, b), do: Smith.Geometry.norm(Smith.Geometry.vector(a, b)) < 1.0e-7
+
+  test "an oblique notch retains the straight runs between tangent arcs" do
+    points = [{0, 0}, {24, 0}, {24, 14}, {18, 14}, {12, 6}, {6, 14}, {0, 14}]
+    sketch = Sketch.polygon(points) |> Sketch.fillet(radius: 1)
+    assert {:ok, face} = Smith.evaluate(sketch)
+    assert {:ok, lines} = Smith.edges(face, Smith.Selector.type(:line))
+    # Each 6-8-10 slope loses 1/2 at its shoulder and 4/3 at the reflex tip.
+    lengths = for line <- lines, {:ok, length} = OCEx.length(line), do: length
+    assert length(lengths) == 7
+    assert Enum.all?(lengths, &(&1 > 0))
+    assert Enum.count(lengths, &(abs(&1 - (10 - 0.5 - 4 / 3)) < 1.0e-7)) == 2
+
+    previous_rejection = [{0, 0}, {4, 0}, {2, 1}, {4, 4}, {0, 4}]
+
+    assert volume(
+             Sketch.polygon(previous_rejection)
+             |> Sketch.fillet(radius: 0.1)
+             |> Smith.extrude(1)
+           ) > 0
+  end
+
+  test "rounding cannot hide a crossing or contact between nonadjacent edges" do
+    # The two facing tips would be separated once rounded. The source must be simple too.
+    for gap <- [-0.1, 0, 0.1] do
+      points = [
+        {0, 0},
+        {-6, 0},
+        {-6, -12},
+        {12, -12},
+        {12, 6},
+        {gap, 6},
+        {gap, gap},
+        {6, gap},
+        {6, -6},
+        {0, -6}
+      ]
+
+      recipe = Sketch.polygon(points) |> Sketch.fillet(radius: 1) |> Smith.extrude(2)
+
+      if gap > 0 do
+        assert volume(recipe) > 0
+      else
+        assert {:error, %Smith.Error{operation: :sketch_extrude, reason: :invalid_fillet}} =
+                 Smith.evaluate(recipe)
+      end
+    end
+  end
+
+  test "invalid corners, exhausted edges and unsupported profiles keep tagged errors" do
+    for points <- [
+          [{0, 0}, {8, 0}, {8, 0}, {8, 6}, {0, 6}],
+          [{0, 0}, {4, 0}, {8, 0}, {8, 6}, {0, 6}],
+          [{0, 0}, {8, 0}, {4, 0}, {4, 6}, {0, 6}],
+          [{0, 0}, {8, 0}, {8, 4}, {6, 4}, {6, 10}, {0, 10}],
+          [{0, 0}, {8, 0}, {8, 4}, {7, 4}, {7, 10}, {0, 10}],
+          [{0, 0}, {12, 10}, {0, 10}, {8, 0}]
+        ] do
+      assert {:error, %Smith.Error{reason: :invalid_fillet}} =
+               Sketch.polygon(points) |> Sketch.fillet(radius: 1) |> Smith.evaluate()
+    end
+
+    for sketch <- [Sketch.circle(4), Sketch.profile([Sketch.arc({0, 0}, 4, 0, 360)])] do
+      assert {:error, %Smith.Error{reason: :unsupported_sketch_fillet}} =
+               sketch |> Sketch.fillet(radius: 1) |> Smith.evaluate()
+    end
+  end
+
   @tag :tmp_dir
   test "rounded sketches and plane holes export verified printable files", %{tmp_dir: root} do
     plane = Plane.yz(x: 10)
@@ -187,7 +288,6 @@ defmodule Smith.SketchTest do
       Sketch.rectangle(4, 6) |> Sketch.fillet(radius: 3),
       Sketch.circle(4) |> Sketch.fillet(radius: 1),
       Sketch.rectangle(4, 6) |> Sketch.fillet(nil),
-      Sketch.polygon([{0, 0}, {4, 0}, {2, 1}, {4, 4}, {0, 4}]) |> Sketch.fillet(radius: 0.1),
       Sketch.rectangle(4, 6) |> Sketch.on(false),
       Sketch.rectangle(4, 6) |> Sketch.fillet(radius: -1),
       Sketch.rectangle(4, 6, on: Plane.new(normal: {0, 0, 0})),
