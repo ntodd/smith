@@ -31,6 +31,7 @@ defmodule Smith.Inspection do
           | {:bounds, name(), OCEx.bounds3(), keyword()}
           | {:contained | :clearance, name(), name(), keyword()}
           | {:measurement, name(), Measure.t(), keyword()}
+          | {:wall_thickness | :feature_width | :overhang, name(), keyword()}
 
   @doc """
   Inspects a nonempty map of named sources and evaluates ordered checks.
@@ -53,6 +54,24 @@ defmodule Smith.Inspection do
     * `{:measurement, name, measurement, expected: number, tolerance: number}`
       — compares a `Smith.Measure` to its target in the measurement's units.
       The measurement revision must match the named source.
+    * `{:wall_thickness, name, minimum: mm, tolerance: mm}` — estimates the
+      narrowest material span along inward facet normals.
+    * `{:feature_width, name, normal: vector, minimum: mm, tolerance: mm}` —
+      estimates material spans in planes perpendicular to the given normal.
+      Checks each material region separately so a flush inlay remains visible.
+    * `{:overhang, name, build_direction: vector, maximum: degrees, tolerance: degrees}` —
+      checks downward-facing slopes from 0° (vertical wall) to 90° (flat
+      underside). To exempt contact, supply both `reference_point: {x,y,z}`
+      and `contact_tolerance: mm`. All three facet vertices must be within that
+      distance of the plane through the point perpendicular to the build direction.
+
+  These last three checks sample tessellated solids and report the worst
+  observation with its location, source revision and sampling resolution.
+  Set `deflection: mm` (default 0.05, minimum 0.001) for tessellation and
+  `subdivisions: n` (1–16, default 1) for n² initial width samples per eligible
+  triangle. Fine details can fall between samples. An oblique span below
+  the limit makes an otherwise passing check inconclusive. See the
+  [inspection guide](inspection.html) for the methods, limits and errors.
 
   Material parts report the union's measurements and an ordered list of
   named regions with their material IDs, colors and geometry revisions.
@@ -90,8 +109,14 @@ defmodule Smith.Inspection do
                if(geometry, do: Map.put(diagnostics, index, geometry), else: diagnostics)}
 
             {:error, reason} ->
-              {%{index: index, status: :error, reason: reason, elapsed_ms: microseconds / 1000},
-               diagnostics}
+              failure = %{
+                index: index,
+                status: :error,
+                reason: reason,
+                elapsed_ms: microseconds / 1000
+              }
+
+              {Map.merge(failure, error_context(spec, snapshots)), diagnostics}
           end
         end)
 
@@ -233,7 +258,8 @@ defmodule Smith.Inspection do
   A unique subdirectory prevents a later run from overwriting an earlier
   report. On failure, no report.json is written, though partial images may
   remain. Model names never become filesystem paths. PNGs are tessellated
-  observations; report measurements come from the BREP.
+  observations. Report measurements use the BREP except for the three
+  explicitly sampled checks documented in `run/2`.
   """
   @spec write(t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def write(report, root, opts \\ [])
@@ -340,6 +366,20 @@ defmodule Smith.Inspection do
   end
 
   defp fetch(_, _), do: {:error, :invalid_name}
+
+  defp error_context({kind, name, _}, sources)
+       when kind in [:wall_thickness, :feature_width, :overhang] and
+              (is_atom(name) or is_binary(name)) do
+    model = to_string(name)
+    context = if String.valid?(model), do: %{kind: kind, models: [model]}, else: %{kind: kind}
+
+    case Map.fetch(sources, model) do
+      {:ok, source} -> Map.put(context, :source_revision, source.revision)
+      :error -> context
+    end
+  end
+
+  defp error_context(_, _), do: %{}
 
   defp summary(%Smith.Part.Result{} = part) do
     with {:ok, summary} <- geometry_summary(part) do
@@ -545,5 +585,43 @@ defmodule Smith.Inspection do
     end
   end
 
+  defp check({kind, name, opts}, sources)
+       when kind in [:wall_thickness, :feature_width, :overhang] do
+    with {:ok, result} <- fetch(sources, name),
+         {:ok, %{measured: measured} = extra} <-
+           Smith.Inspection.Sampling.measure(result, kind, opts) do
+      tolerance = opts[:tolerance]
+
+      target = if kind == :overhang, do: opts[:maximum], else: opts[:minimum]
+
+      passed =
+        cond do
+          is_nil(measured) -> false
+          kind == :overhang -> measured <= target + tolerance
+          true -> measured + tolerance >= target
+        end
+
+      value = outcome(kind, [name], measured, target, tolerance, passed, extra)
+      {:ok, sampled_status(value), nil}
+    end
+  rescue
+    ArithmeticError -> {:error, :numerical_failure}
+  end
+
   defp check(_, _), do: {:error, :invalid_check}
+
+  defp sampled_status(%{errors: [error | _]} = check) do
+    Map.merge(check, %{
+      status: :error,
+      reason: error.reason,
+      measurement_status: if(check.measured, do: check.status)
+    })
+  end
+
+  defp sampled_status(%{status: :passed, shortest_excluded: %{measured: span}} = check)
+       when span + check.tolerance < check.expected do
+    Map.merge(check, %{status: :error, reason: :inconclusive_width})
+  end
+
+  defp sampled_status(check), do: check
 end

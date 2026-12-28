@@ -1,0 +1,329 @@
+defmodule Smith.Inspection.Sampling do
+  @moduledoc false
+  alias Smith.{Geometry, Mesh}
+  alias Smith.Inspection.RayTree
+  import Smith.Plane, only: [add: 2, sub: 2, dot: 2, scale: 2]
+
+  @max_samples 100_000
+  @angular 0.2
+  # Include the nominal 45° boundary despite roundoff in normalized vectors.
+  @opposed -:math.cos(:math.pi() / 4) + 1.0e-12
+  @cap :math.sin(5 * :math.pi() / 180)
+
+  # Elixir integers can exceed the range of the double-precision mesh arithmetic.
+  defp amount?(n), do: is_number(n) and n >= 0 and n <= 1.7976931348623157e308
+
+  def measure(result, kind, opts) do
+    with {:ok, config} <- options(kind, opts),
+         {:ok, solids} <- targets(result, kind) do
+      sampling = %{
+        deflection_mm: config.deflection,
+        angular_deflection_rad: @angular,
+        subdivisions: config.subdivisions,
+        triangles: 0,
+        samples: 0,
+        excluded_samples: 0,
+        refined_samples: 0,
+        max_edge_mm: 0
+      }
+
+      initial = %{best: nil, excluded: nil, sampling: sampling, errors: []}
+      summary = Enum.reduce_while(solids, initial, &inspect_solid(&1, &2, config))
+
+      details = %{
+        sampling: summary.sampling,
+        source_revision: result.revision,
+        errors: Enum.reverse(summary.errors),
+        shortest_excluded: summary.excluded
+      }
+
+      {:ok, config.metadata |> Map.merge(details) |> Map.merge(summary.best || %{measured: nil})}
+    end
+  end
+
+  # Keep the other solids' findings if one cannot be measured. Only the shared
+  # work limit or an arithmetic failure stops further traversal.
+  defp inspect_solid({shape, info}, acc, config) do
+    stats = acc.sampling
+    n = stats.subdivisions
+    remaining = @max_samples - stats.triangles * n * n - stats.refined_samples
+
+    with {:ok, raw} <- OCEx.mesh(shape, config.deflection, @angular),
+         true <- length(raw.triangles) * n * n <= remaining,
+         {:ok, triangles} <- facets(raw) do
+      count = length(triangles)
+      local = sample(triangles, config, remaining - count * n * n)
+      max_edge = Enum.max_by(triangles, & &1.edge).edge / n
+
+      next = %{
+        stats
+        | triangles: stats.triangles + count,
+          samples: stats.samples + local.samples,
+          excluded_samples: stats.excluded_samples + local.excluded_samples,
+          refined_samples: stats.refined_samples + local.refined_samples,
+          max_edge_mm: max(stats.max_edge_mm, max_edge)
+      }
+
+      result = %{
+        acc
+        | best: worst(acc.best, identify(local.best, info), config.kind),
+          excluded: worst(acc.excluded, identify(local.excluded, info), :width),
+          sampling: next
+      }
+
+      cond do
+        local.missing -> {:cont, error(result, info, :missing_intersection)}
+        is_nil(local.best) -> {:cont, error(result, info, :no_samples)}
+        true -> {:cont, result}
+      end
+    else
+      false -> {:halt, error(acc, info, :sample_limit)}
+      {:error, reason} -> {:cont, error(acc, info, reason)}
+    end
+  rescue
+    ArithmeticError -> {:halt, error(acc, info, :numerical_failure)}
+  catch
+    :sample_limit -> {:halt, error(acc, info, :sample_limit)}
+  end
+
+  defp identify(nil, _), do: nil
+  defp identify(witness, info), do: Map.merge(witness, info)
+
+  defp error(acc, info, reason),
+    do: %{acc | errors: [Map.put(info, :reason, reason) | acc.errors]}
+
+  defp options(kind, opts) do
+    keys =
+      case kind do
+        :wall_thickness -> [:minimum, :subdivisions]
+        :feature_width -> [:minimum, :subdivisions, :normal]
+        :overhang -> [:maximum, :build_direction, :reference_point, :contact_tolerance]
+      end
+
+    with true <- Geometry.options(opts, [:deflection, :tolerance | keys]),
+         true <- amount?(opts[:tolerance]),
+         deflection = Keyword.get(opts, :deflection, 0.05),
+         true <- amount?(deflection) and deflection >= 0.001,
+         n = Keyword.get(opts, :subdivisions, 1),
+         true <- n in 1..16,
+         {:ok, metadata} <- settings(kind, opts) do
+      {:ok, %{kind: kind, deflection: deflection, subdivisions: n, metadata: metadata}}
+    else
+      _ -> {:error, :invalid_options}
+    end
+  end
+
+  defp settings(:overhang, opts) do
+    with true <- is_number(opts[:maximum]) and opts[:maximum] >= 0 and opts[:maximum] <= 90,
+         {:ok, up} <- direction(opts[:build_direction]),
+         true <-
+           (not Keyword.has_key?(opts, :reference_point) and
+              not Keyword.has_key?(opts, :contact_tolerance)) or
+             (Geometry.point?(opts[:reference_point]) and amount?(opts[:contact_tolerance])) do
+      {:ok,
+       %{
+         unit: :degrees,
+         build_direction: up,
+         reference_point: opts[:reference_point],
+         contact_tolerance: opts[:contact_tolerance]
+       }}
+    end
+  end
+
+  defp settings(kind, opts) do
+    with true <- amount?(opts[:minimum]) and opts[:minimum] > 0 do
+      if kind == :feature_width do
+        with {:ok, n} <- direction(opts[:normal]), do: {:ok, %{unit: :mm, normal: n}}
+      else
+        {:ok, %{unit: :mm}}
+      end
+    end
+  end
+
+  defp direction(v) do
+    with true <- Geometry.point?(v), length = norm(v), true <- length > 1.0e-12 do
+      {:ok, scale(v, 1 / length)}
+    end
+  end
+
+  # An inlay can disappear in the union, so check each region's own solids.
+  defp targets(%Smith.Part.Result{regions: regions}, :feature_width) do
+    with {:ok, groups} <-
+           Geometry.collect(regions, fn region ->
+             solids(region.result.shape, %{
+               region: region.name,
+               region_revision: region.result.revision
+             })
+           end),
+         do: {:ok, List.flatten(groups)}
+  end
+
+  defp targets(result, _), do: solids(result.shape, %{})
+
+  defp solids(shape, metadata) do
+    case OCEx.solids(shape) do
+      {:ok, []} ->
+        {:error, :wrong_shape_type}
+
+      {:ok, items} ->
+        {:ok,
+         Enum.with_index(items, fn item, i -> {item, Map.put(metadata, :solid_index, i)} end)}
+
+      error ->
+        error
+    end
+  end
+
+  defp facets(raw) do
+    mesh = Mesh.weld(raw)
+
+    case Mesh.inspect(mesh) do
+      %{watertight: true, winding_consistent: true, volume: v} when v > 0 ->
+        points = List.to_tuple(mesh.vertices)
+
+        Geometry.collect(mesh.triangles, fn {i, j, k} ->
+          triangle(elem(points, i), elem(points, j), elem(points, k))
+        end)
+
+      _ ->
+        {:error, :invalid_mesh}
+    end
+  end
+
+  defp triangle(a, b, c) do
+    ab = sub(b, a)
+    ac = sub(c, a)
+    normal = RayTree.cross(ab, ac)
+    area2 = norm(normal)
+
+    if area2 > 0 do
+      edge = max(norm(ab), max(norm(ac), norm(sub(c, b))))
+      center = add(a, scale(add(ab, ac), 1 / 3))
+
+      {:ok,
+       %{
+         a: a,
+         b: b,
+         c: c,
+         normal: scale(normal, 1 / area2),
+         area2: area2,
+         center: center,
+         edge: edge
+       }}
+    else
+      {:error, :invalid_mesh}
+    end
+  end
+
+  @empty %{
+    best: nil,
+    excluded: nil,
+    samples: 0,
+    excluded_samples: 0,
+    refined_samples: 0,
+    missing: false
+  }
+
+  defp sample(triangles, %{kind: :overhang, metadata: config}, _) do
+    for t <- triangles, not contact?(t, config), reduce: @empty do
+      acc ->
+        up = config.build_direction
+        downward = max(0, -dot(t.normal, up))
+        angle = :math.atan2(downward, norm(RayTree.cross(t.normal, up))) * 180 / :math.pi()
+        accept(acc, %{measured: angle, normal: t.normal, point: t.center}, :overhang)
+    end
+  end
+
+  defp sample(triangles, config, remaining) do
+    axis = config.metadata[:normal]
+    tree = RayTree.build(triangles)
+
+    for t <- triangles,
+        direction = inward(t.normal, axis),
+        direction != nil,
+        origin <- points(t, config.subdivisions),
+        reduce: @empty do
+      acc ->
+        ray = fn point, samples -> cast(tree, t, point, direction, axis, samples) end
+        next = ray.(origin, acc)
+
+        # If the sole probe on a coarse facet was inconclusive, also sample the
+        # three corner subtriangles (the fourth center is the original point).
+        if config.subdivisions == 1 and next.excluded_samples > acc.excluded_samples do
+          refined = next.refined_samples + 3
+          if refined > remaining, do: throw(:sample_limit)
+
+          for v <- [t.a, t.b, t.c], reduce: %{next | refined_samples: refined} do
+            samples -> ray.(add(origin, scale(sub(v, origin), 0.5)), samples)
+          end
+        else
+          next
+        end
+    end
+  end
+
+  defp cast(tree, facet, origin, direction, axis, acc) do
+    case RayTree.first_hit(tree, facet, origin, direction) do
+      nil ->
+        %{acc | missing: true}
+
+      {distance, point, normal} ->
+        # Project both normals into the same plane for feature widths.
+        opposite = inward(normal, axis)
+        span = %{measured: distance, point_a: origin, point_b: point}
+
+        if opposite && dot(direction, opposite) <= @opposed do
+          accept(acc, span, :width)
+        else
+          %{
+            acc
+            | excluded: worst(acc.excluded, span, :width),
+              excluded_samples: acc.excluded_samples + 1
+          }
+        end
+    end
+  end
+
+  defp accept(acc, witness, kind) do
+    %{acc | best: worst(acc.best, witness, kind), samples: acc.samples + 1}
+  end
+
+  defp contact?(_, %{reference_point: nil}), do: false
+
+  defp contact?(triangle, opts) do
+    Enum.all?([triangle.a, triangle.b, triangle.c], fn p ->
+      abs(dot(sub(p, opts.reference_point), opts.build_direction)) <= opts.contact_tolerance
+    end)
+  end
+
+  defp inward(normal, nil), do: scale(normal, -1)
+
+  defp inward(normal, axis) do
+    projection = sub(normal, scale(axis, dot(normal, axis)))
+    length = norm(projection)
+    if length > @cap, do: scale(projection, -1 / length)
+  end
+
+  # Barycentres of n² equal-area subtriangles, including the inverted ones.
+  defp points(t, 1), do: [t.center]
+
+  defp points(t, n) do
+    ab = sub(t.b, t.a)
+    ac = sub(t.c, t.a)
+
+    for i <- 0..(n - 1), j <- 0..(n - i - 1), k <- [1, 2], i + j + k <= n do
+      add(t.a, add(scale(ab, (i + k / 3) / n), scale(ac, (j + k / 3) / n)))
+    end
+  end
+
+  defp worst(nil, witness, _), do: witness
+  defp worst(best, nil, _), do: best
+
+  defp worst(best, witness, :overhang),
+    do: if(witness.measured > best.measured, do: witness, else: best)
+
+  defp worst(best, witness, _),
+    do: if(witness.measured < best.measured, do: witness, else: best)
+
+  defp norm(v), do: :math.sqrt(dot(v, v))
+end

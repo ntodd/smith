@@ -28,6 +28,8 @@ vision are optional. Start with the [inspection guide](inspection.html).
 | How far apart are feature centers? | `Smith.Measure.distance/4` with circle-center anchors |
 | Did a dimension match the drawing? | `Smith.Measure` plus a measurement check |
 | Is a feature fully supported? | A containment check on its base face against the body |
+| Are walls or inlays too thin? | Sampled `:wall_thickness` and `:feature_width` checks |
+| Which underside is steepest? | An `:overhang` check with explicit build direction and contact plane |
 | Do mating parts clear? | A clearance check, including its interference volume |
 | What did this operation change? | `Smith.Inspection.compare/2` |
 | What is inside this part? | `Smith.section/2`, then inspect, measure, draw, or render the result |
@@ -53,7 +55,7 @@ numerical tolerance does not replace manufacturing allowances or missing source
 dimensions. Document an assumption before using it as a target.
 
 `Smith.Inspection` currently handles material bounds, topology counts, containment,
-clearance, and measured-value checks. It does not certify production fit or infer all design
+clearance, measured values and sampled geometric limits. It does not certify production fit or infer all design
 requirements. Headless images render opaque meshes with flat shading. Drawing
 dimensions are SVG annotations, not driving constraints or automatic drafting.
 
