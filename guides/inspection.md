@@ -177,10 +177,19 @@ Width checks divide each facet into `subdivisions`² equal-area triangles
 one normal per facet.
 
 An oblique ray that clips a convex corner can get arbitrarily short near
-the shared edge. Smith groups connected coplanar triangles, then counts
-oblique hits between patches sharing a convex edge as `sampling.corner_samples`.
-These corner chords are ignored. Inspect sharp tips and tapered edges
-separately if their local thickness matters.
+the shared edge. Smith groups connected coplanar triangles and checks
+the actual convex edge segments between patches. Both endpoints of the
+chord must project onto the same segment, allowing 1.0e-7 mm at its ends.
+For example, if a groove cuts through the base at one end, the remaining
+wall elsewhere is still checked.
+
+`sampling.corner_samples` counts these corner chords. They are excluded from
+the width limit. A thin ridge with an apex angle between 45° and 90° can
+therefore pass. Inspect `shortest_corner` for the shortest chord's length,
+endpoints, solid index and any material region. Check sharp tips separately.
+The corner rule works on planar patches. Tessellated curves can leave
+facets touching a rim only at a vertex, so even a thick cone can yield
+an inconclusive result.
 
 For other oblique exits, `sampling.excluded_samples` counts the rays.
 With one subdivision, each such first ray triggers three extra probes on

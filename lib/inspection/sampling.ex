@@ -28,14 +28,15 @@ defmodule Smith.Inspection.Sampling do
         max_edge_mm: 0
       }
 
-      initial = %{best: nil, excluded: nil, sampling: sampling, errors: []}
+      initial = %{best: nil, excluded: nil, corner: nil, sampling: sampling, errors: []}
       summary = Enum.reduce_while(solids, initial, &inspect_solid(&1, &2, config))
 
       details = %{
         sampling: summary.sampling,
         source_revision: result.revision,
         errors: Enum.reverse(summary.errors),
-        shortest_excluded: summary.excluded
+        shortest_excluded: summary.excluded,
+        shortest_corner: summary.corner
       }
 
       {:ok, config.metadata |> Map.merge(details) |> Map.merge(summary.best || %{measured: nil})}
@@ -70,6 +71,7 @@ defmodule Smith.Inspection.Sampling do
         acc
         | best: worst(acc.best, identify(local.best, info), config.kind),
           excluded: worst(acc.excluded, identify(local.excluded, info), :excluded),
+          corner: worst(acc.corner, identify(local.corner, info), :width),
           sampling: next
       }
 
@@ -220,6 +222,7 @@ defmodule Smith.Inspection.Sampling do
   @empty %{
     best: nil,
     excluded: nil,
+    corner: nil,
     samples: 0,
     corner_samples: 0,
     excluded_samples: 0,
@@ -280,8 +283,12 @@ defmodule Smith.Inspection.Sampling do
           opposite && dot(direction, opposite) <= @opposed ->
             accept(acc, span, :width)
 
-          exit.patch in facet.corners ->
-            %{acc | corner_samples: acc.corner_samples + 1}
+          Corners.along_edge?(facet, exit, origin, point) ->
+            %{
+              acc
+              | corner: worst(acc.corner, span, :width),
+                corner_samples: acc.corner_samples + 1
+            }
 
           true ->
             # A long oblique chord can cross a very shallow wall. Assess its

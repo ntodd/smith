@@ -238,7 +238,72 @@ defmodule Smith.InspectionLimitsTest do
       assert_in_delta check.measured, 1.5, 1.0e-7
       assert check.sampling.corner_samples > 0
       assert check.sampling.excluded_samples == 0
+      assert check.shortest_corner.solid_index == 0
     end
+  end
+
+  test "a V groove that breaks through the base only exempts chords along the actual edge" do
+    cutter =
+      Smith.polygon([{10, -5, 0.8}, {11, -5, 2.532}, {9, -5, 2.532}])
+      |> Smith.extrude({0, 50, -1})
+
+    plate = Smith.box(20, 40, 1) |> Smith.cut(cutter)
+
+    # The groove runs above the bottom until y=35, then breaks through.
+    for n <- [1, 2, 16],
+        {kind, opts} <- [
+          {:wall_thickness, @wall},
+          {:feature_width, [normal: {0, 1, 0}] ++ @wall}
+        ] do
+      check = inspect_source(plate, kind, opts ++ [subdivisions: n])
+      assert check.status == :error
+      assert check.reason == :inconclusive_width
+      assert check.sampling.excluded_samples > 0
+      assert check.shortest_excluded.depth_mm < 0.8
+
+      assert elem(check.shortest_excluded.point_a, 1) < 35 or
+               elem(check.shortest_excluded.point_b, 1) < 35
+    end
+  end
+
+  test "a passing slab still reports the shortest corner chord on its narrow ridge" do
+    slab =
+      Smith.polygon([
+        {0, 0, 0},
+        {10, 0, 0},
+        {10, 0, 2},
+        {5.175, 0, 2},
+        {5, 0, 2.303109},
+        {4.825, 0, 2},
+        {0, 0, 2}
+      ])
+      |> Smith.extrude({0, 8, 0})
+
+    material = Material.new(:blue, color: "#0033CC")
+    part = Smith.Part.new(:badge) |> Smith.Part.region(:rib, slab, material: material)
+    {:ok, result} = Smith.evaluate(part)
+
+    assert {:ok, report} =
+             Inspection.run(%{part: result},
+               checks: [{:feature_width, :part, [normal: {0, 1, 0}] ++ @wall}]
+             )
+
+    [check] = report.checks
+    assert check.status == :passed
+    assert check.sampling.corner_samples > 0
+    span = check.shortest_corner
+    assert span.measured < 0.35
+
+    assert_in_delta Geometry.norm(Geometry.vector(span.point_b, span.point_a)),
+                    span.measured,
+                    1.0e-7
+
+    assert elem(span.point_a, 2) > 2 and elem(span.point_b, 2) > 2
+    assert {:ok, json} = Inspection.json(report)
+    [item] = JSON.decode!(json)["checks"]
+    assert item["shortest_corner"]["region"] == "rib"
+    assert item["shortest_corner"]["solid_index"] == 0
+    assert item["shortest_corner"]["region_revision"] == hd(result.regions).result.revision
   end
 
   test "per-solid errors preserve an inconclusive width without claiming a pass" do
