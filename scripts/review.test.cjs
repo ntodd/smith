@@ -73,3 +73,32 @@ test('mobile: a two-finger gesture zooms and pans; the toolbar stays reachable',
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
   await snap(page, 'Plate-mobile');
 });
+
+test('model picking, nested visibility and independent layouts', async t => {
+  const page = await open(t, 'Assembly');
+  const canvas = page.locator('canvas');
+  await button(page, 'Top').click();
+  const installed = await canvas.screenshot();
+  const {width, height} = await canvas.boundingBox();
+  await canvas.click({position: {x: width / 2, y: height / 2}});
+  assert.equal(await button(page, 'Carriage').getAttribute('aria-pressed'), 'true');
+  await button(page, 'Isolate').click();
+  const isolated = await canvas.screenshot();
+  assert.notDeepEqual(isolated, installed);
+  assert.equal(await page.getByLabel('Show base', {exact: true}).isChecked(), false);
+  await button(page, 'Translucent').click();
+  assert.notDeepEqual(await canvas.screenshot(), isolated);
+  await button(page, 'Show all').click();
+  await button(page, 'Carriage').click();
+  await button(page, 'Hide').click();
+  assert.equal(await page.getByLabel('Show carriage', {exact: true}).isChecked(), false);
+  await page.getByLabel('Show carriage', {exact: true}).check();
+  await button(page, 'Exploded').click();
+  assert.notDeepEqual(await canvas.screenshot(), installed);
+  assert.equal(await button(page, 'Top').getAttribute('aria-pressed'), 'true');
+  await page.getByText('Rails', {exact: true}).click();
+  assert.equal(await button(page, 'Left rail').isVisible(), false);
+  await button(page, 'Installed').click();
+  assert.deepEqual(await canvas.screenshot(), installed);
+  await snap(page, 'Assembly');
+});

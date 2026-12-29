@@ -10,16 +10,22 @@ defmodule Smith.Review do
   alias Smith.Geometry
   alias Smith.Review.{HTML, Scene}
 
-  @views [:isometric, :top, :bottom, :front, :back, :left, :right]
+  @cameras [:isometric, :top, :bottom, :front, :back, :left, :right]
+  @views [:installed, :display, :exploded | @cameras]
   @options [:path, :title, :views, :edges, :references, :tolerance, :angular_tolerance]
 
   @doc """
   Writes a single HTML file to the required `:path` in an existing directory.
 
   Pass a recipe, evaluated result or `{:ok, result}`. Optional `:title` defaults
-  to the design name. `:views` is an ordered, nonempty list of distinct camera
-  names (`:isometric`, `:top`, `:bottom`, `:front`, `:back`, `:left`, `:right`).
-  The first opens initially. Set `edges: true` to show native edges. `:tolerance`
+  to the design name. `:views` is an ordered, nonempty list of distinct cameras
+  (`:isometric`, `:top`, `:bottom`, `:front`, `:back`, `:left`, `:right`) and
+  assembly layouts (`:installed`, `:display`, `:exploded`). The first opens
+  initially. Changing layout fits the model without changing the camera angle.
+  Display and exploded layouts include uninstalled extras; see `Smith.Assembly.view/2`.
+  These extras are in the file even when hidden. Pick a component or select it
+  in the tree to hide it, isolate it or make it translucent.
+  Set `edges: true` to show native edges. `:tolerance`
   and `:angular_tolerance` control tessellation as in `Smith.Kino.render/2`.
   Assembly references are excluded unless `references: true`.
 
@@ -35,7 +41,7 @@ defmodule Smith.Review do
           | {:error, term()}
   def export(source, opts) do
     with true <- Geometry.options(opts, @options),
-         views = Keyword.get(opts, :views, @views),
+         views = Keyword.get(opts, :views, @cameras),
          true <- valid?(opts, views),
          {:ok, result} <- Geometry.inspection_result(source),
          {:ok, scene} <- Scene.build(result, opts) do
@@ -43,7 +49,7 @@ defmodule Smith.Review do
 
       data = %{
         title: Keyword.get(opts, :title, scene.name),
-        views: views,
+        views: Keyword.get(opts, :views, default_views(result)),
         edges: Keyword.get(opts, :edges, false),
         variants: [scene],
         meshes: meshes
@@ -55,6 +61,11 @@ defmodule Smith.Review do
       error -> error
     end
   end
+
+  defp default_views(%Smith.Assembly.Result{}),
+    do: [:installed, :exploded, :isometric, :top, :front, :right]
+
+  defp default_views(_), do: @cameras
 
   defp valid?(opts, views) do
     text?(opts[:path]) and text?(Keyword.get(opts, :title, "Model")) and
