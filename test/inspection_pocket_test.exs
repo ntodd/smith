@@ -1,5 +1,6 @@
 defmodule Smith.InspectionPocketTest do
-  use ExUnit.Case, async: true
+  # Each adaptive path acquires OCEx's process-wide lock for many poses.
+  use ExUnit.Case, async: false
   alias Smith.Inspection
 
   @verify [minimum: 0.25, tolerance: 1.0e-6, resolution: 0.25]
