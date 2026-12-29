@@ -110,6 +110,111 @@ tolerance: 1.0e-6}`. It measures material distance and also checks common volume
 A pin contained inside solid material has zero distance, but that is interference,
 not a successful zero-clearance fit. Linear and volume tolerances are separate.
 
+## Inspect motion
+
+Check the entire requested path, not just the installed and removed poses.
+This slider clears its stop at both ends of the path but runs into it on the way.
+
+```elixir
+slider = Smith.box(2, 2, 2)
+stop = Smith.box(2, 2, 2, at: {7, 0, 0})
+rail = Smith.box(12, 1, 2, at: {0, 2.5, 0})
+
+{:ok, travel} = Inspection.travel(slider,
+  against: %{rail: rail, stop: stop},
+  direction: {1, 0, 0}, distance: 12,
+  minimum: 0.25, tolerance: 1.0e-6, resolution: 0.02)
+
+:failed = travel.status
+:passed = travel.obstacles["rail"].status
+"stop" = travel.first_contact.against
+{:ok, jam} = Inspection.travel_pose(travel, at: 6.0, against: :stop)
+collision = [{jam.moving, {90, 140, 180}}, {jam.obstacle, {200, 120, 75}}]
+{:ok, material} = Inspection.interference(travel, at: :first_interference)
+```
+
+<div class="smith-doc-preview" data-preview="inspection-travel" data-model="collision" data-label="Slider intersecting its stop at 6 mm of travel">
+<p>Interactive preview available in HexDocs.</p>
+</div>
+
+<div class="smith-doc-preview" data-preview="inspection-interference" data-model="material" data-label="Common material at the first interfering observation">
+<p>Interactive preview available in HexDocs.</p>
+</div>
+
+From the box dimensions, the 0.25 mm allowance runs out after 4.75 mm and
+the parts touch at 5 mm. `first_violation`, `first_contact` and
+`first_interference` distinguish conditions, not necessarily different poses.
+Here the first observed contact already has overlap. Contact means a material gap
+within 1.0e-7 mm, including an already overlapping pose. Interference requires
+common volume above `volume_tolerance:` (default 1.0e-7 mm³). The clearance
+rule is the same as for a stationary pair. Overlapping solids within one input
+are united so shared material isn't counted twice.
+
+For each event, `at` is the observed progress and `bracket` spans the
+preceding and current observation. A first sample in overlap can locate a
+transition without identifying a unique point of initial contact. `point_a`
+and `point_b` are world-space witnesses at the observed pose. An overlap
+includes the bounds of the common material. Replay another pose with
+`at: 5.1, against: :stop`. A numeric coordinate need not be a sampled pose.
+
+`compliant_travel` and `unobstructed_travel` use the preceding observation
+for the first violation and interference, capped at the start of any earlier
+unresolved interval for that condition. A missing event is `nil`; an
+unresolved limit can also be `nil`. These lengths are estimates,
+not certified safe distances. Check `analysis` before using them. The
+`interference_intervals` list groups consecutive observations of overlap
+above tolerance and reports the largest observed volume in each group. A tab
+can interfere on insertion yet clear in the seated position. This analysis
+cannot establish that it will flex, recover or hold a load.
+
+### What the coverage means
+
+`direction:` is normalized. For rotation, replace `direction:` and `distance:`
+with a world `origin:`, an `axis:` vector and a signed `angle:` in degrees.
+Progress and `resolution:` are in mm for slides or degrees for turns. Even
+for clockwise motion, progress increases from zero. Gap measurements and
+`tolerance:` remain in mm. Use [joint travel](joints.html#inspect-joint-travel)
+to take the axis and moving members from an assembly.
+
+- **Adaptive** (default): translating by 1 mm changes the gap by at most
+  1 mm. For a turn, Smith bounds displacement using the farthest corner
+  of a box enclosing the moving geometry and the angle in radians. It uses
+  these bounds to skip clear intervals and bisects the rest. `:continuous`
+  coverage means the whole path was bounded clear, subject to native geometry
+  precision. The minimum observed gap is an upper estimate; compare it with
+  `analysis.clearance_lower_bound` rather than treating it as an exact minimum.
+- **Sampled** (`method: :sampled`): checks an evenly spaced grid including
+  both endpoints with spacing no larger than `resolution:`. A pass applies
+  only to that grid. Thin obstacles or isolated tangencies can be missed.
+- **Inconclusive**: `analysis.unresolved_intervals` identifies ranges not
+  established clear. This can include known failures or prolonged sliding
+  contact. An adaptive run with no observed violation cannot pass if an
+  interval remains uncertain. `max_evaluations:` limits work per obstacle;
+  exhausting the budget is an error. A smaller `resolution:` costs more
+  work and does not guarantee a conclusive result.
+
+### Require a mechanical stop
+
+An expected stop is different from a clearance requirement. Use
+`:first_contact` to check *where* engagement occurs. Here the tolerance
+is in units of progress, not a permitted gap. The whole first-contact
+window must fit inside the expectation. Initial penetration is not a stop.
+
+```elixir
+motion = [direction: {1, 0, 0}, distance: 12, resolution: 0.02]
+{:ok, stops} = Inspection.run(%{slider: slider, stop: stop, rail: rail}, checks: [
+  {:travel, :slider, [:rail], motion ++ [minimum: 0.25, tolerance: 1.0e-6]},
+  {:first_contact, :slider, :stop, motion ++ [expected: 5, tolerance: 0.05]}
+])
+:passed = stops.status
+```
+
+Keep the `Inspection.travel/2` result for replay: neither a report check nor
+its JSON retains the native sources needed by `Inspection.travel_pose/2`.
+When a travel check finds interference, `Inspection.write/3` also renders
+its first observed intersection. A failed minimum without overlap has no
+intersection to render.
+
 ## Wall thickness, feature width and overhangs
 
 Run these optional checks before export. Set the limits from the design.

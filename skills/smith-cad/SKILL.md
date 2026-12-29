@@ -28,6 +28,9 @@ Build → evaluate → inspect → check → revise:
   Examine the worst location, sampling resolution and any excluded spans.
   Read `report.status`: `{:ok, report}` alone does not mean checks passed. Keep
   failed requirements separate from kernel errors and unresolved design data.
+- For a slide, turn or joint, use `Smith.Inspection.travel/2`. Inspect each
+  obstacle and the coverage: a sampled pass does not establish clearance
+  between poses. Use a `:first_contact` requirement for an intentional stop.
 - Use `Smith.Inspection.write/3` for JSON and revision-linked PNG observations.
   Text-only agents should read the JSON. Vision-capable agents can also inspect
   the referenced images. Never claim to have inspected an image you did not read.

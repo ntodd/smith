@@ -6,6 +6,9 @@ Mix.install([{:smith, "~> 0.5.0"}, {:kino, "~> 0.19.0"}])
 
 ## The design
 
+Section 16 requires a Smith release with `Smith.Inspection.travel/2`. If Hex
+installs 0.5.0, use the [matching enclosure lesson](https://github.com/ntodd/smith/blob/v0.5.0/examples/raspberry-pi-enclosure.livemd).
+
 We are building a desktop enclosure for a Raspberry Pi 5 and its Active Cooler. The board rides on a sliding tray. A quarter-turn cam locks the tray into the chassis. Above the cooler, a curved duct leads to a removable grille. The lid, duct, and grille lift away together for maintenance.
 
 ![The enclosure with its tray withdrawn](https://raw.githubusercontent.com/ntodd/smith/f6e4cb2dc91c2790ca75ef326a41d543336bce5a/guides/images/pi-enclosure.png)
@@ -653,19 +656,14 @@ Kino.Layout.grid(
 
 ## 16. Check clearances and latch engagement
 
-Use named inspection reports for the fixed interfaces. The clearance check measures
-material distance and interference volume. Contact is allowed here, but overlap
-above the stated volume tolerance is a failure. For the many travel samples, a
-small native helper checks only overlap volume, which is the requirement at hand.
-
-Evaluate fixed geometry once. For the travel checks, translate the evaluated moving shape directly through OCEx. That avoids rebuilding all of its feature history at each sample. These are checks at discrete positions, not continuous collision detection.
+Use the same material-clearance requirement for fixed parts and moving parts.
+Contact is allowed. Check withdrawal every 5 mm and rotation every 15°,
+including both endpoints. These are sampled checks: a narrow obstruction
+between positions could still be missed. The vent calculation below measures
+open area, not airflow or cooling performance.
 
 ```elixir
-overlap = fn a, b ->
-  {:ok, intersection} = OCEx.common(a, b)
-  {:ok, volume} = OCEx.volume(intersection)
-  volume
-end
+alias Smith.Inspection
 
 {:ok, body_result} = Smith.evaluate(body)
 {:ok, lid_result} = Smith.evaluate(lid)
@@ -677,61 +675,63 @@ end
 {:ok, unlocked_cartridge} = pose_cartridge.(0) |> Smith.evaluate()
 {:ok, unlocked_cam} = Assembly.fetch(unlocked_cartridge, :cam)
 
-{:ok, moving} =
-  OCEx.compound([
-    tray_result.shape,
-    unlocked_cam.shape,
-    board_result.shape,
-    envelope_result.shape
-  ])
-
-{:ok, fixed} = OCEx.compound([body_result.shape, lid_result.shape, duct_result.shape])
+# The cooler's box includes space omitted from the visible hardware.
+group = fn parts -> parts |> Enum.map(&Smith.from_result/1) |> Smith.compound() |> Smith.evaluate() end
+{:ok, moving} = group.([tray_result, unlocked_cam, board_result, envelope_result])
+{:ok, fixed} = group.([body_result, lid_result, duct_result])
 
 fit_checks = [
-  {"Tray / chassis", tray_result.shape, body_result.shape},
-  {"Board / tray", board_result.shape, tray_result.shape},
-  {"Cooler envelope / covers", envelope_result.shape, fixed},
-  {"Duct / lid", duct_result.shape, lid_result.shape},
-  {"Locked cam / chassis", locked_cam.shape, body_result.shape}
+  {"Tray / chassis", tray_result, body_result},
+  {"Board / tray", board_result, tray_result},
+  {"Cooler envelope / covers", envelope_result, fixed},
+  {"Duct / lid", duct_result, lid_result},
+  {"Locked cam / chassis", locked_cam, body_result}
 ]
 
+fit = [minimum: 0, tolerance: 1.0e-7, volume_tolerance: 1.0e-5]
 fit_rows =
   for {name, a, b} <- fit_checks do
-    {:ok, report} = Smith.Inspection.run(%{moving: a, fixed: b}, checks: [
-      {:clearance, :moving, :fixed, minimum: 0, tolerance: 1.0e-7, volume_tolerance: 1.0e-5}
+    {:ok, report} = Inspection.run(%{moving: a, fixed: b}, checks: [
+      {:clearance, :moving, :fixed, fit}
     ])
     :passed = report.status
     [check] = report.checks
     %{check: name, overlap_mm3: Float.round(check.interference_mm3, 8)}
   end
 
-travel_rows =
-  for distance <- 0..105//5 do
-    {:ok, position} = OCEx.translate(moving, {distance, 0, 0})
-    volume = overlap.(fixed, position)
-    if volume >= 1.0e-5, do: raise("Interference at #{distance} mm travel: #{volume} mm³")
-    %{check: "Travel #{distance} mm", overlap_mm3: Float.round(volume, 8)}
-  end
+slide = [direction: {1, 0, 0}, method: :sampled] ++ fit
+{:ok, withdrawal} = Inspection.travel(moving,
+  [against: %{covers: fixed}, distance: 105, resolution: 5] ++ slide)
+:passed = withdrawal.status
+:sampled = withdrawal.analysis.coverage
+22 = withdrawal.analysis.evaluations
+peak = withdrawal.maximum_interference.interference_mm3
+true = peak < 1.0e-5
 
-{:ok, attempted_pull} = OCEx.translate(locked_cam.shape, {2, 0, 0})
-true = overlap.(body_result.shape, attempted_pull) > 0.1
+{:ok, locked} = Inspection.travel(locked_cam,
+  [against: %{keeper: body_result}, distance: 2, resolution: 2] ++ slide)
+:failed = locked.status
+true = locked.first_interference.at == 2
+true = locked.first_interference.interference_mm3 > 0.1
 
-Kino.DataTable.new(fit_rows ++ travel_rows)
+Kino.DataTable.new(fit_rows ++ [
+  %{check: "Withdrawal / maximum observed", overlap_mm3: Float.round(peak, 8)},
+  %{check: "Locked cam / 2 mm pull", overlap_mm3: Float.round(locked.first_interference.interference_mm3, 8)}
+])
 ```
 
-The last assertion is intentionally different: moving the **locked** cam 2 mm must intersect the keeper. That establishes a physical stop, separately from the pose function's guard.
-
-Now check intermediate latch angles while the drawer is seated, and compare vent free area with a reference inlet circle. Free area is useful geometry, but it does not predict pressure drop, fan noise, or cooling performance. The rear grille is an exhaust opening, not a sealed return duct.
+The **locked** cam must intersect the keeper after a 2 mm pull. That checks
+the physical stop independently of the guard in `enclosure`. Now drive the
+shaft joint while the drawer is seated. The tray is stationary during this
+motion even though it moves with the cartridge during withdrawal.
 
 ```elixir
-for angle <- -90..0//15 do
-  {:ok, pose} = pose_cartridge.(angle) |> Smith.evaluate()
-  {:ok, placed_cam} = Assembly.fetch(pose, :cam)
-
-  for fixed_shape <- [body_result.shape, lid_result.shape, tray_result.shape] do
-    true = overlap.(fixed_shape, placed_cam.shape) < 1.0e-5
-  end
-end
+{:ok, latch} = Inspection.travel(closed,
+  [joint: "cartridge/shaft", angle: {-90, 0}, against: [:chassis, :lid, "cartridge/tray"],
+   method: :sampled, resolution: 15] ++ fit)
+:passed = latch.status
+21 = latch.analysis.evaluations
+true = latch.maximum_interference.interference_mm3 < 1.0e-5
 
 slot_area = 8 * ((23 - 3.2) * 3.2 + :math.pi() * :math.pow(3.2 / 2, 2))
 reference_inlet_area = :math.pi() * 13 * 13

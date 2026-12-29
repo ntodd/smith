@@ -102,6 +102,50 @@ Joint lookup uses lists or slash paths, as with member lookup. The returned
 lookup result, and the final world frame (`origin`, `u`, `v`, `n`). Unknown paths
 return `:unknown_joint`. These values are snapshots, not mutable constraints.
 
+## Inspect joint travel
+
+Use the connection's **source** joint and an absolute coordinate range. This
+checks the arm through a half turn, starting at −90° even though the evaluated
+assembly is at 45°. The gap above the base is always 0.4 mm.
+
+```elixir
+{:ok, swing} = Smith.Inspection.travel(result,
+  joint: :pin, angle: {-90, 90}, against: [:base],
+  minimum: 0.3, tolerance: 1.0e-6, resolution: 0.25)
+:passed = swing.status
+{:ok, middle} = Smith.Inspection.travel_pose(swing, at: 90)
+arm_at_zero = middle.moving
+```
+
+<div class="smith-doc-preview" data-preview="joint-travel-middle" data-model="arm_at_zero" data-label="Arm halfway through the requested swing">
+<p>Interactive preview available in HexDocs.</p>
+</div>
+
+Use `offset: {start, finish}` in mm for a linear connection or `angle:` in
+degrees for a revolute connection. A cylindrical joint can vary either one
+while retaining the other coordinate. Descending ranges reverse the motion.
+Both ends must respect the joint limits. A rigid connection has no motion;
+a ball joint has no single `angle:` coordinate. Both return
+`:unsupported_joint_motion` for these requests.
+
+`joint:` accepts a name or nested path. A source path used by connections
+at two levels returns `:ambiguous_joint`. Select a more specific assembly
+or give the attachment frames distinct names. `against:` is a list of
+stationary members, for example `["housing/rail", [:housing, :stop]]`.
+A branch includes its installed leaves and references. Disabled branches and
+printable extras are excluded. An obstacle containing a moving leaf returns
+`:moving_obstacle`; selecting a branch and its child returns
+`:overlapping_obstacles`.
+
+The inspection moves all dependent members together. If a parent anchors a
+child by its nominally moving member, the opposite side moves instead.
+`travel.joint.moving` and `travel.joint.obstacles` record the leaf revisions,
+including hardware not present in the assembly's installed shape.
+
+Inside `Inspection.run/2`, name the assembly as the source and use paths
+inside it as obstacles. See [motion inspection](inspection.html#inspect-motion)
+for the difference between sampled observations and continuous clearance.
+
 ## Export and validation
 
 ```elixir
@@ -120,9 +164,8 @@ Subassembly nodes include their own joints and connections; their joint member
 paths are relative to that node, while frame coordinates remain world-space.
 
 Connections calculate directed rigid placement. They do not solve closed linkages,
-infer mating faces, detect collisions, model loads, or check travel clearance.
-Use geometric measurements and intersections appropriate to the design. Printable
-mesh and STEP checks still run at export, but they do not prove mechanical fit.
+infer mating faces or model loads. Inspect travel separately. Printable mesh and
+STEP checks still run at export, but they do not prove mechanical fit.
 
 The [joint Livebook](../examples/joints.livemd)
 shows several hinge poses, all five motion types, attachment-frame inspection,
