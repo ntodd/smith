@@ -164,7 +164,7 @@ defmodule Smith.Kino do
     with :ok <- available(),
          :ok <- options(opts),
          {:ok, result} <- result(model),
-         {:ok, data} <- Smith.Kino.Data.build(result, opts) do
+         {:ok, data} <- Smith.Kino.Data.preview(result, opts) do
       apply(Smith.Kino.Renderer, :new, [data])
     end
   end

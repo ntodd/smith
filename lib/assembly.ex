@@ -464,6 +464,10 @@ defmodule Smith.Assembly do
             pose: Frame.placement(entry.options)
           })
 
+        # All instances of a leaf share one unplaced shape, even after joint solving.
+        evaluated =
+          if entry.kind == :assembly, do: evaluated, else: Map.put(evaluated, :local, base)
+
         {:cont, {:ok, [evaluated | results], cache}}
       else
         {:error, %Error{} = error} ->
@@ -554,8 +558,22 @@ defmodule Smith.Assembly do
       with {:ok, shape} <- OCEx.compound(shapes),
            {:ok, true} <- OCEx.valid?(shape),
            {:ok, brep} <- OCEx.to_brep(shape),
-           do: {:ok, %Result{name: name, entries: entries, shape: shape, revision: hash(brep)}}
+           do:
+             {:ok,
+              %Result{
+                name: name,
+                entries: Enum.map(entries, &bind_instance/1),
+                shape: shape,
+                revision: hash(brep)
+              }}
     end
+  end
+
+  defp bind_instance(%{kind: :assembly} = entry), do: entry
+
+  defp bind_instance(entry) do
+    # The BREP revision covers the placed shape, not the local mesh or its transform.
+    Map.put(entry, :instance, {entry.local, entry.pose, entry.result})
   end
 
   defp valid_options?(kind, opts) do

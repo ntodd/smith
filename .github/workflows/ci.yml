@@ -64,6 +64,16 @@ jobs:
         run: make check docs notebooks
       - name: Package and isolated consumer
         run: make package package-smoke
+      - name: Exercise the WebGL viewer in Chromium
+        if: runner.os == 'Linux' && matrix.beam.elixir == '1.20.1'
+        env:
+          REVIEW_DIR: ${{ runner.temp }}/reviews
+          NODE_PATH: ${{ runner.temp }}/browser/node_modules
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" playwright@1.66.1
+          "$NODE_PATH/.bin/playwright" install --with-deps --only-shell chromium
+          mix run scripts/viewport-fixtures.exs "$REVIEW_DIR"
+          node --test scripts/viewport.test.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: smith-${{ matrix.os }}-${{ matrix.beam.elixir }}

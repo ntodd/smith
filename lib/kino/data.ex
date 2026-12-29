@@ -2,6 +2,21 @@ defmodule Smith.Kino.Data do
   @moduledoc false
   alias Smith.{Geometry, Plane}
 
+  def preview(%Smith.Assembly.Result{} = assembly, opts) do
+    with {:ok, scene} <- Smith.Review.Scene.build(assembly, [{:installed_only, true} | opts]),
+         {:ok, clip} <- clip(opts[:clip]) do
+      {:ok,
+       Map.merge(scene, %{
+         label: Keyword.get(opts, :label, "Smith preview"),
+         view: Keyword.get(opts, :view, :isometric),
+         edges: Keyword.get(opts, :edges, false),
+         clip: clip
+       })}
+    end
+  end
+
+  def preview(result, opts), do: build(result, opts)
+
   def build(%Smith.Part.Result{} = part, opts) do
     with {:ok, data} <- build_layers(Smith.Part.layers(part), opts) do
       {:ok, Map.merge(data, %{revision: part.revision, regions: Smith.Part.summary(part)})}
