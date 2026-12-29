@@ -14,7 +14,8 @@ defmodule Smith.Inspection do
 
   See [inspection and validation](inspection.html) for a complete script.
   """
-  alias Smith.{Geometry, Measure, Result}
+  alias Smith.{Assembly, Geometry, Measure, Result}
+  import Smith.Geometry, only: [fetch: 2]
   defstruct [:status, :revision, :models, :checks, sources: %{}, diagnostics: %{}]
 
   @opaque t :: %__MODULE__{
@@ -30,6 +31,8 @@ defmodule Smith.Inspection do
           {:topology, name(), :solids | :faces | :edges | :vertices, keyword()}
           | {:bounds, name(), OCEx.bounds3(), keyword()}
           | {:contained | :clearance, name(), name(), keyword()}
+          | {:travel, name(), [Assembly.member_path()], keyword()}
+          | {:first_contact, name(), Assembly.member_path(), keyword()}
           | {:measurement, name(), Measure.t(), keyword()}
           | {:wall_thickness | :feature_width | :overhang, name(), keyword()}
 
@@ -48,6 +51,15 @@ defmodule Smith.Inspection do
       distance, allowing the linear tolerance. Both inputs must contain solids.
       Positive interference volume also fails, using `volume_tolerance: mm3`
       (default 1.0e-7). Zero distance alone cannot distinguish contact from overlap.
+    * `{:travel, moving, obstacles, opts}` — use `travel/2` with a list of
+      named obstacles. With `joint:`, `moving` names an assembly and the
+      obstacles are member paths within it. `measured` is the smallest
+      observed gap in mm; `travel_unit` identifies motion coordinates.
+    * `{:first_contact, moving, obstacle, opts}` — require contact within
+      `expected:` ± `tolerance:` in path units. The entire possible first
+      contact window must fit. A missing stop or initial penetration fails;
+      an ambiguous crossing is `:error`. Resolution defaults to half a positive
+      tolerance. Sampled checks cover only their grid.
     * `{:topology, name, :solids | :faces | :edges | :vertices, expected: count}`
       — requires an exact topology count, useful for one solid or a connected
       section represented by one face. Counts are representation-dependent.
@@ -89,7 +101,7 @@ defmodule Smith.Inspection do
          {:ok, pairs} <- Geometry.names(sources),
          {:ok, evaluated} <-
            Geometry.collect(pairs, fn {name, source} ->
-             with {:ok, result} <- Geometry.result(source), do: {:ok, {name, result}}
+             with {:ok, result} <- Geometry.inspection_result(source), do: {:ok, {name, result}}
            end),
          {:ok, summaries} <-
            Geometry.collect(evaluated, fn {name, result} ->
@@ -161,6 +173,17 @@ defmodule Smith.Inspection do
   As for clearance, `minimum:` (default 0 mm) allows the linear tolerance;
   `volume_tolerance:` (default 1.0e-7 mm³) independently limits overlap.
 
+  Alternatively, pass an assembly with `joint:` naming the source of a
+  connection, `against:` listing stationary member paths, and one absolute
+  range: `offset: {start, finish}` or `angle: {start, finish}`. Both ends
+  must respect the limits (`:joint_limit`). Cylindrical movement preserves
+  the other coordinate. Rigid, ball and wrong-coordinate requests return
+  `:unsupported_joint_motion`. A nested path can be `:ambiguous_joint` if
+  the same source controls connections at two levels. Installed descendants,
+  dependent members and hardware references follow the motion; disabled
+  branches are excluded. Obstacles cannot include moving members or overlap
+  another selected subtree (`:moving_obstacle`, `:overlapping_obstacles`).
+
   `method: :adaptive` bounds the change in distance between poses, subject
   to native precision. It bisects uncertain intervals down to `resolution:`.
   `:continuous` means the whole path was bounded clear. Without a measured
@@ -184,7 +207,7 @@ defmodule Smith.Inspection do
   Invalid options, invalid geometry and native failures return tagged errors.
   """
   @spec travel(Measure.source(), keyword()) :: {:ok, map()} | {:error, term()}
-  def travel(source, opts), do: Smith.Inspection.Travel.run(source, opts)
+  def travel(source, opts), do: Smith.Inspection.Travel.inspect_source(source, opts)
 
   @doc """
   Replays a travel observation as evaluated `moving`, `obstacle` and
@@ -308,8 +331,9 @@ defmodule Smith.Inspection do
   Options: `views: [:isometric]`, `width: 640`, `height: 480`, and
   `sections: []` (a list of `Smith.Plane` values). Each source receives each
   view. Sections are evaluated with `Smith.section/2` and rendered separately.
-  Excess material from failed containment checks receives a red diagnostic
-  image. The JSON manifest links every artifact to its geometry revision.
+  Excess material from failed containment checks and the first observed
+  interference in travel checks receive red diagnostic images. The JSON
+  manifest links every artifact to its geometry revision.
 
   Returns `{:ok, %{directory: path, report: path, artifacts: list}}`.
   A unique subdirectory prevents a later run from overwriting an earlier
@@ -393,21 +417,15 @@ defmodule Smith.Inspection do
     end)
   end
 
+  defp section(%Assembly.Result{} = assembly, view),
+    do: section(%Result{shape: assembly.shape, revision: assembly.revision}, view)
+
   defp section(%Smith.Part.Result{} = part, view) do
     with {:ok, union} <- Geometry.snapshot(part.shape), do: section(union, view)
   end
 
   defp section(source, view),
     do: source |> Smith.from_result() |> Smith.section(view) |> Smith.evaluate()
-
-  defp fetch(sources, name) when is_atom(name) or is_binary(name) do
-    case Map.fetch(sources, to_string(name)) do
-      {:ok, r} -> {:ok, r}
-      :error -> {:error, :unknown_model}
-    end
-  end
-
-  defp fetch(_, _), do: {:error, :invalid_name}
 
   defp error_context({kind, name, _}, sources)
        when kind in [:wall_thickness, :feature_width, :overhang] and
@@ -434,6 +452,7 @@ defmodule Smith.Inspection do
     end
   end
 
+  defp summary(%Assembly.Result{} = result), do: geometry_summary(result)
   defp summary(%Result{} = result), do: geometry_summary(result)
 
   defp geometry_summary(result) do
@@ -532,6 +551,9 @@ defmodule Smith.Inspection do
       error -> error
     end
   end
+
+  defp check({kind, moving, against, opts}, sources) when kind in [:travel, :first_contact],
+    do: Smith.Inspection.TravelCheck.check(kind, moving, against, opts, sources)
 
   defp check({:contained, a, b, opts}, sources) do
     with {:ok, tol} <- tolerance(opts),

@@ -50,6 +50,24 @@ defmodule Smith.Geometry do
   def point?({a, b, c}), do: is_number(a) and is_number(b) and is_number(c)
   def point?(_), do: false
 
+  # Inspection needs the connection tree, not just the installed compound.
+  def inspection_result({:ok, source}), do: inspection_result(source)
+
+  def inspection_result(%Assembly.Result{} = assembly) do
+    with :ok <- Assembly.validate_result(assembly), do: {:ok, assembly}
+  end
+
+  def inspection_result(source), do: result(source)
+
+  def fetch(sources, name) when is_atom(name) or is_binary(name) do
+    case Map.fetch(sources, to_string(name)) do
+      {:ok, r} -> {:ok, r}
+      :error -> {:error, :unknown_model}
+    end
+  end
+
+  def fetch(_, _), do: {:error, :invalid_name}
+
   def names(sources) do
     if Enum.all?(Map.keys(sources), &(is_atom(&1) or is_binary(&1))) do
       pairs =
