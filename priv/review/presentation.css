@@ -1,0 +1,16 @@
+.slider {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 12px; align-items:baseline; font-size:13px; overflow-wrap:anywhere}
+.slider + .slider {margin-top:14px}
+output {font-weight:650; color:var(--accent); text-align:right; max-width:150px}
+.slider input, .ends {width:100%; grid-column:1/-1}
+.slider input {height:30px; margin:1px 0}
+.ends {display:flex; justify-content:space-between; font-size:12px; color:var(--muted)}
+.annotations {position:absolute; inset:0; pointer-events:none; overflow:hidden}
+.annotation {position:absolute; z-index:1; transform:translate(8px,calc(-100% - 8px)); max-width:min(215px,46%); padding:6px 9px; color:white; border-radius:5px; font-size:12px; line-height:1.45; background:#20485d; overflow-wrap:anywhere}
+.annotation::before {content:''; position:absolute; bottom:-12px; left:-12px; width:6px; height:6px; border-radius:50%; border:1px solid white; background:var(--accent)}
+.annotation.left {translate:calc(-100% - 16px) 0}
+.annotation.left::before {left:auto; right:-12px}
+.annotation.below {transform:translate(8px,8px)}
+.annotation.below::before {bottom:auto; top:-12px}
+.scenes {display:flex; gap:6px; flex-wrap:wrap}
+.scenes button, .variant {border:1px solid var(--line); background:var(--paper); white-space:normal; overflow-wrap:anywhere; text-align:left}
+.variant {width:100%}

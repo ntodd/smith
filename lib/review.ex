@@ -8,11 +8,13 @@ defmodule Smith.Review do
   A mesh is a visual approximation, not a measurement or a clearance check.
   """
   alias Smith.Geometry
-  alias Smith.Review.{HTML, Scene}
+  alias Smith.Review.{HTML, Motion, Presets, Scene}
 
   @cameras [:isometric, :top, :bottom, :front, :back, :left, :right]
   @views [:installed, :display, :exploded | @cameras]
-  @options [:path, :title, :views, :edges, :references, :tolerance, :angular_tolerance]
+  @presentation [:controls, :scenes, :annotations]
+  @options [:path, :title, :views, :edges, :references, :tolerance, :angular_tolerance, :variants] ++
+             @presentation
 
   @doc """
   Writes a single HTML file to the required `:path` in an existing directory.
@@ -29,6 +31,28 @@ defmodule Smith.Review do
   and `:angular_tolerance` control tessellation as in `Smith.Kino.render/2`.
   Assembly references are excluded unless `references: true`.
 
+  * `controls: [:slide, "head/turn"]` enables connected joints by their source
+    path. Supply `controls: [slide: [label: "Lift", range: {0, 30}, step: 1]]`
+    to customize. Each range must include the evaluated coordinate and stay
+    within the native limits. Supply finite ranges for unbounded coordinates.
+    Cylindrical joints expose `.offset` and `.angle`, balls `.x`, `.y`, `.z`;
+    a coordinate list such as `range: [offset: {0, 30}, angle: {-90, 90}]`
+    sets distinct ranges. Linear units are mm; angles are degrees.
+  * `scenes: [[name: "Raised", pose: [slide: 20], view: :front]]` restores
+    the installed baseline, then applies the named absolute coordinates.
+    Other options are `:layout`, `:highlight` (member paths), and
+    `clip: {plane, :positive | :negative}`.
+  * `annotations: [[on: :lid, at: {2, 5, 0}, text: "Handle"]]` attaches a
+    note in local coordinates. Without `:on`, the point is in world space.
+  * `variants: [taller: model]` embeds other designs, not scale factors.
+    A variant can instead be `{model, presentation_options}`. Controls,
+    scenes and annotations belong only to their own design. Names are unique.
+    A bad variant fails the entire export.
+
+  Returns tagged errors for invalid controls, scenes, annotations, duplicate
+  names, missing joint ranges, unknown members or joints, and limit violations.
+  The browser applies rigid poses; it never evaluates recipes or solves contacts.
+
   On success returns the path, byte count, geometry revision and a SHA-256
   export ID covering the data and viewer. Changing the file name alone doesn't
   change that ID. Returns `{:error, :invalid_options}`, `{:error, :revision_mismatch}`
@@ -44,14 +68,17 @@ defmodule Smith.Review do
          views = Keyword.get(opts, :views, @cameras),
          true <- valid?(opts, views),
          {:ok, result} <- Geometry.inspection_result(source),
-         {:ok, scene} <- Scene.build(result, opts) do
-      {meshes, scene} = Map.pop!(scene, :meshes)
+         {:ok, scene} <- design(result, opts),
+         {:ok, variants} <- variants(Keyword.get(opts, :variants, []), opts),
+         designs = [scene | variants],
+         true <- Enum.uniq_by(designs, & &1.name) == designs do
+      meshes = Enum.reduce(designs, %{}, &Map.merge(&2, &1.meshes))
 
       data = %{
         title: Keyword.get(opts, :title, scene.name),
         views: Keyword.get(opts, :views, default_views(result)),
         edges: Keyword.get(opts, :edges, false),
-        variants: [scene],
+        variants: Enum.map(designs, &Map.delete(&1, :meshes)),
         meshes: meshes
       }
 
@@ -66,6 +93,45 @@ defmodule Smith.Review do
     do: [:installed, :exploded, :isometric, :top, :front, :right]
 
   defp default_views(_), do: @cameras
+
+  defp design(result, opts) do
+    with {:ok, scene} <- Scene.build(result, opts),
+         {:ok, motion} <- Motion.build(result, Keyword.get(opts, :controls, []), scene.items),
+         scene = Map.merge(scene, motion),
+         {:ok, presets} <-
+           Presets.build(result, scene, Keyword.take(opts, [:scenes, :annotations])) do
+      {:ok, Map.merge(scene, presets)}
+    end
+  end
+
+  defp variants(list, opts) when length(list) >= 0 do
+    common = Keyword.drop(opts, @presentation)
+
+    Geometry.collect(list, fn
+      {key, entry} when (is_atom(key) and not is_nil(key)) or is_binary(key) ->
+        {source, local} =
+          case entry do
+            {:ok, _} -> {entry, []}
+            {:error, _} -> {entry, []}
+            {model, config} -> {model, config}
+            model -> {model, []}
+          end
+
+        with true <- text?(to_string(key)) and Geometry.options(local, @presentation),
+             {:ok, result} <- Geometry.inspection_result(source),
+             {:ok, scene} <- design(result, local ++ common) do
+          {:ok, %{scene | name: String.trim(to_string(key))}}
+        else
+          false -> {:error, :invalid_options}
+          error -> error
+        end
+
+      _ ->
+        {:error, :invalid_options}
+    end)
+  end
+
+  defp variants(_, _), do: {:error, :invalid_options}
 
   defp valid?(opts, views) do
     text?(opts[:path]) and text?(Keyword.get(opts, :title, "Model")) and

@@ -39,3 +39,47 @@ stage =
     views: [:installed, :exploded, :top, :front, :right],
     path: Path.join(dir, "Assembly.html")
   )
+
+axis = Smith.Plane.yz()
+
+slide =
+  stage
+  |> Assembly.joint(:fixed, on: :base, at: axis)
+  |> Assembly.joint(:slide, on: :carriage, at: axis)
+  |> Assembly.connect(:slide, to: :fixed, kind: :linear, limits: [offset: {-20, 21}])
+
+{:ok, _} =
+  Smith.Review.export(slide,
+    title: "Linear stage",
+    views: [:installed, :exploded, :top, :front, :right],
+    controls: [slide: [label: "Travel", step: 2]],
+    scenes: [
+      [name: "Home", view: :isometric],
+      [
+        name: "Section",
+        pose: [slide: 7.25],
+        highlight: [:carriage],
+        clip: {Smith.Plane.xz(y: 24), :positive}
+      ]
+    ],
+    annotations: [[on: :carriage, at: {43, 24, 20}, text: "Mounting surface"]],
+    variants: [Tall: Smith.box(10, 20, 50)],
+    path: Path.join(dir, "Motion.html")
+  )
+
+pivot =
+  stage
+  |> Assembly.joint(:fixed, on: :base)
+  |> Assembly.joint(:pivot, on: :carriage)
+  |> Assembly.connect(:pivot,
+    to: :fixed,
+    kind: :cylindrical,
+    offset: 4,
+    limits: [offset: {4, 4}, angle: {0, 10.123456789123}]
+  )
+
+{:ok, _} =
+  Smith.Review.export(pivot,
+    controls: [pivot: [step: 3]],
+    path: Path.join(dir, "Locked.html")
+  )

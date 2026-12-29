@@ -372,7 +372,7 @@ defmodule Smith.Assembly do
          {:ok, entries, joints, connections} <-
            Joint.resolve(entries, assembly.joints, assembly.connections, &move_entry/2),
          {:ok, result} <- collect(assembly.name, entries) do
-      {:ok, %{result | joints: joints, connections: connections}, cache}
+      {:ok, bind_joints(result, joints, connections), cache}
     else
       false -> {:error, :invalid_assembly_name}
       error -> error
@@ -383,9 +383,15 @@ defmodule Smith.Assembly do
     with {:ok, result} <- Smith.evaluate(recipe), do: {:ok, result, cache}
   end
 
+  defp bind_joints(result, joints, connections) do
+    result = %{result | joints: joints, connections: connections}
+    %{result | configuration: Result.configuration(result)}
+  end
+
   @doc false
   def validate_result(%Result{} = result) do
-    with :ok <- check_revisions(result.entries),
+    with true <- result.configuration == Result.configuration(result),
+         :ok <- check_revisions(result.entries),
          {:ok, rebuilt} <- collect(result.name, result.entries),
          {:ok, brep} <- OCEx.to_brep(result.shape),
          true <- rebuilt.revision == result.revision and hash(brep) == result.revision do
@@ -520,14 +526,9 @@ defmodule Smith.Assembly do
     end)
     |> case do
       {:ok, entries} ->
-        with {:ok, placed} <- collect(result.name, Enum.reverse(entries)),
-             do:
-               {:ok,
-                %{
-                  placed
-                  | joints: Joint.placed(result.joints, frame),
-                    connections: result.connections
-                }}
+        with {:ok, placed} <- collect(result.name, Enum.reverse(entries)) do
+          {:ok, bind_joints(placed, Joint.placed(result.joints, frame), result.connections)}
+        end
 
       error ->
         error
