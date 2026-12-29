@@ -100,6 +100,14 @@ explains the script workflow. ExDoc publishes [llms.txt](https://hexdocs.pm/smit
 and Markdown API pages; the package also includes an optional
 [Smith CAD skill](skills/smith-cad/SKILL.md).
 
+## Cut a removable tool pocket
+
+A stationary Boolean cut can leave a lip above a wide tool. The
+[pocket guide](guides/pockets.md) shows how to cut the full extraction
+path with different clearances for a round grip, shaft and cap. The
+[organizer notebook](examples/organizer.livemd) checks the remaining
+floor, walls and protected web, then replays the lift.
+
 ## Build a Raspberry Pi enclosure
 
 [Follow the complete modeling walkthrough](examples/raspberry-pi-enclosure.livemd):

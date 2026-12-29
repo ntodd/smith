@@ -32,6 +32,7 @@ vision are optional. Start with the [inspection guide](inspection.html).
 | Which underside is steepest? | An `:overhang` check with explicit build direction and contact plane |
 | Do mating parts clear? | A clearance check, including its interference volume |
 | Does a moving part clear its neighbors? | `Smith.Inspection.travel/2`; check `analysis.coverage` and unresolved intervals |
+| Can a tool lift out of an insert? | Use [pockets](pockets.md) and `Smith.Inspection.pocket/3` on the original stock. Check each tool's travel coverage. |
 | Where does a stop engage? | A `:first_contact` check. For replay, keep a separate `Smith.Inspection.travel/2` result. |
 | What did this operation change? | `Smith.Inspection.compare/2` |
 | What is inside this part? | `Smith.section/2`, then inspect, measure, draw, or render the result |

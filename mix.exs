@@ -49,6 +49,7 @@ defmodule Smith.MixProject do
           "guides/text.md",
           "guides/svg.md",
           "guides/mechanical-parts.md",
+          "guides/pockets.md",
           "guides/extrusion.md",
           "guides/paths-and-shells.md",
           "guides/forming.md",
@@ -66,6 +67,7 @@ defmodule Smith.MixProject do
           {"examples/profiles.livemd", [filename: "profiles-notebook"]},
           {"examples/mechanical-parts.livemd", [filename: "mechanical-parts-notebook"]},
           {"examples/inspection.livemd", [filename: "inspection-notebook"]},
+          {"examples/organizer.livemd", [filename: "organizer-notebook"]},
           {"examples/drawings.livemd", [filename: "drawings-notebook"]},
           {"examples/extrusion.livemd", [filename: "extrusion-notebook"]},
           {"examples/paths-and-shells.livemd", [filename: "paths-and-shells-notebook"]},
@@ -84,7 +86,7 @@ defmodule Smith.MixProject do
         groups_for_extras: [
           "Start here": ~r/(README|guides\/(getting-started|cad-basics|livebook))/,
           Modeling:
-            ~r/guides\/(modeling|sketches|mechanical-parts|extrusion|paths-and-shells|forming|projection)\.md/,
+            ~r/guides\/(modeling|sketches|mechanical-parts|pockets|extrusion|paths-and-shells|forming|projection)\.md/,
           "Inspect and deliver": ~r/guides\/(inspection|drawings|exporting)\.md/,
           Assemblies: ~r/guides\/(assemblies|joints)\.md/,
           "Livebook lessons": ~r/examples\/(?!raspberry-pi|iphone)/,

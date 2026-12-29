@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Inspect a proposed cut with `Smith.Inspection.pocket/3`. Compare the actual
+  removal to protected material and replay withdrawal against the remaining
+  stock. Follow the new [organizer lesson](examples/organizer.livemd).
+
 - Cut removable cavities with `Smith.pocket/3`. Pull toward a supporting
   plane, check remaining floor and wall distances and protect named regions.
 

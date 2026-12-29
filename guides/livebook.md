@@ -175,6 +175,7 @@ Within each group, the order below moves from simpler concepts to larger models.
 | Start | [Sketches and solid forms](../examples/profiles.livemd) | Extrude a ring, revolve a sleeve, join sections |
 | Start | [Mechanical parts](../examples/mechanical-parts.livemd) | Slots, fastener recesses, selectors, mirrored parts |
 | Inspect | [Inspection](../examples/inspection.livemd) | Measure, detect a failed requirement, compare stages |
+| Inspect | [Lift-out organizer](../examples/organizer.livemd) | Remove an undercut, protect a web and verify both tools can leave |
 | Inspect | [Drawings](../examples/drawings.livemd) | Views, hidden features, measured SVG dimensions |
 | Personalize | [Text and fonts](../examples/text.livemd) | Font snapshots, measured lettering, fitted keychains |
 | Shape | [Extrusion](../examples/extrusion.livemd) | Symmetric depth, tapered walls, tilted end planes |

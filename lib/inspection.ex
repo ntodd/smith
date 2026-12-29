@@ -210,6 +210,34 @@ defmodule Smith.Inspection do
   def travel(source, opts), do: Smith.Inspection.Travel.inspect_source(source, opts)
 
   @doc """
+  Inspects a proposed `Smith.pocket/3` in the original, uncut stock.
+
+  Accepts the modeling options plus `travel/2` analysis settings: `minimum:`
+  (default 0 mm), `tolerance:` (1.0e-6 mm), `resolution:` (0.1 mm),
+  `method:`, `max_evaluations:` and `volume_tolerance:`. The motion and
+  obstacle come from the proposed cut. `clearance:` sizes the cutter;
+  `minimum:` specifies the required travel gap, independently of its design.
+
+  `{:ok, report}` includes snapshots `result`, `envelope` and `removed`,
+  `removed_volume_mm3`, `minimum_floor`, `minimum_wall` and `protected`
+  (removed volume by name in mm³). A missing boundary has distance `nil`.
+  `distance` and `direction` describe the common pull. `travel` contains
+  a check against the remaining stock for each reference, keyed by string
+  name or `"tool"` for a single shape. `minimum_clearance` is the smallest
+  **observed** gap in mm. Check coverage before inferring a continuous fit.
+
+  `status: :failed` lists known `violations` even when the modeling operation
+  would reject the cut. Without a measured violation, inconclusive travel
+  gives `:error`, not `:passed`. At zero clearance adaptive verification may
+  be inconclusive. A sampled pass covers only the requested grid. Invalid
+  inputs and cuts that cannot be built return `{:error, reason}`.
+  """
+  @spec pocket(Measure.source(), Smith.Model.t() | Result.t() | map(), keyword()) ::
+          {:ok, map()} | {:error, term()}
+  def pocket(stock, reference, opts \\ []),
+    do: Smith.Inspection.Pocket.inspect_source(stock, reference, opts)
+
+  @doc """
   Replays a travel observation as evaluated `moving`, `obstacle` and
   `intersection` geometry. Use `at: :first_contact`, `:first_interference`,
   `:first_violation`, `:minimum_clearance`, `:maximum_interference` or a numeric path coordinate.
