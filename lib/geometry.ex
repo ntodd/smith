@@ -50,6 +50,21 @@ defmodule Smith.Geometry do
   def point?({a, b, c}), do: is_number(a) and is_number(b) and is_number(c)
   def point?(_), do: false
 
+  def names(sources) do
+    if Enum.all?(Map.keys(sources), &(is_atom(&1) or is_binary(&1))) do
+      pairs =
+        sources
+        |> Enum.map(fn {name, value} -> {to_string(name), value} end)
+        |> Enum.sort_by(&elem(&1, 0))
+
+      if length(pairs) == length(Enum.uniq_by(pairs, &elem(&1, 0))),
+        do: {:ok, pairs},
+        else: {:error, :duplicate_name}
+    else
+      {:error, :invalid_name}
+    end
+  end
+
   def options(opts, allowed),
     do:
       is_list(opts) and Keyword.keyword?(opts) and
