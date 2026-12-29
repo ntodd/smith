@@ -114,7 +114,7 @@ assembly is at 45°. The gap above the base is always 0.4 mm.
   minimum: 0.3, tolerance: 1.0e-6, resolution: 0.25)
 :passed = swing.status
 {:ok, middle} = Smith.Inspection.travel_pose(swing, at: 90)
-arm_at_zero = middle.moving
+arm_at_zero = [{middle.moving, {90, 140, 180}}, {middle.obstacle, {200, 120, 75}}]
 ```
 
 <div class="smith-doc-preview" data-preview="joint-travel-middle" data-model="arm_at_zero" data-label="Arm halfway through the requested swing">

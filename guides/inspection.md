@@ -117,7 +117,7 @@ This slider clears its stop at both ends of the path but runs into it on the way
 
 ```elixir
 slider = Smith.box(2, 2, 2)
-stop = Smith.box(2, 2, 2, at: {7, 0, 0})
+stop = Smith.box(2, 2, 2.5, at: {7, -0.5, -0.25})
 rail = Smith.box(12, 1, 2, at: {0, 2.5, 0})
 
 {:ok, travel} = Inspection.travel(slider,
@@ -130,14 +130,14 @@ rail = Smith.box(12, 1, 2, at: {0, 2.5, 0})
 "stop" = travel.first_contact.against
 {:ok, jam} = Inspection.travel_pose(travel, at: 6.0, against: :stop)
 collision = [{jam.moving, {90, 140, 180}}, {jam.obstacle, {200, 120, 75}}]
-{:ok, material} = Inspection.interference(travel, at: :first_interference)
+{:ok, material} = Inspection.interference(travel, at: 6.0, against: :stop)
 ```
 
 <div class="smith-doc-preview" data-preview="inspection-travel" data-model="collision" data-label="Slider intersecting its stop at 6 mm of travel">
 <p>Interactive preview available in HexDocs.</p>
 </div>
 
-<div class="smith-doc-preview" data-preview="inspection-interference" data-model="material" data-label="Common material at the first interfering observation">
+<div class="smith-doc-preview" data-preview="inspection-interference" data-model="material" data-label="Common material at 6 mm of travel (1 × 1.5 × 2 mm)">
 <p>Interactive preview available in HexDocs.</p>
 </div>
 
@@ -154,8 +154,9 @@ For each event, `at` is the observed progress and `bracket` spans the
 preceding and current observation. A first sample in overlap can locate a
 transition without identifying a unique point of initial contact. `point_a`
 and `point_b` are world-space witnesses at the observed pose. An overlap
-includes the bounds of the common material. Replay another pose with
-`at: 5.1, against: :stop`. A numeric coordinate need not be a sampled pose.
+includes the bounds of the common material. Use `at: :first_interference`
+for the first observed overlap or `at: 5.1, against: :stop` to examine
+another pose. A numeric coordinate need not be a sampled pose.
 
 `compliant_travel` and `unobstructed_travel` use the preceding observation
 for the first violation and interference, capped at the start of any earlier
