@@ -21,7 +21,30 @@ defmodule Smith.Inspection.Travel do
     :maximum_interference
   ]
 
-  def run(source, opts) do
+  def inspect_source(source, opts) do
+    cond do
+      not Keyword.keyword?(opts) -> {:error, :invalid_options}
+      Keyword.has_key?(opts, :joint) -> joint(source, opts)
+      true -> run(source, opts)
+    end
+  end
+
+  defp joint(source, opts) do
+    with true <- Geometry.options(opts, [:joint, :offset, :angle | @settings]),
+         {:ok, %Smith.Assembly.Result{} = assembly} <- Geometry.inspection_result(source),
+         {joint, settings} <- Keyword.split(opts, [:joint, :against, :angle, :offset]),
+         {:ok, moving, obstacles, motion, metadata} <-
+           Smith.Inspection.JointMotion.resolve(assembly, joint),
+         {:ok, travel} <- run(moving, [against: obstacles] ++ motion ++ settings) do
+      {:ok, Map.merge(travel, %{joint: metadata, source_revision: assembly.revision})}
+    else
+      false -> {:error, :invalid_options}
+      {:ok, _} -> {:error, :invalid_assembly}
+      error -> error
+    end
+  end
+
+  defp run(source, opts) do
     with true <- Geometry.options(opts, @motion ++ @settings),
          {:ok, settings} <- settings(opts),
          {:ok, obstacles} <- obstacles(opts[:against]),
@@ -279,7 +302,7 @@ defmodule Smith.Inspection.Travel do
 
   def pose(%{sources: %{moving: moving, obstacles: obstacles}, motion: motion} = travel, opts) do
     with true <- Geometry.options(opts, [:at, :against]),
-         {:ok, name} <- obstacle_name(travel.obstacles, opts[:against]),
+         {:ok, name} <- replay_name(travel, opts[:against]),
          {:ok, at, name} <- coordinate(travel, name, opts[:at]),
          true <- at >= 0 and at <= motion.length,
          {:ok, moving} <- snapshot(moving, travel.geometry_revision),
@@ -304,7 +327,17 @@ defmodule Smith.Inspection.Travel do
   defp snapshot(%{revision: rev} = source, rev), do: Geometry.result(source)
   defp snapshot(_, _), do: {:error, :revision_mismatch}
 
-  defp obstacle_name(_, nil), do: {:ok, nil}
+  defp replay_name(_, nil), do: {:ok, nil}
+
+  defp replay_name(%{joint: _, obstacles: obstacles}, path) do
+    with {:ok, key} when key != nil <- Smith.Inspection.JointMotion.path_key(path) do
+      obstacle_name(obstacles, key)
+    else
+      _ -> {:error, :invalid_name}
+    end
+  end
+
+  defp replay_name(travel, name), do: obstacle_name(travel.obstacles, name)
 
   defp obstacle_name(map, name) when is_atom(name) or is_binary(name) do
     if Map.has_key?(map, to_string(name)),
