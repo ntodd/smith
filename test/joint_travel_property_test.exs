@@ -6,6 +6,8 @@ defmodule Smith.JointTravelPropertyTest do
   @runs String.to_integer(System.get_env("SMITH_PROPERTY_RUNS", "24"))
   if @runs < 1, do: raise("SMITH_PROPERTY_RUNS must be positive")
 
+  # Three full native assembly solves per case can exceed 60 s on shared CI runners.
+  @tag timeout: 300_000
   property "off-grid cylindrical poses match a fresh solve with either side grounded" do
     check all(
             owners <- member_of([{:runner, :plate}, {:plate, :runner}]),
