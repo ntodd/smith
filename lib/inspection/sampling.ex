@@ -1,7 +1,7 @@
 defmodule Smith.Inspection.Sampling do
   @moduledoc false
   alias Smith.{Geometry, Mesh}
-  alias Smith.Inspection.{Corners, RayTree}
+  alias Smith.Inspection.{Corners, RayTree, Scope}
   import Smith.Plane, only: [add: 2, sub: 2, dot: 2, scale: 2]
 
   @max_samples 100_000
@@ -13,9 +13,11 @@ defmodule Smith.Inspection.Sampling do
   # Elixir integers can exceed the range of the double-precision mesh arithmetic.
   defp amount?(n), do: is_number(n) and n >= 0 and n <= 1.7976931348623157e308
 
-  def measure(result, kind, opts) do
+  def measure(result, kind, opts, scope \\ nil) do
     with {:ok, config} <- options(kind, opts),
-         {:ok, solids} <- targets(result, kind) do
+         {:ok, solids} <- targets(result, kind, scope) do
+      config = Map.put(config, :scope, scope)
+
       sampling = %{
         deflection_mm: config.deflection,
         angular_deflection_rad: @angular,
@@ -28,7 +30,15 @@ defmodule Smith.Inspection.Sampling do
         max_edge_mm: 0
       }
 
-      initial = %{best: nil, excluded: nil, corner: nil, sampling: sampling, errors: []}
+      initial = %{
+        best: nil,
+        excluded: nil,
+        corner: nil,
+        sampling: sampling,
+        errors: [],
+        observed: %{}
+      }
+
       summary = Enum.reduce_while(solids, initial, &inspect_solid(&1, &2, config))
 
       details = %{
@@ -39,6 +49,7 @@ defmodule Smith.Inspection.Sampling do
         shortest_corner: summary.corner
       }
 
+      details = if scope, do: Map.put(details, :observed, summary.observed), else: details
       {:ok, config.metadata |> Map.merge(details) |> Map.merge(summary.best || %{measured: nil})}
     end
   end
@@ -50,11 +61,14 @@ defmodule Smith.Inspection.Sampling do
     n = stats.subdivisions
     remaining = @max_samples - stats.triangles * n * n - stats.refined_samples
 
+    scope = if config.scope, do: %{config.scope | feature: info[:feature]}
+
     with {:ok, raw} <- OCEx.mesh(shape, config.deflection, @angular),
          true <- length(raw.triangles) * n * n <= remaining,
-         {:ok, triangles} <- facets(raw) do
+         {:ok, triangles} <- facets(raw),
+         {:ok, triangles} <- Scope.tag(scope, shape, raw, triangles) do
       count = length(triangles)
-      local = sample(triangles, config, remaining - count * n * n)
+      local = sample(triangles, %{config | scope: scope}, remaining - count * n * n)
       max_edge = Enum.max_by(triangles, & &1.edge).edge / n
 
       next = %{
@@ -72,12 +86,16 @@ defmodule Smith.Inspection.Sampling do
         | best: worst(acc.best, identify(local.best, info), config.kind),
           excluded: worst(acc.excluded, identify(local.excluded, info), :excluded),
           corner: worst(acc.corner, identify(local.corner, info), :width),
+          observed:
+            Enum.reduce(local.observed, acc.observed, fn {name, witness}, all ->
+              record(all, name, identify(witness, info), config.kind, witness.samples)
+            end),
           sampling: next
       }
 
       cond do
         local.missing -> {:cont, error(result, info, :missing_intersection)}
-        is_nil(local.best) -> {:cont, error(result, info, :no_samples)}
+        no_samples?(local, scope) -> {:cont, error(result, info, :no_samples)}
         true -> {:cont, result}
       end
     else
@@ -88,6 +106,17 @@ defmodule Smith.Inspection.Sampling do
     ArithmeticError -> {:halt, error(acc, info, :numerical_failure)}
   catch
     :sample_limit -> {:halt, error(acc, info, :sample_limit)}
+    {:scope_error, reason} -> {:halt, error(acc, info, reason)}
+  end
+
+  # A solid outside an inclusion, or wholly covered by an exception, need
+  # not contribute to the main rule. An inconclusive selected ray still does.
+  defp no_samples?(%{best: best}, _) when not is_nil(best), do: false
+  defp no_samples?(_, nil), do: true
+
+  defp no_samples?(local, scope) do
+    local.excluded_samples > 0 or local.corner_samples > 0 or
+      ((scope.mode == :except or not is_nil(scope.feature)) and map_size(local.observed) == 0)
   end
 
   defp identify(nil, _), do: nil
@@ -151,18 +180,30 @@ defmodule Smith.Inspection.Sampling do
   end
 
   # An inlay can disappear in the union, so check each region's own solids.
-  defp targets(%Smith.Part.Result{regions: regions}, :feature_width) do
+  defp targets(%Smith.Part.Result{regions: regions}, :feature_width, scope) do
     with {:ok, groups} <-
            Geometry.collect(regions, fn region ->
-             solids(region.result.shape, %{
-               region: region.name,
-               region_revision: region.result.revision
-             })
+             solids(
+               region.result.shape,
+               %{
+                 region: region.name,
+                 region_revision: region.result.revision
+               },
+               scope
+             )
            end),
          do: {:ok, List.flatten(groups)}
   end
 
-  defp targets(result, _), do: solids(result.shape, %{})
+  defp targets(result, _, scope), do: solids(result.shape, %{}, scope)
+
+  defp solids(shape, info, nil), do: solids(shape, info)
+
+  defp solids(shape, info, scope) do
+    with {:ok, parts} <- Scope.partition(scope, shape, info),
+         {:ok, groups} <- Geometry.collect(parts, fn {part, hints} -> solids(part, hints) end),
+         do: {:ok, List.flatten(groups)}
+  end
 
   defp solids(shape, metadata) do
     case OCEx.solids(shape) do
@@ -220,6 +261,7 @@ defmodule Smith.Inspection.Sampling do
   end
 
   @empty %{
+    observed: %{},
     best: nil,
     excluded: nil,
     corner: nil,
@@ -230,13 +272,14 @@ defmodule Smith.Inspection.Sampling do
     missing: false
   }
 
-  defp sample(triangles, %{kind: :overhang, metadata: config}, _) do
+  defp sample(triangles, %{kind: :overhang, metadata: config, scope: scope}, _) do
     for t <- triangles, not contact?(t, config), reduce: @empty do
       acc ->
         up = config.build_direction
         downward = max(0, -dot(t.normal, up))
         angle = :math.atan2(downward, norm(RayTree.cross(t.normal, up))) * 180 / :math.pi()
-        accept(acc, %{measured: angle, normal: t.normal, point: t.center}, :overhang)
+        route = Scope.route(scope, t, t.center, nil)
+        accept(acc, %{measured: angle, normal: t.normal, point: t.center}, :overhang, route)
     end
   end
 
@@ -251,7 +294,10 @@ defmodule Smith.Inspection.Sampling do
         origin <- points(t, config.subdivisions),
         reduce: @empty do
       acc ->
-        ray = fn point, samples -> cast(tree, t, point, direction, axis, samples) end
+        ray = fn point, samples ->
+          cast(tree, t, point, direction, axis, samples, config.scope)
+        end
+
         next = ray.(origin, acc)
 
         # If the sole probe on a coarse facet was inconclusive, also sample the
@@ -269,19 +315,24 @@ defmodule Smith.Inspection.Sampling do
     end
   end
 
-  defp cast(tree, facet, origin, direction, axis, acc) do
+  defp cast(tree, facet, origin, direction, axis, acc, scope) do
     case RayTree.first_hit(tree, facet, origin, direction) do
       nil ->
-        %{acc | missing: true}
+        {keep, feature} = Scope.route(scope, facet, origin, nil)
+        if keep or not is_nil(feature), do: %{acc | missing: true}, else: acc
 
       {distance, point, exit} ->
+        {keep, _} = route = Scope.route(scope, facet, origin, point)
         # Project both normals into the same plane for feature widths.
         opposite = inward(exit.normal, axis)
         span = %{measured: distance, point_a: origin, point_b: point}
 
         cond do
           opposite && dot(direction, opposite) <= @opposed ->
-            accept(acc, span, :width)
+            accept(acc, span, :width, route)
+
+          not keep ->
+            acc
 
           Corners.along_edge?(facet, exit, origin, point) ->
             %{
@@ -306,8 +357,23 @@ defmodule Smith.Inspection.Sampling do
     end
   end
 
-  defp accept(acc, witness, kind) do
+  defp accept(acc, _, _, {false, nil}), do: acc
+
+  defp accept(acc, witness, kind, {true, nil}) do
     %{acc | best: worst(acc.best, witness, kind), samples: acc.samples + 1}
+  end
+
+  defp accept(acc, witness, kind, {keep, name}) do
+    witness = Map.put(witness, :feature, name)
+    acc = %{acc | observed: record(acc.observed, name, witness, kind, 1)}
+    if keep, do: accept(acc, witness, kind, {true, nil}), else: acc
+  end
+
+  defp record(observed, name, witness, kind, count) do
+    previous = Map.get(observed, name)
+    samples = if previous, do: previous.samples + count, else: count
+    best = worst(previous, witness, kind)
+    Map.put(observed, name, Map.put(best, :samples, samples))
   end
 
   defp contact?(_, %{reference_point: nil}), do: false
