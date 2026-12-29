@@ -100,6 +100,17 @@ explains the script workflow. ExDoc publishes [llms.txt](https://hexdocs.pm/smit
 and Markdown API pages; the package also includes an optional
 [Smith CAD skill](skills/smith-cad/SKILL.md).
 
+## Hand someone an interactive model
+
+```elixir
+{:ok, review} = Smith.Review.export(result, path: "Review.html")
+```
+
+Open `Review.html` directly in a browser. The [review guide](guides/reviews.md)
+shows how to include movable joints, named poses, checked collision events and
+ray-traced stills in the same file. No server, Kino or internet connection is
+needed to view it.
+
 ## Cut a removable tool pocket
 
 A stationary Boolean cut can leave a lip above a wide tool. The

@@ -55,6 +55,7 @@ defmodule Smith.MixProject do
           "guides/forming.md",
           "guides/projection.md",
           "guides/inspection.md",
+          "guides/reviews.md",
           "guides/drawings.md",
           "guides/assemblies.md",
           "guides/joints.md",
@@ -87,7 +88,7 @@ defmodule Smith.MixProject do
           "Start here": ~r/(README|guides\/(getting-started|cad-basics|livebook))/,
           Modeling:
             ~r/guides\/(modeling|sketches|mechanical-parts|pockets|extrusion|paths-and-shells|forming|projection)\.md/,
-          "Inspect and deliver": ~r/guides\/(inspection|drawings|exporting)\.md/,
+          "Inspect and deliver": ~r/guides\/(inspection|reviews|drawings|exporting)\.md/,
           Assemblies: ~r/guides\/(assemblies|joints)\.md/,
           "Livebook lessons": ~r/examples\/(?!raspberry-pi|iphone)/,
           "Complete projects and studies": ~r/examples\/(raspberry-pi|iphone)/,
@@ -121,7 +122,7 @@ defmodule Smith.MixProject do
             Smith.Assembly.Joint,
             Smith.Assembly.Export
           ],
-          Export: [Smith.Export, Smith.Mesh, Smith.Drawing],
+          Export: [Smith.Export, Smith.Mesh, Smith.Drawing, Smith.Review],
           Livebook: [Smith.Kino]
         ]
       ]

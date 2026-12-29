@@ -61,15 +61,20 @@ function clipping(stage, viewport) {
     plane = value && {...value, origin: [...value.origin]};
     flip.disabled = position.disabled = !plane;
     toggle.setAttribute('aria-pressed', !!plane);
+    if (!plane) axis.value = 'off';
+    refresh();
+    viewport.clip(plane);
+  }
+  function refresh() {
     if (plane) {
       const [lo, hi] = viewport.bounds();
       const dot = v => v.reduce((sum, x, i) => sum + x * plane.normal[i], 0);
       const project = (a, b) => dot(a.map((x, i) => plane.normal[i] < 0 ? b[i] : x));
-      position.min = project(lo, hi);
-      position.max = project(hi, lo);
-      position.value = dot(plane.origin);
-    } else axis.value = 'off';
-    viewport.clip(plane);
+      const value = dot(plane.origin);
+      position.min = Math.min(value, project(lo, hi));
+      position.max = Math.max(value, project(hi, lo));
+      position.value = value;
+    }
   }
   axis.onchange = () => {
     if (axis.value === 'custom') return set(custom);
@@ -84,7 +89,7 @@ function clipping(stage, viewport) {
     viewport.clip(plane);
   };
   set(null);
-  return {toggle, set};
+  return {toggle, set, refresh};
 }
 
 function mountReview(root, data) {
@@ -121,12 +126,8 @@ function mountReview(root, data) {
     onDraw: () => showNotes?.(),
     onOrbit: () => { camera = null; markViews(layout); }
   });
-  if (!viewport) {
-    notice.hidden = false;
-    notice.textContent = 'WebGL is unavailable. Enable hardware acceleration or open this file in another browser.';
-    hint.remove();
-    return;
-  }
+  const showStills = mountStills(root, stage, views, revision, data, viewport);
+  if (!viewport) return showStills(data.variants[0]);
   canvas.addEventListener('webglcontextlost', () => {
     notice.textContent = 'Graphics interrupted. Waiting for the browser to restore the model…';
     notice.hidden = false;
@@ -164,6 +165,12 @@ function mountReview(root, data) {
   tools.append(action('Fit model', () => viewport.fit(), 'reset'), edges, clip.toggle, save, full);
 
   function load(scene) {
+    tools.querySelector('.studio')?.remove();
+    if (scene.stills[0].renderer === 'raytrace') {
+      const studio = action('Studio', () => showStills(scene));
+      studio.className = 'studio';
+      tools.prepend(studio);
+    }
     revision.textContent = 'Rev ' + scene.revision.slice(0, 8);
     revision.title = scene.revision;
     showNotes = null;
@@ -193,6 +200,7 @@ function mountReview(root, data) {
         ? rendered.map(item => ({...item, opacity: 0.18})).concat(overlays)
         : rendered;
       viewport.setItems(visible, fit);
+      clip.refresh();
     }
     function update(fit = false) {
       const poses = poseMatrices(scene, values);
@@ -230,11 +238,13 @@ function mountReview(root, data) {
       section(rail, 'Scenes').append(list);
     }
     const setMotion = mountMotion(rail, scene, values, update);
-    components = scene.items.length > 1 || scene.items.some(item => item.material)
+    components = scene.assembly || scene.items.some(item => item.material) || scene.scenes.some(p => p.highlight.length)
       ? mountComponents(rail, scene, update) : null;
     if (scene.inspections.length) {
       const container = element('div');
-      section(rail, 'Inspection').append(container);
+      const inspection = section(rail, 'Inspection');
+      inspection.querySelector('h2').append(action('Restore pose', () => restore({layout: 'installed'})));
+      inspection.append(container);
       refreshEvidence = mountEvidence({
         scene, root: container, values,
         layout: () => layout,

@@ -37,7 +37,7 @@ footer {position:absolute; bottom:12px; left:50%; transform:translateX(-50%); po
   header {flex-wrap:wrap; padding:10px 12px 6px; gap:6px 12px}
   h1 {flex:1}
   nav {flex-basis:100%}
-  nav button {flex:1}
+  nav button {flex:1 0 auto; padding-inline:6px}
 }
 @media (pointer:coarse), (max-width:680px) {
   button, select {min-height:42px}

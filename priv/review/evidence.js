@@ -150,7 +150,12 @@ export function mountEvidence(api) {
     range(body, path, current, valid);
     const closest = events.find(e => e.kind === "minimum_clearance");
     if (closest) field(body, "Smallest observed gap", quantity(closest.measured));
-    if (analysis.clearance_lower_bound != null) field(body, "Gap lower bound", `${analysis.clearance_lower_bound} mm`);
+    if (analysis.clearance_lower_bound != null) {
+      // Never round a proved lower bound up, even by a fraction of a micron.
+      const bound = analysis.clearance_lower_bound;
+      const lower = Math.floor(bound * 1e8) / 1e8;
+      field(body, "Gap lower bound", `${lower > 0 && lower <= bound ? lower : bound} mm`);
+    }
     if (firstContact) field(body, "Contact target (progress)", `${q(path.expected)} ± ${q(path.tolerance)}`);
     else field(body, "Required gap", `≥ ${quantity(path.minimum)}`);
     const details = add(body, "details");
@@ -199,10 +204,18 @@ export function mountEvidence(api) {
     if (c.analysis) return travel(parent, c);
     const body = guarded(parent, base, "Restore the installed pose.");
     outcome(body, c, c.sampling ? "Samples passed" : "Passed");
+    if (c.measurement_status === "failed") {
+      add(body, "strong", `${c.region || "Measured region"} · Failed`, "ev-failed");
+    } else if (c.region) field(body, "Region", c.region);
+    for (const error of c.errors || []) {
+      const region = error.region ? `${error.region} · ` : "";
+      add(body, "div", `${region}solid ${error.solid_index + 1}: ${words(error.reason)}`, "ev-warning");
+    }
     if (c.measured != null) field(body, c.sampling ? "Worst sample" : "Measured", value(c.measured));
     if (c.expected != null) field(body, "Target", value(c.expected));
     if (c.tolerance != null) field(body, "Tolerance", value(c.tolerance));
     if (c.interference_mm3 != null) field(body, "Overlap", quantity(c.interference_mm3, "mm3"));
+    if (c.volume_tolerance != null) field(body, "Overlap tolerance", quantity(c.volume_tolerance, "mm3"));
     if (c.sampling) add(body, "div", `${c.sampling.samples} samples · ${quantity(c.sampling.deflection_mm)} deflection`, "ev-meta");
     for (const p of [c.point, c.point_a, c.point_b]) if (p) field(body, "Point", `${p.map(num).join(", ")} mm`);
   }
