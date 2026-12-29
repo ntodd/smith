@@ -97,8 +97,18 @@ function mountReview(root, data) {
   header.append(title, revision, views);
   stage.append(canvas, tools, notice, hint);
   root.replaceChildren(header, stage);
+  const layouts = new Set(['installed', 'exploded', 'display']);
+  let components, camera;
+  function markViews(layout) {
+    for (const [i, button] of Array.from(views.children).entries()) {
+      const name = data.views[i];
+      button.setAttribute('aria-pressed', layouts.has(name) ? name === layout : name === camera);
+    }
+  }
+  let layout;
   const viewport = createViewport(canvas, data.meshes, {
-    onOrbit: () => { for (const button of views.children) button.setAttribute('aria-pressed', 'false'); }
+    onPick: key => components?.select(key),
+    onOrbit: () => { camera = null; markViews(layout); }
   });
   if (!viewport) {
     notice.hidden = false;
@@ -145,13 +155,38 @@ function mountReview(root, data) {
   function load(scene) {
     revision.textContent = 'Rev ' + scene.revision.slice(0, 8);
     revision.title = scene.revision;
-    viewport.setItems(scene.items.filter(item => item.installed || item.kind === 'reference'));
-    const buttons = data.views.map(name => action(human(name), () => {
-      viewport.view(name);
-      for (const [i, button] of buttons.entries()) button.setAttribute('aria-pressed', data.views[i] === name);
-    }));
-    views.replaceChildren(...buttons);
-    buttons[0].click();
+    const rail = element('aside');
+    const first = data.views[0];
+    layout = layouts.has(first) ? first : 'installed';
+    camera = layouts.has(first) ? 'isometric' : first;
+    function update(fit = false) {
+      const items = scene.items.map(item => {
+        const matrix = item.matrix.slice();
+        if (layout !== 'installed') {
+          for (let i = 0; i < 3; i++) {
+            matrix[12+i] += item.display[i] + (layout === 'exploded' ? item.exploded[i] : 0);
+          }
+        }
+        return {...item, matrix};
+      });
+      components?.paint(items, layout);
+      viewport.setItems(items, fit);
+    }
+    components = scene.items.length > 1 ? mountComponents(rail, scene, update) : null;
+    if (rail.childElementCount) root.append(rail);
+    views.replaceChildren(...data.views.map(name => action(human(name), () => {
+      if (layouts.has(name)) {
+        layout = name;
+        update(true);
+      } else {
+        camera = name;
+        viewport.view(name);
+      }
+      markViews(layout);
+    })));
+    markViews(layout);
+    update();
+    viewport.view(camera);
   }
   load(data.variants[0]);
 }
