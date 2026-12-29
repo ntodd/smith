@@ -143,6 +143,8 @@ defmodule Smith.Plane do
     else
       {:error, :invalid_plane}
     end
+  rescue
+    ArithmeticError -> {:error, :invalid_plane}
   end
 
   def frame(_), do: {:error, :invalid_plane}
@@ -179,6 +181,9 @@ defmodule Smith.Plane do
         add(scale(v, :math.cos(angle)), scale(cross(axis, v), :math.sin(angle))),
         scale(axis, dot(axis, v) * (1 - :math.cos(angle)))
       )
+
+  defp unit({x, y, z} = v) when abs(x) > 1.0e153 or abs(y) > 1.0e153 or abs(z) > 1.0e153,
+    do: Smith.Geometry.unit(v)
 
   defp unit(v) do
     length = norm(v)
