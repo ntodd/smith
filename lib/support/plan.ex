@@ -38,6 +38,18 @@ defmodule Smith.Support.Plan do
     end
   end
 
+  defp analysis(%Smith.Inspection{layer_analysis: %{} = a} = report) do
+    case report.sources do
+      %{"model" => %{revision: rev}}
+      when rev == a.source_revision and report.placement == a.placement and
+             report.profile == a.profile ->
+        analysis(a)
+
+      _ ->
+        {:error, :revision_mismatch}
+    end
+  end
+
   defp analysis(%{kind: :bridges, analysis_revision: revision} = report) do
     if Smith.Inspection.Bridges.revision(report) == revision,
       do: {:ok, report},
