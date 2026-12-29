@@ -15,8 +15,7 @@ defmodule Smith.Inspection.LayerCoverage do
       touching = section(facets, plane.height, -@eps, {0, 1, 0, 0})
       previous = section(facets, plane.previous, @eps, {0, 0, 1, 0})
       edges = current ++ touching ++ previous ++ gaps(facets, plane)
-      axes = config.axes || directions(current ++ touching)
-      {0.0, inspect_regions(edges, axes, plane, config)}
+      {0.0, inspect_regions(edges, plane, config)}
     end
   end
 
@@ -95,18 +94,23 @@ defmodule Smith.Inspection.LayerCoverage do
 
   def parallel?(axes, {x, y}), do: Enum.any?(axes, fn {a, b} -> abs(a * y - b * x) < 1.0e-9 end)
 
-  defp directions(edges) do
-    edges
-    |> Enum.map(fn {{x, y}, {u, v}, _} -> {x - u, y - v} end)
+  # The X sweep already split out each unsupported patch. Its strip sides
+  # trace that patch's boundary; horizontal edges are covered by @xy. Give
+  # each patch its own four additional direction pairs, not a layer quota.
+  defp directions(rows) do
+    rows
+    |> Enum.flat_map(fn %{a: {a, b}, b: {c, d}, lo: lo, hi: hi} ->
+      [{b - a, hi - lo}, {d - c, hi - lo}]
+    end)
     |> Enum.sort_by(fn {x, y} -> x * x + y * y end, :desc)
-    |> Enum.reduce_while(@xy, fn {x, y}, axes ->
+    |> Enum.reduce_while([], fn {x, y}, axes ->
       size = :math.sqrt(x * x + y * y)
       sign = if x < 0, do: -1, else: 1
       axis = {a, b} = {sign * x / size, sign * y / size}
 
       cond do
-        length(axes) >= 10 -> {:halt, axes}
-        parallel?(axes, axis) -> {:cont, axes}
+        length(axes) >= 8 -> {:halt, axes}
+        parallel?(@xy, axis) or parallel?(axes, axis) -> {:cont, axes}
         true -> {:cont, [axis, {-b, a} | axes]}
       end
     end)
@@ -114,19 +118,14 @@ defmodule Smith.Inspection.LayerCoverage do
 
   # A connected patch must use one direction throughout. Match it across
   # sweeps by an interior point, not by ordering or a possibly exterior centroid.
-  defp inspect_regions(edges, axes, plane, config) do
+  defp inspect_regions(edges, plane, config) do
+    axes = config.axes || @xy
     # A transverse toolpath alone cannot distinguish an attached patch from
     # an island. Allow orthogonal probes for attachment, never for a pass.
     probe_axes = if config.axes, do: Enum.reject(@xy, &parallel?(axes, &1)), else: []
 
-    [first | rest] =
-      sweeps =
-      for axis <- axes ++ probe_axes do
-        rows = scan(edges, axis, config)
-        {axis, groups(rows)}
-      end
-
-    {basis, regions} = first
+    sweep = fn axis -> {axis, groups(scan(edges, axis, config))} end
+    [{basis, regions} | rest] = shared = Enum.map(axes ++ probe_axes, sweep)
 
     if Enum.any?(rest, fn {_, parts} -> length(parts) != length(regions) end),
       do: throw({:coverage, :ambiguous_regions})
@@ -137,8 +136,10 @@ defmodule Smith.Inspection.LayerCoverage do
       witness = xy(basis, (a + b) / 2, (row.lo + row.hi) / 2)
       expected = area(rows)
 
+      local = if config.axes, do: [], else: Enum.map(directions(rows), sweep)
+
       choices =
-        for {axis, parts} <- sweeps do
+        for {axis, parts} <- shared ++ local do
           location = project(axis, witness)
 
           matches =
@@ -159,7 +160,9 @@ defmodule Smith.Inspection.LayerCoverage do
           end
         end
 
-      {allowed, probes} = Enum.split(choices, length(axes))
+      {allowed, probes} =
+        if config.axes, do: Enum.split(choices, length(axes)), else: {choices, []}
+
       selected = Enum.max_by(allowed, & &1.score)
 
       if selected.kind == :unsupported_island and
@@ -339,7 +342,7 @@ defmodule Smith.Inspection.LayerCoverage do
   defp choice(axis, rows, required) do
     {left, any_left} = reach(rows, :left)
     {right, any_right} = reach(rows, :right)
-    ends = Enum.count([left, right], &(&1 + 1.0e-9 >= required))
+    ends = Enum.count([left, right], &(&1 > 0 and &1 + 1.0e-9 >= required))
 
     {kind, rank} =
       cond do

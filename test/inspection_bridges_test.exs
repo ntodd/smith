@@ -82,6 +82,27 @@ defmodule Smith.InspectionBridgesTest do
     end
   end
 
+  test "separate gaps choose their own directions, even with a shared base" do
+    bridges =
+      for i <- 1..5 do
+        bridge() |> Smith.rotate({0, 0, 1}, 10 * i) |> Smith.translate({20 * i, 0, 0})
+      end
+
+    base = Smith.box(110, 16, 1, at: {5, -2, -1})
+
+    for solids <- [bridges, [base | bridges]] do
+      report = analyze(Smith.compound(solids))
+      assert report.status == :passed
+      assert length(report.findings) == 5
+
+      for finding <- report.findings do
+        assert finding.classification == :bridge
+        assert_in_delta finding.span_mm, 6, @eps
+        assert_in_delta finding.area_mm2, 24, @eps
+      end
+    end
+  end
+
   test "explicit world directions and export rotation use the same frame" do
     body = Smith.rotate(bridge(), {0, 1, 0}, 90)
     report = analyze(body, print_rotation: {{0, 1, 0}, -90}, directions: [{0, 0, 2}])
@@ -106,6 +127,37 @@ defmodule Smith.InspectionBridgesTest do
              report.findings,
              &(&1.classification == :unsupported_island and &1.status == :failed)
            )
+  end
+
+  test "a ridge starting in air inside a grounded solid fails even when every slope passes" do
+    model =
+      Smith.polygon([
+        {0, 0, 0},
+        {2, 0, 0},
+        {2, 0, 2},
+        {5, 0, 6},
+        {8, 0, 2},
+        {11, 0, 6},
+        {11, 0, 8},
+        {0, 0, 8}
+      ])
+      |> Smith.extrude({0, 3, 0})
+
+    report = analyze(model)
+    assert report.status == :failed
+
+    assert [%{classification: :unsupported_island, point: {x, _, z}}] =
+             Enum.filter(report.findings, &(&1.status == :failed))
+
+    assert_in_delta x, 8, @eps
+    assert_in_delta z, 2, @eps
+  end
+
+  test "a positive anchor requirement never qualifies zero contact" do
+    profile = PrintProfile.new(:tiny, bridge_anchor: 1.0e-10)
+    report = analyze(Smith.box(2, 2, 1), print_offset: {0, 0, 4}, profile: profile)
+    assert report.status == :failed
+    assert [%{classification: :unsupported_island, supported_ends: 0}] = report.findings
   end
 
   test "partial and narrow contacts cannot establish two qualified ends across every lane" do
@@ -133,6 +185,27 @@ defmodule Smith.InspectionBridgesTest do
       assert_in_delta f.span_mm, 8, @eps
       assert_in_delta f.area_mm2, 32, @eps
     end
+  end
+
+  test "a touching seam inside the previous layer preserves the full anchor" do
+    model =
+      Smith.compound([
+        Smith.box(10, 4, 1, at: {0, 0, 4}),
+        Smith.box(2, 4, 4),
+        Smith.box(2, 4, 3.95, at: {8, 0, 0}),
+        Smith.box(2, 4, 0.05, at: {8, 0, 3.95})
+      ])
+
+    assert {:ok, original} = Smith.evaluate(model)
+    report = analyze(original)
+
+    assert [%{classification: :bridge, status: :passed, anchor_lengths_mm: {a, b}} = f] =
+             report.findings
+
+    assert_in_delta f.span_mm, 6, @eps
+    assert_in_delta a, 2, @eps
+    assert_in_delta b, 2, @eps
+    assert {:ok, [_, _, _, _]} = OCEx.solids(original.shape)
   end
 
   test "a thin detached cap cannot connect a lower pillar to a roof through air" do

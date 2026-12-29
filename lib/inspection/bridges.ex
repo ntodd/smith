@@ -101,9 +101,14 @@ defmodule Smith.Inspection.Bridges do
 
     result =
       try do
-        meshes = Enum.map(solids, &mesh(&1, report.sampling.deflection_mm, config))
-        starts = Enum.flat_map(meshes, &sloped_start(&1, config))
-        analyze(List.flatten(meshes), starts, config)
+        if length(solids) > limit, do: throw(:sample_limit)
+
+        solids
+        |> print_bodies()
+        |> Enum.reduce({@max_float, -@max_float, 0.0, []}, fn solid, acc ->
+          solid |> mesh(report.sampling.deflection_mm, config) |> analyze(acc, config)
+        end)
+        |> summarize()
       rescue
         ArithmeticError -> inconclusive(:numerical_failure)
       catch
@@ -126,6 +131,22 @@ defmodule Smith.Inspection.Bridges do
       unsupported_area_mm2: nil,
       support_required_area_mm2: nil
     }
+  end
+
+  # Remove internal interfaces only on the placed analysis geometry. A seam
+  # between touching pieces isn't an underside; an air gap still has one.
+  # Disjoint bodies can then be swept independently, one mesh at a time.
+  defp print_bodies([_] = solids), do: solids
+
+  defp print_bodies([first | rest]) do
+    with {:ok, union} <- OCEx.fuse_many(first, rest),
+         {:ok, cleaned} <- OCEx.clean(union),
+         {:ok, [_ | _] = bodies} <- OCEx.solids(cleaned) do
+      bodies
+    else
+      {:error, reason} -> throw({:coverage, reason})
+      {:ok, []} -> throw({:coverage, :invalid_mesh})
+    end
   end
 
   defp mesh(solid, deflection, config) do
@@ -163,54 +184,90 @@ defmodule Smith.Inspection.Bridges do
     %{a: a, b: b, c: c, low: low, high: high, type: type, normal: normal, area: -z * size / 2}
   end
 
-  # A tilted solid may start on a vertex or an edge, with no horizontal
-  # underside to initiate a sweep. Zero-area contact cannot anchor it in air.
-  defp sloped_start(facets, config) do
-    z = Enum.min_by(facets, & &1.low).low
+  # A slope can start at a vertex or along an entire level ridge. Follow
+  # welded edges across that ridge: a lower neighbor anywhere connects it
+  # to earlier material, and a flat underside gets its own layer sweep.
+  defp sloped_starts([], _, findings, _), do: findings
 
-    if z > 1.0e-6 and not Enum.any?(facets, &(&1.type == :flat and &1.low <= z + @eps)) do
-      f = Enum.min_by(facets, & &1.low)
-      vertex = Enum.min_by([f.a, f.b, f.c], &elem(&1, 2))
-      point = PrintPlacement.unplace(config.placement, vertex)
+  defp sloped_starts(candidates, facets, findings, config) do
+    # Consistent watertight winding supplies both directions of each edge.
+    graph =
+      for f <- facets, {p, q} <- [{f.a, f.b}, {f.b, f.c}, {f.c, f.a}], reduce: %{} do
+        graph ->
+          z = elem(p, 2)
+          {neighbors, attached} = Map.get(graph, p, {[], false})
+          neighbors = if abs(z - elem(q, 2)) <= @eps, do: [q | neighbors], else: neighbors
+          attached = attached or f.type == :flat or f.low < z - @eps or z <= 1.0e-6
+          Map.put(graph, p, {neighbors, attached})
+      end
 
-      [
-        %{
-          classification: :unsupported_island,
-          status: :failed,
-          area_mm2: 0.0,
-          point: point,
-          start: point,
-          finish: point,
-          normal: nil,
-          direction: PrintPlacement.unrotate(config.placement, {1, 0, 0}),
-          angle: nil,
-          span_mm: nil,
-          maximum_span_mm: config.profile.maximum_bridge,
-          supported_ends: 0,
-          anchor_lengths_mm: {0.0, 0.0},
-          layer: layer(z, config),
-          previous_height_mm: max(0.0, z - config.profile.layer_height / 2),
-          lanes: []
-        }
-      ]
-    else
-      []
+    {_, findings} =
+      Enum.reduce(candidates, {graph, findings}, fn vertex, {graph, findings} = acc ->
+        if Map.has_key?(graph, vertex) do
+          {remaining, attached} = ridge([vertex], graph, false)
+
+          if attached,
+            do: {remaining, findings},
+            else: {remaining, [island(vertex, config) | findings]}
+        else
+          acc
+        end
+      end)
+
+    findings
+  end
+
+  defp ridge([vertex | rest], graph, attached) do
+    case Map.pop(graph, vertex) do
+      {nil, _} -> ridge(rest, graph, attached)
+      {{neighbors, connected}, graph} -> ridge(neighbors ++ rest, graph, attached or connected)
     end
+  end
+
+  defp ridge([], graph, attached), do: {graph, attached}
+
+  defp island({_, _, z} = vertex, config) do
+    point = PrintPlacement.unplace(config.placement, vertex)
+
+    %{
+      classification: :unsupported_island,
+      status: :failed,
+      area_mm2: 0.0,
+      point: point,
+      start: point,
+      finish: point,
+      normal: nil,
+      direction: PrintPlacement.unrotate(config.placement, {1, 0, 0}),
+      angle: nil,
+      span_mm: nil,
+      maximum_span_mm: config.profile.maximum_bridge,
+      supported_ends: 0,
+      anchor_lengths_mm: {0.0, 0.0},
+      layer: layer(z, config),
+      previous_height_mm: max(0.0, z - config.profile.layer_height / 2),
+      lanes: []
+    }
   end
 
   # Constant cross-sections need no layer loop. A horizontal addition can
   # only begin at a downward facet's actual elevation. Process those events in
   # order and keep only triangles intersecting the adjacent pair of layers.
-  defp analyze(facets, starts, config) do
+  defp analyze(facets, {low, high, bed, findings}, config) do
     ordered = Enum.sort_by(facets, & &1.low)
     bottom = hd(ordered).low
     top = Enum.max_by(ordered, & &1.high).high
     if bottom < -1.0e-6, do: throw({:coverage, :below_bed})
     levels = for f <- ordered, f.type == :flat, do: f.low
-    slopes = for f <- ordered, f.type == :slope, do: slope(f, config)
+    slopes = for f <- ordered, f.type == :slope, do: f
+
+    candidates =
+      for f <- slopes, f.low > 1.0e-6, do: Enum.min_by([f.a, f.b, f.c], &elem(&1, 2))
+
+    findings = sloped_starts(candidates, facets, findings, config)
+    findings = Enum.reduce(slopes, findings, &[slope(&1, config) | &2])
 
     {_, _, _, bed, findings} =
-      Enum.reduce(levels, {ordered, [], nil, 0.0, starts ++ slopes}, fn
+      Enum.reduce(levels, {ordered, [], nil, bed, findings}, fn
         z, {_, _, last, _, _} = state when is_number(last) and z - last <= @eps ->
           state
 
@@ -224,6 +281,10 @@ defmodule Smith.Inspection.Bridges do
           {rest, current, z, bed + area, added ++ findings}
       end)
 
+    {min(low, bottom), max(high, top), bed, findings}
+  end
+
+  defp summarize({bottom, top, bed, findings}) do
     if bed == 0 and findings == [], do: throw({:coverage, :no_samples})
     findings = Enum.sort_by(findings, &{&1.layer, &1.point, &1.classification})
     failed = Enum.filter(findings, &(&1.status == :failed))
