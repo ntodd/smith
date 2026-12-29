@@ -24,8 +24,10 @@ make models
 
 This variable is an explicit development option, not an automatic sibling lookup.
 The standalone model scripts honor it too. Unset it before public dependency or
-publication checks. Hosted CI always resolves the locked OCEx dependency from
-public Hex. Studio rendering is required in the test suite and in the
+publication checks. Hosted CI runs the release checks with the locked public
+Hex dependency. One Linux job also exercises the clearance geometry against
+a pinned OCEx checkout in a separate build directory. Studio rendering is
+required in the test suite and in the
 isolated consumer. See [studio benchmarks](../benchmarks/STUDIO.md) for
 the timing breakdown. For a release, run `make release-check` and follow the
 [coordinated release checklist](releasing.md).

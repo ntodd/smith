@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Build `Smith.clearance_envelope/2` from a seated solid or named parts.
+  Reserve the whole translation path with independent allowances per side
+  and optional outward draft.
+
 - Inspect translations, rotations and joint travel against named obstacles.
   Check where a stop engages, distinguish contact from interference and
   replay problem poses with `Smith.Inspection`. Reports distinguish sampled
