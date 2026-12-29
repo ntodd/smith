@@ -28,6 +28,9 @@ jobs:
       OpenCASCADE_DIR: ${{ github.workspace }}/.occt/lib/cmake/opencascade
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - uses: erlef/setup-beam@v1
         with:
           elixir-version: ${{ matrix.beam.elixir }}
