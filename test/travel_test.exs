@@ -141,6 +141,17 @@ defmodule Smith.TravelTest do
     end
   end
 
+  test "a split keeps its shared face, but a loose face cannot stand in for that face" do
+    split = Smith.split(cube(3), Smith.Plane.xy(z: 0.5))
+    assert {:ok, t} = slide([split])
+    assert t.status == :failed
+    assert_in_delta t.first_contact.at, 2, 1.0e-6
+    assert {:ok, body} = Smith.evaluate(split)
+    assert {:ok, face} = Smith.evaluate(Smith.section(cube(6), Smith.Plane.xy(z: 0.5)))
+    assert {:ok, mixed} = OCEx.compound([body.shape, face.shape])
+    assert {:error, :wrong_shape_type} = slide([mixed])
+  end
+
   test "mixed topology is never silently discarded" do
     {:ok, box} = Smith.evaluate(cube(100))
     {:ok, edge} = OCEx.edge({0, 1, 0.5}, {10, 1, 0.5})

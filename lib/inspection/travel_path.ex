@@ -56,22 +56,41 @@ defmodule Smith.Inspection.TravelPath do
 
   # Loose faces, edges or vertices affect distance but have no material volume.
   defp validate_compound(shape) do
-    with {:ok, solids} <- OCEx.solids(shape),
-         true <- solids != [],
-         {:ok, solid_only} <- OCEx.compound(solids) do
-      Enum.reduce_while([:faces, :edges, :vertices], :ok, fn kind, :ok ->
-        with {:ok, all} <- apply(OCEx, kind, [shape]),
-             {:ok, parts} <- apply(OCEx, kind, [solid_only]),
-             true <- length(all) == length(parts) do
-          {:cont, :ok}
-        else
-          false -> {:halt, {:error, :wrong_shape_type}}
-          error -> {:halt, error}
-        end
-      end)
+    with {:ok, [_ | _] = solids} <- OCEx.solids(shape),
+         :ok <- validate_members(shape, solids, &OCEx.faces/1),
+         :ok <- validate_members(shape, solids, &OCEx.edges/1) do
+      validate_members(shape, solids, &OCEx.vertices/1)
     else
-      false -> {:error, :wrong_shape_type}
+      {:ok, []} -> {:error, :wrong_shape_type}
       error -> error
+    end
+  end
+
+  # OCEx traverses in topology order, emitting a shared subshape only on its
+  # first visit. Match that sequence against the solids without copying them:
+  # visiting each solid separately can repeat shared faces, edges and vertices.
+  defp validate_members(shape, solids, members) do
+    with {:ok, all} <- members.(shape) do
+      match_solids(all, solids, members)
+    end
+  end
+
+  defp match_solids([], _, _), do: :ok
+  defp match_solids(_, [], _), do: {:error, :wrong_shape_type}
+
+  defp match_solids(all, [solid | rest], members) do
+    with {:ok, parts} <- members.(solid),
+         {:ok, remaining} <- match_members(all, parts) do
+      match_solids(remaining, rest, members)
+    end
+  end
+
+  defp match_members([], _), do: {:ok, []}
+  defp match_members(all, []), do: {:ok, all}
+
+  defp match_members([next | rest] = all, [part | parts]) do
+    with {:ok, same} <- OCEx.same?(next, part) do
+      match_members(if(same, do: rest, else: all), parts)
     end
   end
 
