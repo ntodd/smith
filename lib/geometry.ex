@@ -50,6 +50,38 @@ defmodule Smith.Geometry do
   def point?({a, b, c}), do: is_number(a) and is_number(b) and is_number(c)
   def point?(_), do: false
 
+  def unit({x, y, z}) when is_number(x) and is_number(y) and is_number(z) do
+    size = max(abs(x), max(abs(y), abs(z)))
+
+    if size > 0 do
+      # Scale before squaring so the norm cannot overflow or underflow.
+      vector = {x / size, y / size, z / size}
+      {:ok, Smith.Plane.scale(vector, 1 / norm(vector))}
+    else
+      {:error, :invalid_options}
+    end
+  rescue
+    ArithmeticError -> {:error, :invalid_options}
+  end
+
+  def unit(_), do: {:error, :invalid_options}
+
+  # Rotate the shape, not its world bounding box: the latter overestimates
+  # the support plane of inclined stock and moves a draft's neutral section.
+  def span(shape, {x, y, z}) when abs(x) < 1.0e-150 and abs(y) < 1.0e-150 do
+    with {:ok, {{_, _, lo}, {_, _, hi}}} <- OCEx.bounds(shape) do
+      if z > 0, do: {:ok, {lo, hi}}, else: {:ok, {-hi, -lo}}
+    end
+  end
+
+  def span(shape, {x, y, z}) do
+    r = :math.sqrt(x * x + y * y)
+    angle = :math.atan2(r, z) * 180 / :math.pi()
+
+    with {:ok, aligned} <- OCEx.rotate(shape, {0, 0, 0}, {y / r, -x / r, 0}, angle),
+         do: span(aligned, {0, 0, 1})
+  end
+
   # Inspection needs the connection tree, not just the installed compound.
   def inspection_result({:ok, source}), do: inspection_result(source)
 

@@ -7,7 +7,7 @@ defmodule Smith.Inspection.Motion do
     cond do
       Geometry.options(opts, [:direction, :distance]) and is_number(opts[:distance]) and
           opts[:distance] > 0 ->
-        with {:ok, direction} <- unit(opts[:direction]) do
+        with {:ok, direction} <- Geometry.unit(opts[:direction]) do
           {:ok,
            %{
              unit: :mm,
@@ -20,7 +20,7 @@ defmodule Smith.Inspection.Motion do
 
       Geometry.options(opts, [:axis, :origin, :angle]) and Geometry.point?(opts[:origin]) and
         is_number(opts[:angle]) and opts[:angle] != 0 ->
-        with {:ok, axis} <- unit(opts[:axis]),
+        with {:ok, axis} <- Geometry.unit(opts[:axis]),
              {:ok, bounds} <- OCEx.Internal.envelope(shape) do
           {:ok,
            %{
@@ -47,20 +47,6 @@ defmodule Smith.Inspection.Motion do
     do: OCEx.rotate(shape, origin, axis, if(angle < 0, do: -at, else: at))
 
   def place(_, _, _), do: {:error, :invalid_options}
-
-  defp unit({x, y, z}) when is_number(x) and is_number(y) and is_number(z) do
-    size = max(abs(x), max(abs(y), abs(z)))
-
-    if size > 0 do
-      # Scale before squaring so the norm cannot overflow or underflow.
-      vector = {x / size, y / size, z / size}
-      {:ok, Plane.scale(vector, 1 / Geometry.norm(vector))}
-    else
-      {:error, :invalid_options}
-    end
-  end
-
-  defp unit(_), do: {:error, :invalid_options}
 
   defp angular_speed({{lx, ly, lz}, {hx, hy, hz}}, origin, axis) do
     # Distance to a line is convex, so a bounding-box corner attains the maximum.

@@ -70,3 +70,20 @@ jobs:
           path: |
             smith-*.tar
             doc
+      - name: Check out OCEx with solid sweeps
+        if: runner.os == 'Linux' && matrix.beam.elixir == '1.20.1'
+        uses: actions/checkout@v4
+        with:
+          repository: ntodd/ocex
+          ref: ed22c16f12ac35085d29e9beeeabab6c99ffd690
+          path: .ocex-integration
+          persist-credentials: false
+      - name: Check clearance geometry with native sweeps
+        if: runner.os == 'Linux' && matrix.beam.elixir == '1.20.1'
+        env:
+          OCEX_PATH: ${{ github.workspace }}/.ocex-integration
+          MIX_BUILD_ROOT: ${{ runner.temp }}/candidate-build
+        run: |
+          mix deps.get
+          MIX_ENV=test mix run -e 'true = (Code.ensure_loaded?(OCEx) and function_exported?(OCEx, :swept_volume, 2))'
+          mix test test/clearance_envelope*_test.exs test/envelope_draft_test.exs

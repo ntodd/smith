@@ -776,6 +776,32 @@ defmodule Smith do
   def sweep(sketch, path, opts \\ []), do: new(:sweep, [sketch, path, opts])
 
   @doc """
+  Builds the solid occupied by a reference during a straight translation.
+
+  Place the reference in its starting pose. Supply `direction:` (a nonzero
+  world vector) and positive `distance:` in mm. `clearance:` is a per-side
+  allowance in mm, not a diameter increment. Zero (default) keeps the
+  swept boundary. Positive allowances must exceed 1.0e-7 mm and use round
+  offsets. `draft:` widens pull-parallel walls in the direction of travel
+  before offsetting, in degrees from 0 (default) up to but not including 90.
+
+  Pass a model, an evaluated result, or a nonempty map of named references.
+  With a map, supply one allowance or a matching map of allowances. Atom and
+  string names normalize to the same key. Members are swept independently
+  and overlapping material is united. No reference is moved in place.
+
+  OCEx 0.5.0 supports planar faces, pull-parallel cylindrical walls and
+  individual right cylinders pulled sideways. More general curved references
+  require OCEx with `swept_volume/2`; an older dependency
+  returns `:unsupported_operation` rather than sampling poses. Unsupported
+  surfaces, failed drafts, collapsed offsets and Boolean failures are tagged
+  evaluation errors. This is a solid model, not an inspection report.
+  """
+  @doc group: "Modeling"
+  @spec clearance_envelope(Model.t() | Result.t() | map(), keyword()) :: Model.t()
+  def clearance_envelope(reference, opts), do: new(:clearance_envelope, [reference, opts])
+
+  @doc """
   Hollows the current solid by removing selected faces and offsetting its walls.
 
   Required options are `:openings` (a `Smith.Selector` or face predicate)
@@ -1537,6 +1563,9 @@ defmodule Smith do
          {:ok, shape} <- OCEx.sweep(wire, spine, opts),
          do: single_solid(shape)
   end
+
+  defp apply_operation(:clearance_envelope, nil, [reference, opts]),
+    do: Smith.Features.Envelope.evaluate(reference, opts, &evaluate_shape/1)
 
   defp apply_operation(:face, body, []), do: OCEx.face(body)
 
