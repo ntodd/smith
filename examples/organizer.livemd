@@ -1,0 +1,207 @@
+# Make a lift-out organizer for a stamp and punch
+
+```elixir
+Mix.install([{:smith, "~> 0.5.0"}, {:kino, "~> 0.19.0"}])
+```
+
+## Plan the lift
+
+The foot of a hand stamp is wider than its grip. If we subtract the stamp
+from a block, the grip sticks out but the foot can't follow it through the
+opening. We'll measure the obstruction, cut a way out and check the same
+lift in the finished organizer.
+
+Use a Smith release with `Smith.pocket/3` and `Smith.Inspection.pocket/3`.
+The Smith 0.5.0 release on Hex predates these operations. For an unreleased
+checkout follow the [local setup instructions](https://hexdocs.pm/smith/livebook.html#setup)
+or run `make notebooks` in the Smith repository. The tools here work with
+OCEx 0.5.0. Run the cells in order; all lengths are millimeters.
+
+## 1. Seat the tools
+
+The block starts at the origin and ends at Z = 14. Place the stamp foot at
+Z = 4 and the round punch at Z = 5. The green strip marks material to keep
+between the pockets. It's part of the block, not a third tool.
+
+```elixir
+alias Smith.Inspection
+
+stock = Smith.box(66, 34, 14)
+foot = Smith.box(28, 18, 4, at: {8, 8, 4})
+grip = Smith.box(12, 10, 14, at: {16, 12, 8})
+stamp = Smith.fuse(foot, grip)
+punch = Smith.cylinder(6, 20, at: {52, 17, 5})
+web = Smith.box(4, 28, 12, at: {39, 3, 1})
+tools = %{stamp: stamp, punch: punch}
+
+orange = {219, 113, 49}
+blue = {54, 123, 170}
+parts = [{stamp, orange}, {punch, blue}, {web, {63, 151, 104}}]
+Smith.Kino.render(parts, label: "1 · Seated tools and protected web", edges: true)
+```
+
+<div class="smith-doc-preview" data-preview="organizer-parts" data-model="parts" data-label="Stamp, punch and protected web in their design positions">
+<p>Interactive preview available in HexDocs.</p>
+</div>
+
+## 2. Find the undercut
+
+First subtract only the seated tools. Look down at the opening on the
+left: it's 12 × 10, the size of the grip. After a 4 mm lift the foot spans
+Z = 8 to 12. The block still occupies `(28 × 18 − 12 × 10) × 4 = 1536` mm³
+of that space. Test for that specific overlap, not just a failed fit.
+
+```elixir
+{:ok, trapped} = stock |> Smith.cut([stamp, punch]) |> Smith.evaluate()
+raised = Smith.translate(stamp, {0, 0, 4})
+{:ok, jam} = Inspection.run(%{tray: trapped, raised: raised}, checks: [
+  {:clearance, :raised, :tray, minimum: 0, tolerance: 1.0e-6}
+])
+:failed = jam.status
+[collision] = jam.checks
+true = abs(collision.interference_mm3 - 1536) < 1.0e-5
+Smith.Kino.render(trapped, label: "2 · Ordinary cut traps the foot", edges: true)
+```
+
+<div class="smith-doc-preview" data-preview="organizer-undercut" data-model="trapped" data-label="Ordinary subtraction leaves a narrow opening over the stamp foot">
+<p>Interactive preview available in HexDocs.</p>
+</div>
+
+Use **Clipping** to look through the middle of the stamp pocket at Y = 17.
+Adding a little space around the seated stamp would leave the same ledge.
+
+## 3. Reserve the path out
+
+Sweep both tools straight up by one block height, more than enough to clear
+the top. Each allowance is a distance on **each side**. The punch needs a
+13.5 mm bore: 12 mm diameter plus twice 0.75 mm. Orbit below the envelope
+to compare the two seat heights. The sweep includes every intermediate
+position, not just the ends of the move.
+
+```elixir
+up = {0, 0, 1}
+allowance = %{stamp: 1.0, punch: 0.75}
+envelope = Smith.clearance_envelope(tools, direction: up, distance: 14, clearance: allowance)
+Smith.Kino.render(envelope, label: "3 · Space reserved for withdrawal", edges: true)
+```
+
+<div class="smith-doc-preview" data-preview="organizer-envelope" data-model="envelope" data-label="Clearance envelopes for a 14 mm lift">
+<p>Interactive preview available in HexDocs.</p>
+</div>
+
+## 4. Cut and measure the organizer
+
+`Smith.pocket/3` works out how far to sweep from the stock and the opening.
+Give it the original tools, not the envelope. Require at least 2.5 mm of
+floor and 6 mm to the outside walls. Protect the web explicitly: it isn't
+an outside face.
+
+```elixir
+options = [opening: :top, direction: up, clearance: allowance,
+  minimum_floor: 2.5, minimum_wall: 6, protected: %{web: web}]
+{:ok, tray} = stock |> Smith.pocket(tools, options) |> Smith.evaluate()
+Smith.Kino.render(tray, label: "4 · Open pocket above the whole foot", edges: true)
+```
+
+<div class="smith-doc-preview" data-preview="organizer-tray" data-model="tray" data-label="The finished block with two open pockets">
+<p>Interactive preview available in HexDocs.</p>
+</div>
+
+Repeat the 4 mm lift against the actual cut. Also check that the web remains
+solid and the punch still has its own higher seat. Its floor should be at
+Z = 5 − 0.75 = 4.25, so a small cylinder ending at Z = 4.1 underneath it
+must lie entirely in the tray. Cutting both outlines to the stamp's 3 mm
+floor would fail this check.
+
+```elixir
+support = Smith.cylinder(4, 4, at: {52, 17, 0.1})
+models = %{tray: tray, raised: raised, punch: punch, web: web, support: support}
+{:ok, fit} = Inspection.run(models, checks: [
+  {:topology, :tray, :solids, expected: 1},
+  {:contained, :web, :tray, tolerance: 1.0e-7},
+  {:contained, :support, :tray, tolerance: 1.0e-7},
+  {:clearance, :raised, :tray, minimum: 0.4, tolerance: 1.0e-6},
+  {:clearance, :punch, :tray, minimum: 0.4, tolerance: 1.0e-6}
+])
+:passed = fit.status
+[_, _, _, lifted_fit, seated_fit] = fit.checks
+true = abs(lifted_fit.measured - 1.0) < 1.0e-5
+true = abs(seated_fit.measured - 0.75) < 1.0e-5
+Kino.DataTable.new(Enum.map(fit.checks, &Map.take(&1, [:kind, :status, :measured, :unit])))
+```
+
+## 5. Verify the full lift
+
+Give `Inspection.pocket/3` the **original block**, not the finished tray.
+It makes the proposed cut and checks movement against what remains. The
+stamp determines both the thinnest floor (4 − 1 = 3) and the nearest
+outside wall (8 − 1 = 7). Compare the reported removal with the volume
+lost by our separately evaluated tray.
+
+```elixir
+requirements = [minimum: 0.4, tolerance: 1.0e-6, resolution: 0.25]
+{:ok, report} = Inspection.pocket(stock, tools, options ++ requirements)
+:passed = report.status
+[] = report.violations
+true = abs(report.minimum_floor - 3) < 1.0e-5
+true = abs(report.minimum_wall - 7) < 1.0e-5
+true = report.protected["web"] == 0
+true = abs(report.minimum_clearance - 0.75) < 1.0e-5
+{:ok, remaining} = OCEx.volume(tray.shape)
+true = abs(66 * 34 * 14 - remaining - report.removed_volume_mm3) < 1.0e-3
+removed = report.removed
+Smith.Kino.render(removed, label: "5 · Only the material removed from the block", edges: true)
+```
+
+<div class="smith-doc-preview" data-preview="organizer-removed" data-model="removed" data-label="Removed material ends at the stock surface, unlike the full envelope">
+<p>Interactive preview available in HexDocs.</p>
+</div>
+
+We need at least 0.4 mm throughout the move. That's less than either design
+allowance, leaving room for the adaptive check to bound the gap between
+observations. The observed minimum alone doesn't establish that bound.
+Require continuous coverage for **both** tools and enough travel for the
+lowest point to reach the opening.
+
+```elixir
+true = report.distance >= 14 - 4
+rows = for {name, gap} <- allowance do
+  travel = Map.fetch!(report.travel, Atom.to_string(name))
+  :passed = travel.status
+  :continuous = travel.analysis.coverage
+  [] = travel.analysis.unresolved_intervals
+  nil = travel.first_interference
+  true = travel.compliant_travel == report.distance
+  true = abs(travel.minimum_clearance.measured - gap) < 1.0e-5
+  lower = travel.analysis.clearance_lower_bound
+  true = is_number(lower) and lower + requirements[:tolerance] >= requirements[:minimum]
+  %{tool: name, lift_mm: travel.compliant_travel, lower_bound_mm: lower,
+    observed_gap_mm: travel.minimum_clearance.measured}
+end
+Kino.DataTable.new(rows)
+```
+
+## 6. Replay the lift
+
+Show the position that failed in step 2. Use the travel report's geometry
+rather than building a second stamp. Clip at Y = 17 to see the gap between
+the foot and the new walls.
+
+```elixir
+{:ok, pose} = Inspection.travel_pose(report.travel["stamp"], at: 4)
+scene = [{pose.obstacle, {157, 168, 179}}, {pose.moving, orange}, {punch, blue}]
+Smith.Kino.render(scene, label: "6 · Stamp lifted 4 mm, punch seated", edges: true)
+```
+
+<div class="smith-doc-preview" data-preview="organizer-lift" data-model="scene" data-label="The foot clears the former ledge at 4 mm of lift, still below the rim">
+<p>Interactive preview available in HexDocs.</p>
+</div>
+
+The check covers straight extraction against the tray. It doesn't test
+finger access, retention or how a printed part flexes. If you add a lip or
+change the tray after inspection, check the edited geometry again with
+`Inspection.travel/2`.
+
+The stamp and punch use the same straight lift as a horizontal screwdriver.
+The [pocket guide](https://hexdocs.pm/smith/pockets.html) shows separate
+allowances for a round grip, shaft and cap.

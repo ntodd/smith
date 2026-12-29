@@ -86,4 +86,5 @@ jobs:
         run: |
           mix deps.get
           MIX_ENV=test mix run -e 'true = (Code.ensure_loaded?(OCEx) and function_exported?(OCEx, :swept_volume, 2))'
-          mix test test/clearance_envelope*_test.exs test/envelope_draft_test.exs test/pocket*_test.exs
+          mix test test/clearance_envelope*_test.exs test/envelope_draft_test.exs test/pocket*_test.exs test/inspection_pocket_test.exs
+          make notebooks

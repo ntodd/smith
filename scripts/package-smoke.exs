@@ -42,6 +42,16 @@ rescue
     true = Exception.message(error) == "cannot render Smith preview: :kino_not_available"
 end
 {:ok, "7.9.3"} = OCEx.version()
+handle = Smith.cylinder(3, 20) |> Smith.rotate({0,1,0}, 90) |> Smith.translate({5,8,6})
+stock = Smith.box(30,16,10)
+options = [removal_direction: {0,0,1}, clearance: 0.5, minimum_floor: 2, minimum_wall: 4]
+{:ok, tray} = stock |> Smith.pocket(handle, options) |> Smith.evaluate()
+{:ok, report} = Smith.Inspection.pocket(stock, handle, options ++ [minimum: 0.2])
+:passed = report.status
+:continuous = report.travel["tool"].analysis.coverage
+{:ok, tray_volume} = OCEx.volume(tray.shape)
+true = abs(30 * 16 * 10 - report.removed_volume_mm3 - tray_volume) < 1.0e-5
+IO.puts("Verified archive-installed sideways tool clearance and continuous extraction")
 model = Smith.box(60, 40, 5)
   |> Smith.fillet(edges: {:parallel, :z}, count: 4, radius: 2)
   |> Smith.hole(on: :top, diameter: 8, through: :all)
