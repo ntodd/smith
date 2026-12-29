@@ -107,6 +107,38 @@ defmodule Smith.Support do
   def evaluate({:error, _} = error), do: error
   def evaluate(_), do: {:error, :invalid_support}
 
+  @doc """
+  Proposes `:ribs` under failed regions in `:from` evidence from
+  `Smith.Inspection.bridges/2`. Returns `{:ok, recipes}` for
+  `Smith.Print.support/2`. Uses the report's profile and placement.
+  Override `:contact_gap` or require a clear exit along `:removal_direction`.
+  A gap is not a geometric anchor: a new inspection still sees the span.
+
+  Spacing uses the maximum bridge length. The base must sit entirely on the
+  bed or a supporting face. Nonrectangular slopes, insufficient room, partial
+  footing, inconclusive coverage, changed revisions, interference, blocked
+  removal and more than 128 ribs return tagged errors. Check the resulting
+  print and toolpaths; the planner does not simulate deposition or breakage.
+  """
+  @spec generate(Smith.Measure.source(), keyword()) :: {:ok, [t()]} | {:error, term()}
+  def generate(source, opts), do: Smith.Support.Plan.generate(source, opts)
+
+  @doc """
+  Checks straight-line extraction after detachment. Supply `:direction` and
+  `:against` (one solid or a list) for a support recipe or solid. For a
+  `Smith.Print`, use a zero-based `:support` index instead: the finished
+  model and all other supports act as obstacles.
+
+  Returns `{:ok, report}` with `:passed` or `:failed`, or a tagged error if
+  the sweep cannot be constructed. `:interference_mm3` is the largest
+  **swept** overlap volume for any obstacle, not an instantaneous overlap.
+  `:volume_tolerance` defaults to 1.0e-7 mm³. Touching is allowed. This does
+  not test break force, flex, friction or access for a removal tool.
+  """
+  @spec removal(t() | Smith.Measure.source() | Smith.Print.t(), keyword()) ::
+          {:ok, map()} | {:error, term()}
+  def removal(body, opts), do: Smith.Support.Removal.check(body, opts)
+
   defp new(kind, opts) do
     with {:ok, _} <- dimensions(kind, opts), do: %__MODULE__{kind: kind, options: opts}
   end
