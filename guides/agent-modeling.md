@@ -31,6 +31,8 @@ vision are optional. Start with the [inspection guide](inspection.html).
 | Are walls or inlays too thin? | Sampled `:wall_thickness` and `:feature_width` checks |
 | Which underside is steepest? | An `:overhang` check with explicit build direction and contact plane |
 | Do mating parts clear? | A clearance check, including its interference volume |
+| Does a moving part clear its neighbors? | `Smith.Inspection.travel/2`; check `analysis.coverage` and unresolved intervals |
+| Where does a stop engage? | A `:first_contact` check. For replay, keep a separate `Smith.Inspection.travel/2` result. |
 | What did this operation change? | `Smith.Inspection.compare/2` |
 | What is inside this part? | `Smith.section/2`, then inspect, measure, draw, or render the result |
 | Can I inspect without a browser? | `Smith.Render.png/2` or an inspection artifact bundle |
@@ -55,8 +57,9 @@ numerical tolerance does not replace manufacturing allowances or missing source
 dimensions. Document an assumption before using it as a target.
 
 `Smith.Inspection` currently handles material bounds, topology counts, containment,
-clearance, measured values and sampled geometric limits. It does not certify production fit or infer all design
-requirements. Headless images render opaque meshes with flat shading. Drawing
+clearance, rigid travel, measured values and sampled geometric limits. It does
+not certify production fit or infer all design requirements.
+Headless images render opaque meshes with flat shading. Drawing
 dimensions are SVG annotations, not driving constraints or automatic drafting.
 
 ## Skills and documentation discovery

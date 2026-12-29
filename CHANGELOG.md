@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Inspect translations, rotations and joint travel against named obstacles.
+  Check where a stop engages, distinguish contact from interference and
+  replay problem poses with `Smith.Inspection`. Reports distinguish sampled
+  positions from paths bounded clear throughout the motion.
+
 ## 0.5.0
 
 ### Materials and SVG artwork
