@@ -349,7 +349,11 @@ defmodule Smith.Review.Evidence do
     if match?(%{revision: ^rev}, sources[name]) and
          Enum.all?(obstacles, fn {key, %{revision: r}} ->
            match?(%{revision: ^r}, sources[key])
-         end), do: :ok, else: @mismatch
+         end) do
+      :ok
+    else
+      @mismatch
+    end
   end
 
   defp check_path(_, _), do: @mismatch
