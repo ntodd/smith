@@ -1,5 +1,5 @@
 defmodule Smith.PocketTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
   alias Smith.{Plane, Sketch}
 
   defp result(recipe) do

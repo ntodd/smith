@@ -1,5 +1,5 @@
 defmodule Smith.PocketPropertyTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
   use ExUnitProperties
 
   @runs String.to_integer(System.get_env("SMITH_PROPERTY_RUNS", "24"))

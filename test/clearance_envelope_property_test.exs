@@ -1,5 +1,7 @@
 defmodule Smith.ClearanceEnvelopePropertyTest do
-  use ExUnit.Case, async: true
+  # OCEx serializes kernel calls, so concurrent geometry properties spend
+  # their test timeouts waiting for each other's swept-solid booleans.
+  use ExUnit.Case, async: false
   use ExUnitProperties
 
   @runs String.to_integer(System.get_env("SMITH_PROPERTY_RUNS", "24"))
