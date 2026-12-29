@@ -313,13 +313,17 @@ defmodule Smith.Inspection.Thickness do
     do: Enum.any?(target.shells, &(separation(&1, point) <= @epsilon))
 
   defp scan(shape, index, region, mode, acc) do
-    target = prepare(shape, mode)
-    local = regions(target, region)
+    {target, local} =
+      with_evidence(acc, fn ->
+        target = prepare(shape, mode)
+        {target, regions(target, region)}
+      end)
+
+    directions = if mode.direction, do: [mode.direction], else: @axes
 
     result =
-      Enum.reduce(local, acc, fn box, state ->
-        directions = if mode.direction, do: [mode.direction], else: @axes
-        next = Enum.reduce(directions, state, &grid(target, &1, box, mode, index, &2))
+      Enum.reduce(local, acc, fn patch, state ->
+        next = reduce_samples(directions, state, &grid(target, &1, patch, mode, index, &2))
 
         if next.sampling.samples == state.sampling.samples,
           do: error(next, index, :no_samples),
@@ -327,14 +331,28 @@ defmodule Smith.Inspection.Thickness do
       end)
 
     {:cont, result}
-  rescue
-    ArithmeticError -> {:halt, error(acc, index, :numerical_failure)}
   catch
-    {:thickness, reason} -> {:halt, error(acc, index, reason)}
+    {:scan_error, state, reason} -> {:halt, error(state, index, reason)}
   end
 
-  # A clipped body is used solely to locate the grid on each patch of
-  # material. Every line is intersected with the original, unclipped solid.
+  # Attach the innermost completed state before unwinding the nested scans.
+  defp reduce_samples(items, acc, fun) do
+    Enum.reduce(items, acc, fn item, state ->
+      with_evidence(state, fn -> fun.(item, state) end)
+    end)
+  end
+
+  defp with_evidence(state, fun) do
+    fun.()
+  rescue
+    ArithmeticError -> throw({:scan_error, state, :numerical_failure})
+  catch
+    {:thickness, reason} -> throw({:scan_error, state, reason})
+  end
+
+  # Every line is intersected with the original, unclipped solid. A span's
+  # overlap with the window belongs to one connected patch, but the bounds
+  # of several patches may overlap. Only then do we need a membership test.
   defp regions(%{bounds: {a, b}} = target, {lo, hi} = region) do
     low = zip(a, lo, &max/2)
     high = zip(b, hi, &min/2)
@@ -344,17 +362,21 @@ defmodule Smith.Inspection.Thickness do
         []
 
       inside?(a, region) and inside?(b, region) ->
-        [target.bounds]
+        [{target.bounds, nil}]
 
       true ->
         {x, y, z} = sub(high, low)
         box = unwrap(OCEx.translate(unwrap(OCEx.box(x, y, z)), low))
         common = unwrap(OCEx.common(target.shape, box))
-        for patch <- unwrap(OCEx.solids(common)), do: unwrap(OCEx.bounds(patch))
+
+        case unwrap(OCEx.solids(common)) do
+          [patch] -> [{unwrap(OCEx.bounds(patch)), nil}]
+          patches -> for patch <- patches, do: {unwrap(OCEx.bounds(patch)), patch}
+        end
     end
   end
 
-  defp grid(target, axis, {lo, hi} = box, mode, index, acc) do
+  defp grid(target, axis, {{lo, hi} = box, patch}, mode, index, acc) do
     seed = Enum.min_by(@axes, &abs(dot(&1, axis)))
     u = unwrap(Geometry.unit(RayTree.cross(seed, axis)))
     v = RayTree.cross(axis, u)
@@ -363,15 +385,17 @@ defmodule Smith.Inspection.Thickness do
     {nx, dx} = steps(extent, u, acc.sampling)
     {ny, dy} = steps(extent, v, acc.sampling)
     count = nx * ny
-    sampling = acc.sampling
-    check_limit(sampling, count)
-    acc = %{acc | sampling: %{sampling | scan_lines: sampling.scan_lines + count}}
+    check_limit(acc.sampling, count)
 
     # Parallel line batches amortize native boolean setup without splitting
     # the measurement edges at intersections with other grid directions.
     0..(count - 1)
     |> Stream.chunk_every(128)
-    |> Enum.reduce(acc, fn indices, state ->
+    |> reduce_samples(acc, fn indices, state ->
+      # Earlier refinements can consume budget between batches.
+      batch_size = length(indices)
+      check_limit(state.sampling, batch_size)
+
       lines =
         for i <- indices do
           x = (rem(i, nx) - (nx - 1) / 2) * dx
@@ -380,18 +404,20 @@ defmodule Smith.Inspection.Thickness do
         end
 
       batch = unwrap(OCEx.compound(lines))
+      intervals = spans(target, batch, axis)
+      state = update_in(state.sampling.scan_lines, &(&1 + batch_size))
 
-      for span <- spans(target, batch, axis),
-          anchor = overlap(span, box, axis),
-          anchor != nil,
-          reduce: state do
-        state ->
-          cond do
-            not interior?(target, span) -> exclude(state)
-            mode.direction != nil -> accept(state, span, index)
-            true -> surface_samples(target, span, anchor, box, axis, mode, index, state)
-          end
-      end
+      reduce_samples(intervals, state, fn span, current ->
+        anchor = overlap(span, box, axis)
+
+        cond do
+          anchor == nil -> current
+          patch != nil and separation(patch, anchor) > @epsilon -> current
+          not interior?(target, span) -> exclude(current)
+          mode.direction != nil -> accept(current, span, index)
+          true -> surface_samples(target, span, anchor, box, axis, mode, index, current)
+        end
+      end)
     end)
   end
 
@@ -426,37 +452,50 @@ defmodule Smith.Inspection.Thickness do
     # to both walls is one measurement, not two independent samples.
     {result, _} =
       for p <- [span.a, span.b],
+          origin = if(inside?(p, box), do: p, else: anchor),
           face <- target.faces,
           inside?(p, face.bounds),
-          separation(face.shape, p) <= @epsilon,
-          n = normal(target, face, p, 0),
-          Enum.max_by(@axes, &abs(dot(&1, n))) == axis,
-          projected = project(n, mode.normal),
-          projected != nil,
-          origin = if(inside?(p, box), do: p, else: anchor),
-          direction =
-            if(origin == p or face.info.type == :plane or parallel?(axis, projected),
-              do: projected,
-              else:
-                project(normal(target, face, origin, separation(face.shape, origin)), mode.normal)
-            ),
-          direction != nil,
           reduce: {acc, false} do
-        {state, counted} ->
-          cond do
-            not parallel?(axis, direction) ->
-              {refine(target, origin, direction, index, state), counted}
+        {state, counted} = current ->
+          with_evidence(state, fn ->
+            direction = surface_direction(target, face, p, origin, axis, mode)
 
-            counted ->
-              {state, true}
+            cond do
+              direction == nil ->
+                current
 
-            true ->
-              {accept(state, if(p == span.a, do: span, else: reverse(span)), index), true}
-          end
+              not aligned?(axis, direction) ->
+                {refine(target, origin, direction, index, state), counted}
+
+              counted ->
+                current
+
+              true ->
+                {accept(state, if(p == span.a, do: span, else: reverse(span)), index), true}
+            end
+          end)
       end
 
     result
   end
+
+  defp surface_direction(target, face, p, origin, axis, mode) do
+    with true <- separation(face.shape, p) <= @epsilon,
+         n = normal(target, face, p, 0),
+         ^axis <- Enum.max_by(@axes, &abs(dot(&1, n))),
+         projected when not is_nil(projected) <- project(n, mode.normal) do
+      if origin == p or face.info.type == :plane or aligned?(axis, projected) do
+        projected
+      else
+        project(normal(target, face, origin, separation(face.shape, origin)), mode.normal)
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  # Even a small transverse component can change which face the line exits.
+  defp aligned?(axis, direction), do: RayTree.cross(axis, direction) == {0, 0, 0}
 
   defp refine(target, origin, direction, index, state) do
     sampling = state.sampling
@@ -475,13 +514,14 @@ defmodule Smith.Inspection.Thickness do
   end
 
   defp accept(acc, span, index) do
+    stats = acc.sampling
+    if stats.samples >= stats.max_samples, do: throw({:scan_error, acc, :sample_limit})
+
     best =
       if acc.best == nil or span.length < acc.best.length,
         do: Map.put(span, :solid_index, index),
         else: acc.best
 
-    stats = acc.sampling
-    if stats.samples >= stats.max_samples, do: fail(:sample_limit)
     %{acc | best: best, sampling: %{stats | samples: stats.samples + 1}}
   end
 

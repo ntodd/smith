@@ -150,6 +150,41 @@ defmodule Smith.ThicknessTest do
            } = none
   end
 
+  test "a post inside a rim's bounds cannot supply the rim's missing samples" do
+    body =
+      Smith.box(10, 10, 2)
+      |> Smith.cut(Smith.box(8, 8, 2, at: {1, 1, 1}))
+      |> Smith.fuse(Smith.box(2, 2, 10, at: {4, 4, 0}))
+
+    opts = [within: {{0, 0, 1.2}, {10, 10, 1.8}}, direction: @z, minimum: 3]
+
+    # The coarse rim grid lands entirely in the pocket, including on the post.
+    assert {:ok, coarse} = Inspection.thickness(body, [resolution: 4] ++ opts)
+    assert coarse.status == :error
+    assert [%{reason: :no_samples}] = coarse.errors
+    assert coarse.sampling.samples == 1
+    assert_in_delta coarse.measured, 10, 1.0e-6
+
+    assert {:ok, fine} = Inspection.thickness(body, [resolution: 1.9] ++ opts)
+    assert fine.status == :failed
+    assert_in_delta fine.measured, 2, 1.0e-6
+  end
+
+  test "a nearly axis-aligned face normal does not exit through the neighboring face" do
+    body = Smith.box(100, 100, 100) |> Smith.rotate(@z, 0.00006)
+
+    # The horizontal chord at y = 0.00005 hits the tilted base at x ≈ 47.75.
+    assert {:ok, report} =
+             Inspection.thickness(body,
+               within: {{10, 0.00004, 49}, {11, 0.00006, 50}},
+               resolution: 1,
+               minimum: 80
+             )
+
+    assert report.status == :passed
+    assert_in_delta report.measured, 100, 1.0e-6
+  end
+
   test "a local scan on a round shell measures a radial wall, not a Cartesian chord" do
     tube = Smith.cylinder(5, 8) |> Smith.cut(Smith.cylinder(4, 10, at: {0, 0, -1}))
 
@@ -186,6 +221,38 @@ defmodule Smith.ThicknessTest do
     assert_in_delta report.measured, 0.2, 1.0e-7
     assert_in_delta elem(report.point_a, 2), 7, 1.0e-7
     assert_in_delta elem(report.point_b, 2), 7.2, 1.0e-7
+  end
+
+  test "a later axis exceeding the budget keeps earlier measurements from the same solid" do
+    assert {:ok, report} =
+             Inspection.thickness(Smith.box(1, 1, 1), minimum: 2, resolution: 2, max_samples: 2)
+
+    assert report.status == :error
+    assert [%{reason: :sample_limit, solid_index: 0}] = report.errors
+    assert %{scan_lines: 2, samples: 2} = report.sampling
+    assert_in_delta report.measured, 1, 1.0e-7
+    assert_in_delta Geometry.norm(Geometry.vector(report.point_a, report.point_b)), 1, 1.0e-7
+  end
+
+  test "a sample limit between material intervals keeps the first interval" do
+    body = Smith.box(4, 4, 6) |> Smith.cut(Smith.box(2, 2, 2, at: {1, 1, 2}))
+
+    assert {:ok, report} =
+             Inspection.thickness(body, direction: @z, minimum: 1, resolution: 5, max_samples: 1)
+
+    assert report.status == :error
+    assert [%{reason: :sample_limit}] = report.errors
+    assert %{scan_lines: 1, samples: 1} = report.sampling
+    assert_in_delta report.measured, 2, 1.0e-7
+  end
+
+  test "a refinement limit keeps the completed probe from the opposite wall" do
+    body = Smith.box(1, 1, 1) |> Smith.rotate(@z, 30)
+    assert {:ok, report} = Inspection.thickness(body, minimum: 2, resolution: 2, max_samples: 2)
+    assert report.status == :error
+    assert [%{reason: :sample_limit}] = report.errors
+    assert %{scan_lines: 1, refined_lines: 1, samples: 1} = report.sampling
+    assert_in_delta report.measured, 1, 1.0e-7
   end
 
   test "invalid options and excessive sampling do not turn into passing checks" do
