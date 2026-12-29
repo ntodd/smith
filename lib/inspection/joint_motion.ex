@@ -1,25 +1,29 @@
 defmodule Smith.Inspection.JointMotion do
   @moduledoc false
   alias Smith.{Assembly, Geometry, Plane}
+  alias Smith.Assembly.MotionGraph
 
   def resolve(%Assembly.Result{} = result, opts) do
     with {:ok, coordinate, {a, b} = range} <- range(opts),
          {:ok, names} <- obstacle_names(opts[:against]),
          {:ok, path} <- path_key(opts[:joint]),
-         {:ok, tree, edge} <- cut(result, path),
+         {:ok, tree} <- MotionGraph.build(result),
+         {:ok, edge} <- MotionGraph.fetch(tree, result, path),
          :ok <- validate(edge.connection, coordinate, range),
          :ok <- enabled(tree.members, [edge.source, edge.target | names]),
-         fixed = connected("", tree.graph, MapSet.new()),
-         {:ok, groups} <- groups(result, "", nil, fixed, Map.new(names, &{&1, []})),
+         drivers = MotionGraph.groups(tree, MapSet.new([path])),
+         {:ok, groups} <- groups(result, "", nil, drivers, Map.new(names, &{&1, []})),
          {moving, obstacles} = Map.pop(groups, :moving, []),
-         sign = if(MapSet.member?(fixed, edge.source), do: -1, else: 1),
+         sign = if(edge.parent == edge.source, do: -1, else: 1),
          current = Map.fetch!(edge.connection.values, coordinate),
          start = sign * (a - current),
          {:ok, placed} <- snapshot(moving, coordinate, edge.frame, start),
          {:ok, pairs} <- Geometry.collect(obstacles, &obstacle/1) do
       metadata = %{
         path: path,
+        configuration: result.configuration,
         coordinate: coordinate,
+        initial: current,
         range: range,
         moving: Map.new(moving, &revision/1),
         obstacles: for({_, leaves} <- obstacles, leaf <- leaves, into: %{}, do: revision(leaf))
@@ -80,68 +84,12 @@ defmodule Smith.Inspection.JointMotion do
     end
   end
 
-  defp cut(result, path) do
-    tree = tree(result, "", true, path, %{graph: %{}, members: %{}, cuts: []})
-
-    case tree.cuts do
-      [edge] -> {:ok, tree, edge}
-      [] -> with {:ok, _} <- Assembly.fetch_joint(result, path), do: {:error, :unconnected_joint}
-      _ -> {:error, :ambiguous_joint}
-    end
-  end
-
-  # A connection replaces the owner's parent edge. Cutting the selected
-  # edge leaves the grounded side reachable even when an ancestor pins the source.
-  defp tree(result, parent, active, path, tree) do
-    {tree, owners} =
-      Enum.reduce(result.connections, {tree, MapSet.new()}, fn connection, {tree, owners} ->
-        {:ok, source} = Assembly.fetch_joint(result, connection.from)
-        {:ok, target} = Assembly.fetch_joint(result, connection.to)
-        a = join(parent, Enum.join(source.member, "/"))
-        b = join(parent, Enum.join(target.member, "/"))
-
-        tree =
-          if join(parent, connection.from) == path do
-            edge = %{source: a, target: b, connection: connection, frame: target.frame}
-            %{tree | cuts: [edge | tree.cuts]}
-          else
-            link(tree, a, b)
-          end
-
-        {tree, MapSet.put(owners, hd(source.member))}
-      end)
-
-    Enum.reduce(result.entries, tree, fn entry, tree ->
-      key = join(parent, entry.key)
-      active = active and Keyword.get(entry.options, :installed, true)
-      tree = %{tree | members: Map.put(tree.members, key, active)}
-      tree = if MapSet.member?(owners, entry.key), do: tree, else: link(tree, parent, key)
-
-      if entry.kind == :assembly,
-        do: tree(entry.result, key, active, path, tree),
-        else: tree
-    end)
-  end
-
   defp join("", key), do: key
   defp join(parent, key), do: parent <> "/" <> key
 
-  defp link(tree, a, b) do
-    graph = Map.update(tree.graph, a, [b], &[b | &1])
-    %{tree | graph: Map.update(graph, b, [a], &[a | &1])}
-  end
-
-  defp connected(node, graph, seen) do
-    if MapSet.member?(seen, node) do
-      seen
-    else
-      Enum.reduce(Map.get(graph, node, []), MapSet.put(seen, node), &connected(&1, graph, &2))
-    end
-  end
-
   # Selection follows containment, unlike motion. A split instance may have
   # both fixed and moving leaves, so check for conflicts at the leaves.
-  defp groups(result, parent, obstacle, fixed, groups) do
+  defp groups(result, parent, obstacle, drivers, groups) do
     Enum.reduce_while(result.entries, {:ok, groups}, fn entry, {:ok, groups} ->
       key = join(parent, entry.key)
       selected = Map.has_key?(groups, key)
@@ -155,12 +103,12 @@ defmodule Smith.Inspection.JointMotion do
           {:halt, {:error, :overlapping_obstacles}}
 
         entry.kind == :assembly ->
-          case groups(entry.result, key, group, fixed, groups) do
+          case groups(entry.result, key, group, drivers, groups) do
             {:ok, _} = acc -> {:cont, acc}
             error -> {:halt, error}
           end
 
-        MapSet.member?(fixed, key) ->
+        is_nil(drivers[key]) ->
           if group do
             {:cont, {:ok, Map.update!(groups, group, &[{key, entry.result} | &1])}}
           else

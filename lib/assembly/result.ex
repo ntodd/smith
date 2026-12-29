@@ -5,6 +5,7 @@ defmodule Smith.Assembly.Result do
     * `:name` — the original assembly recipe name.
     * `:shape` — an unfused compound of installed manufactured parts.
     * `:revision` — SHA-256 of that compound's serialized BREP.
+    * `:configuration` — fingerprint of the evaluated joints, constraints and member placements.
     * `:entries` — immediate members in insertion order, including subassemblies, references
       and uninstalled extras.
     * `:joints` — this level's evaluated attachment frames.
@@ -20,14 +21,29 @@ defmodule Smith.Assembly.Result do
   settings. It does not identify the entire design configuration. Export
   checks every member revision and assigns a separate unique export ID.
   """
-  defstruct [:name, :shape, :revision, entries: [], joints: [], connections: []]
+  defstruct [:name, :shape, :revision, :configuration, entries: [], joints: [], connections: []]
 
   @type t :: %__MODULE__{
           name: atom() | String.t(),
           shape: OCEx.Shape.t(),
           revision: String.t(),
+          configuration: String.t(),
           entries: [map()],
           joints: [Smith.Assembly.Joint.t()],
           connections: [map()]
         }
+
+  # The installed BREP omits references, skipped branches and joint constraints.
+  @doc false
+  def configuration(result) do
+    members =
+      for entry <- result.entries do
+        {entry.key, entry.kind, Keyword.get(entry.options, :installed, true), entry.pose,
+         entry.result.revision, Map.get(entry.result, :configuration)}
+      end
+
+    {result.connections, result.joints, members}
+    |> :erlang.term_to_binary([:deterministic])
+    |> Smith.Geometry.hash()
+  end
 end

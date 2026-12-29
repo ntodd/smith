@@ -102,3 +102,54 @@ test('model picking, nested visibility and independent layouts', async t => {
   assert.deepEqual(await canvas.screenshot(), installed);
   await snap(page, 'Assembly');
 });
+
+test('one slider moves mesh and anchored note; scenes reset pose and custom section; variants swap geometry', async t => {
+  const page = await open(t, 'Motion');
+  const canvas = page.locator('canvas');
+  const slider = page.getByRole('slider', {name: 'Travel'});
+  const note = page.getByText('Mounting surface', {exact:true});
+  const start = await note.boundingBox();
+  const base = await pixels(canvas);
+  await slider.press('ArrowRight');
+  assert.equal(await slider.inputValue(), '2');
+  assert.notDeepEqual(await pixels(canvas), base);
+  await slider.press('End');
+  assert.equal(await slider.inputValue(), '21');
+  const end = await note.boundingBox();
+  assert.ok(Math.abs(start.x - end.x) + Math.abs(start.y - end.y) > 12);
+  await button(page, 'Section').click();
+  assert.equal(await slider.inputValue(), '7.25');
+  assert.equal(await button(page, 'Clip').getAttribute('aria-pressed'), 'true');
+  assert.equal(await button(page, 'Carriage').getAttribute('aria-pressed'), 'true');
+  await slider.press('ArrowRight');
+  assert.equal(await slider.inputValue(), '8');
+  await button(page, 'Section').click();
+  await slider.press('ArrowLeft');
+  assert.equal(await slider.inputValue(), '6');
+  await button(page, 'Home').click();
+  assert.equal(await slider.inputValue(), '0');
+  assert.equal(await button(page, 'Clip').getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(await pixels(canvas), base);
+  await snap(page, 'Motion');
+  const variant = page.getByLabel('Design variant');
+  await variant.selectOption({label: 'Tall'});
+  assert.notDeepEqual(await pixels(canvas), base);
+  assert.equal(await note.count(), 0);
+  await variant.selectOption({index: 0});
+  assert.deepEqual(await pixels(canvas), base);
+});
+
+test('a locked axis stays fixed and arrow keys reach the last step and exact endpoint', async t => {
+  const page = await open(t, 'Locked');
+  const offset = page.getByRole('slider', {name: 'Pivot · Offset'});
+  const angle = page.getByRole('slider', {name: 'Pivot · Angle'});
+  assert.ok(await offset.isDisabled());
+  assert.equal(await offset.inputValue(), '4');
+  await angle.press('End');
+  assert.equal(await angle.getAttribute('aria-valuetext'), '10.123456789123°');
+  await angle.press('ArrowLeft');
+  assert.equal(await angle.inputValue(), '9');
+  await angle.press('ArrowRight');
+  assert.equal(await angle.getAttribute('aria-valuetext'), '10.123456789123°');
+  assert.equal(await offset.inputValue(), '4');
+});

@@ -48,7 +48,16 @@ function clipping(stage, viewport) {
   stage.addEventListener('keydown', e => {
     if (e.key === 'Escape' && !popover.hidden) { toggle.click(); toggle.focus(); }
   });
-  function set(value) {
+  let custom;
+  function set(value, fromScene = false) {
+    if (fromScene) {
+      custom = value;
+      if (axis.options.length > 4) axis.remove(4);
+      if (custom) {
+        axis.add(new Option('Scene plane', 'custom'));
+        axis.value = 'custom';
+      }
+    }
     plane = value && {...value, origin: [...value.origin]};
     flip.disabled = position.disabled = !plane;
     toggle.setAttribute('aria-pressed', !!plane);
@@ -63,6 +72,7 @@ function clipping(stage, viewport) {
     viewport.clip(plane);
   }
   axis.onchange = () => {
+    if (axis.value === 'custom') return set(custom);
     const i = ['x', 'y', 'z'].indexOf(axis.value);
     if (i < 0) return set(null);
     const [lo, hi] = viewport.bounds();
@@ -98,7 +108,7 @@ function mountReview(root, data) {
   stage.append(canvas, tools, notice, hint);
   root.replaceChildren(header, stage);
   const layouts = new Set(['installed', 'exploded', 'display']);
-  let components, camera;
+  let components, camera, showNotes;
   function markViews(layout) {
     for (const [i, button] of Array.from(views.children).entries()) {
       const name = data.views[i];
@@ -108,6 +118,7 @@ function mountReview(root, data) {
   let layout;
   const viewport = createViewport(canvas, data.meshes, {
     onPick: key => components?.select(key),
+    onDraw: () => showNotes?.(),
     onOrbit: () => { camera = null; markViews(layout); }
   });
   if (!viewport) {
@@ -155,13 +166,32 @@ function mountReview(root, data) {
   function load(scene) {
     revision.textContent = 'Rev ' + scene.revision.slice(0, 8);
     revision.title = scene.revision;
+    showNotes = null;
+    clip.set(null, true);
+    root.querySelector('aside')?.remove();
     const rail = element('aside');
+    if (data.variants.length > 1) {
+      const picker = element('select', 'variant');
+      picker.setAttribute('aria-label', 'Design variant');
+      data.variants.forEach((design, i) => picker.add(new Option(design.name, i, false, scene === design)));
+      picker.onchange = () => {
+        load(data.variants[picker.selectedIndex]);
+        root.querySelector('.variant').focus();
+      };
+      section(rail, 'Design variant').append(picker);
+    }
+    const values = Object.create(null);
+    const notes = mountNotes(stage, viewport, scene);
+    const projected = new Map();
+    if (notes) showNotes = () => notes(projected);
     const first = data.views[0];
     layout = layouts.has(first) ? first : 'installed';
     camera = layouts.has(first) ? 'isometric' : first;
     function update(fit = false) {
+      const poses = poseMatrices(scene, values);
       const items = scene.items.map(item => {
-        const matrix = item.matrix.slice();
+        const pose = poses.get(item.key);
+        const matrix = layout === 'installed' ? pose : pose.slice();
         if (layout !== 'installed') {
           for (let i = 0; i < 3; i++) {
             matrix[12+i] += item.display[i] + (layout === 'exploded' ? item.exploded[i] : 0);
@@ -170,9 +200,29 @@ function mountReview(root, data) {
         return {...item, matrix};
       });
       components?.paint(items, layout);
+      if (notes) for (const item of items) projected.set(item.key, item);
       viewport.setItems(items, fit);
     }
-    components = scene.items.length > 1 ? mountComponents(rail, scene, update) : null;
+    function restore(preset) {
+      setMotion(preset.pose);
+      layout = preset.layout;
+      components?.reset(preset.highlight);
+      update(true);
+      if (preset.view) {
+        camera = preset.view;
+        viewport.view(camera);
+      }
+      markViews(layout);
+      clip.set(preset.clip, true);
+    }
+    if (scene.scenes.length) {
+      const list = element('div', 'scenes');
+      for (const preset of scene.scenes) list.append(action(preset.name, () => restore(preset)));
+      section(rail, 'Scenes').append(list);
+    }
+    const setMotion = mountMotion(rail, scene, values, update);
+    components = scene.items.length > 1 || scene.items.some(item => item.material)
+      ? mountComponents(rail, scene, update) : null;
     if (rail.childElementCount) root.append(rail);
     views.replaceChildren(...data.views.map(name => action(human(name), () => {
       if (layouts.has(name)) {
