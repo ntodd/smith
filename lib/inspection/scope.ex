@@ -61,7 +61,7 @@ defmodule Smith.Inspection.Scope do
   defp selection(opts) do
     with true <- Keyword.keyword?(opts),
          {[{mode, [_ | _] = requested}], limits} <- Keyword.split(opts, [:only, :except]),
-         true <- is_list(requested) and length(requested) <= @max_features,
+         true <- valid_count?(requested),
          true <- Enum.all?(requested, &name?/1) do
       names = Enum.map(requested, &to_string/1)
 
@@ -72,6 +72,9 @@ defmodule Smith.Inspection.Scope do
       _ -> {:error, :invalid_options}
     end
   end
+
+  defp valid_count?(names) when length(names) <= @max_features, do: true
+  defp valid_count?(_), do: false
 
   defp name?(n) when is_atom(n) and not is_nil(n), do: name?(Atom.to_string(n))
   defp name?(n), do: is_binary(n) and String.valid?(n) and String.trim(n) != ""
