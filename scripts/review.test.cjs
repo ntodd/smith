@@ -153,3 +153,69 @@ test('a locked axis stays fixed and arrow keys reach the last step and exact end
   assert.equal(await angle.getAttribute('aria-valuetext'), '10.123456789123°');
   assert.equal(await offset.inputValue(), '4');
 });
+
+test('descending samples, exact collision jumps and revocation on unrelated pose changes', async t => {
+  const page = await open(t, 'Evidence');
+  const evidence = page.locator('.evidence');
+  const offset = page.getByRole('slider', {name: 'Pin · Offset'});
+  const angle = page.getByRole('slider', {name: 'Pin · Angle'});
+  const jump = button(page, 'First collision · 4 mm');
+  await evidence.getByText('Sampled only', {exact: true}).waitFor();
+  assert.match(await evidence.innerText(), /mm³ overlap/);
+  await angle.press('ArrowRight');
+  assert.match(await evidence.innerText(), /Not inspected/);
+  assert.doesNotMatch(await evidence.innerText(), /Sampled only|mm³ overlap|mm gap/);
+  assert.match(await evidence.innerText(), /restore the inspected pose/i);
+  assert.match(await evidence.innerText(), /between samples are unverified/i);
+  await jump.click();
+  assert.equal(await offset.inputValue(), '4');
+  assert.equal(await angle.inputValue(), '0');
+  assert.equal(await jump.getAttribute('aria-pressed'), 'true');
+  const collision = await pixels(page.locator('canvas'));
+  await snap(page, 'Evidence');
+  await jump.click();
+  assert.notDeepEqual(await pixels(page.locator('canvas')), collision);
+  await jump.click();
+  await angle.press('ArrowRight');
+  assert.equal(await jump.getAttribute('aria-pressed'), 'false');
+  assert.doesNotMatch(await evidence.innerText(), /mm³ overlap|mm gap/);
+  await jump.click();
+  await button(page, 'Exploded').click();
+  assert.match(await evidence.innerText(), /Not inspected/);
+  assert.doesNotMatch(await evidence.innerText(), /mm³ overlap|mm gap/);
+  assert.equal(await jump.isVisible(), false);
+  await button(page, 'Installed').click();
+  assert.equal(await jump.getAttribute('aria-pressed'), 'false');
+  await evidence.getByText('Sampled only', {exact: true}).waitFor();
+});
+
+test('joint travel without controls checks the installed pose against range and samples', async t => {
+  const page = await open(t, 'FixedEvidence');
+  const report = name => page.locator('.ev-report').filter({has: page.getByRole('heading', {name})});
+  const outside = await report('outside').innerText();
+  assert.match(outside, /Not inspected/);
+  assert.doesNotMatch(outside, /Travel verified|observed gap|Gap lower bound/);
+  const between = await report('between').innerText();
+  assert.match(between, /Between samples. This pose was not checked./);
+  assert.match(between, /between samples are unverified/i);
+  assert.doesNotMatch(between, /verified travel|Travel verified|pose passed/i);
+  assert.equal(await report('between').locator('.ev-current').isVisible(), true);
+});
+
+test('pocket, failed thickness checks and material differences remain inspectable offline', async t => {
+  const page = await open(t, 'Pocket');
+  const panel = page.locator('.evidence');
+  const text = await panel.innerText();
+  assert.match(text, /insufficient floor/);
+  assert.match(text, /2.5 mm/);
+  assert.match(text, /6.5 mm/);
+  assert.match(text, /Worst sample/);
+  assert.match(text, /Failed/);
+  const canvas = page.locator('canvas');
+  const before = await pixels(canvas);
+  const toggle = button(page, 'Show removed material').first();
+  await toggle.click();
+  assert.notDeepEqual(await pixels(canvas), before);
+  await toggle.click();
+  assert.deepEqual(await pixels(canvas), before);
+});

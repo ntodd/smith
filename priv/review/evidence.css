@@ -1,0 +1,81 @@
+.evidence {
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.evidence [hidden], .evidence .ev-warning:empty { display: none; }
+.evidence .ev-report + .ev-report {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #d4dce5;
+}
+.evidence h3 { margin: 0 0 4px; font-size: 1em; font-weight: 650; }
+.evidence .ev-meta, .evidence details { color: #51657a; }
+.evidence .ev-meta { margin: 6px 0 3px; }
+.evidence .ev-field {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block: 3px;
+}
+.evidence .ev-field > :last-child { text-align: end; }
+.evidence .ev-passed { color: #176448; }
+.evidence .ev-failed { color: #a52c21; }
+.evidence .ev-error, .evidence .ev-warning { color: #88490b; }
+.evidence .ev-coverage { margin-inline-start: 8px; color: #51657a; }
+.evidence .ev-track {
+  position: relative;
+  height: 7px;
+  margin: 13px 4px 7px;
+  background: #ba711c;
+}
+.evidence .ev-track:is([data-coverage="continuous"], [data-coverage="partial"]) { background: #26815d; }
+.evidence .ev-track[data-coverage="sampled"] {
+  height: 3px;
+  background: #c0cddd;
+}
+.evidence .ev-sample {
+  top: -2px;
+  width: 2px;
+  height: 7px;
+  background: #51657a;
+}
+.evidence .ev-track > span { position: absolute; }
+.evidence .ev-unresolved { height: 100%; min-width: 2px; background: #ba711c; }
+.evidence .ev-event {
+  width: 3px;
+  height: 15px;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: #b53023;
+}
+.evidence .ev-current {
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #075985;
+  border: 2px solid white;
+}
+.evidence button, .evidence summary {
+  min-height: 34px;
+  padding-block: 6px;
+  color: #075985;
+  cursor: pointer;
+}
+.evidence button {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 7px;
+  white-space: normal;
+  text-align: start;
+}
+.evidence button + .ev-meta { margin-top: 2px; }
+.evidence button[aria-pressed="true"] { background: #075985; color: white; }
+.evidence summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+.evidence :is(button, summary):focus-visible { outline: 2px solid #075985; outline-offset: 2px; }
+@media (pointer: coarse) {
+  .evidence button, .evidence summary { min-height: 44px; }
+}

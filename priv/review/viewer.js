@@ -187,6 +187,13 @@ function mountReview(root, data) {
     const first = data.views[0];
     layout = layouts.has(first) ? first : 'installed';
     camera = layouts.has(first) ? 'isometric' : first;
+    let refreshEvidence, rendered, overlays = [];
+    function draw(fit = false) {
+      const visible = overlays.length
+        ? rendered.map(item => ({...item, opacity: 0.18})).concat(overlays)
+        : rendered;
+      viewport.setItems(visible, fit);
+    }
     function update(fit = false) {
       const poses = poseMatrices(scene, values);
       const items = scene.items.map(item => {
@@ -201,7 +208,9 @@ function mountReview(root, data) {
       });
       components?.paint(items, layout);
       if (notes) for (const item of items) projected.set(item.key, item);
-      viewport.setItems(items, fit);
+      rendered = items;
+      refreshEvidence?.();
+      draw(fit);
     }
     function restore(preset) {
       setMotion(preset.pose);
@@ -223,6 +232,16 @@ function mountReview(root, data) {
     const setMotion = mountMotion(rail, scene, values, update);
     components = scene.items.length > 1 || scene.items.some(item => item.material)
       ? mountComponents(rail, scene, update) : null;
+    if (scene.inspections.length) {
+      const container = element('div');
+      section(rail, 'Inspection').append(container);
+      refreshEvidence = mountEvidence({
+        scene, root: container, values,
+        layout: () => layout,
+        setPose: (key, value) => restore({layout: 'installed', pose: {[key]: value}}),
+        setOverlays: items => { overlays = items; draw(); }
+      });
+    }
     if (rail.childElementCount) root.append(rail);
     views.replaceChildren(...data.views.map(name => action(human(name), () => {
       if (layouts.has(name)) {
