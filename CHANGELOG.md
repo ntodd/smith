@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Cut removable cavities with `Smith.pocket/3`. Pull toward a supporting
+  plane, check remaining floor and wall distances and protect named regions.
+
 - Build `Smith.clearance_envelope/2` from a seated solid or named parts.
   Reserve the whole translation path with independent allowances per side
   and optional outward draft.

@@ -802,6 +802,39 @@ defmodule Smith do
   def clearance_envelope(reference, opts), do: new(:clearance_envelope, [reference, opts])
 
   @doc """
+  Cuts a cavity for a seated reference and its entire straight path out.
+
+  `opening: :top` (default) uses the stock's uppermost +Z face. A `Smith.Plane`
+  must coincide with a planar supporting face and point outward. The pull
+  defaults to the opening normal. Supply either `removal_direction:` or
+  `direction:` for an oblique outward pull. Each disconnected cutter must
+  reach the opening with positive area. Smith derives the travel distance.
+
+  `clearance:` and `draft:` work as in `clearance_envelope/2`, including
+  named tools with different allowances. `minimum_floor:` and `minimum_wall:`
+  require a distance in mm from the removed material to the original faces.
+  Back-facing planes count as floor. Other non-opening planes and cylindrical
+  walls parallel to the opening normal count as walls. Other curved faces
+  conservatively limit both distances because their normals vary.
+  Use `protected: %{name => solid}` to protect a web between simultaneous
+  cuts. Boundary contact alone does not remove any of a protected solid.
+
+  Evaluation can fail with `:invalid_opening`, `:invalid_direction`,
+  `:pocket_misses_body`, `:empty_pocket_stock`, `:insufficient_floor`,
+  `:insufficient_wall`, `:protected_interference` or an envelope or kernel
+  error. Cutting the seat doesn't verify grip access, flex or rotation.
+
+      iex> pin = Smith.cylinder(2, 10, at: {8, 8, 3})
+      iex> block = Smith.box(16, 16, 10)
+      iex> {:ok, tray} = Smith.evaluate(Smith.pocket(block, pin, clearance: 0.5, minimum_floor: 2))
+      iex> OCEx.distance_to_point(tray.shape, {8, 8, 3}) |> elem(1) |> Float.round(4)
+      0.5
+  """
+  @doc group: "Modeling"
+  @spec pocket(Model.t(), Model.t() | Result.t() | map(), keyword()) :: Model.t()
+  def pocket(stock, reference, opts \\ []), do: append(stock, :pocket, [reference, opts])
+
+  @doc """
   Hollows the current solid by removing selected faces and offsetting its walls.
 
   Required options are `:openings` (a `Smith.Selector` or face predicate)
@@ -1566,6 +1599,9 @@ defmodule Smith do
 
   defp apply_operation(:clearance_envelope, nil, [reference, opts]),
     do: Smith.Features.Envelope.evaluate(reference, opts, &evaluate_shape/1)
+
+  defp apply_operation(:pocket, body, [reference, opts]),
+    do: Smith.Features.Pocket.evaluate(body, reference, opts, &evaluate_shape/1)
 
   defp apply_operation(:face, body, []), do: OCEx.face(body)
 
