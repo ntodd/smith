@@ -86,7 +86,7 @@ defmodule Smith.Inspection do
     with true <-
            is_map(sources) and map_size(sources) > 0 and Geometry.options(opts, [:checks]) and
              is_list(Keyword.get(opts, :checks, [])),
-         {:ok, pairs} <- names(sources),
+         {:ok, pairs} <- Geometry.names(sources),
          {:ok, evaluated} <-
            Geometry.collect(pairs, fn {name, source} ->
              with {:ok, result} <- Geometry.result(source), do: {:ok, {name, result}}
@@ -146,6 +146,63 @@ defmodule Smith.Inspection do
       false -> {:error, :invalid_options}
       error -> error
     end
+  end
+
+  @doc """
+  Inspects rigid motion against a nonempty `against:` map of named solids.
+  A list of solids assigns names `"1"`, `"2"`, etc. Sources are evaluated once.
+  Mixed compounds with loose faces, edges or vertices return `:wrong_shape_type`.
+  Compound solids are united before measurement so overlapping material counts once.
+
+  Use `direction:` (normalized world vector) and positive `distance:` in mm,
+  or `origin:`, `axis:` and signed `angle:` in degrees. `at` and travel lengths
+  are nonnegative progress from the start, even for a clockwise turn.
+  Supply a linear `tolerance:` in mm and positive `resolution:` in path units.
+  As for clearance, `minimum:` (default 0 mm) allows the linear tolerance;
+  `volume_tolerance:` (default 1.0e-7 mm³) independently limits overlap.
+
+  `method: :adaptive` bounds the change in distance between poses, subject
+  to native precision. It bisects uncertain intervals down to `resolution:`.
+  `:continuous` means the whole path was bounded clear. Without a measured
+  failure, unresolved intervals give `status: :error`, not a pass.
+  `method: :sampled` checks only an evenly spaced grid including both ends,
+  spacing at most `resolution:`. `max_evaluations:` (1–100000, default 10000)
+  caps poses per obstacle. Insufficient budget is reported, never a pass.
+
+  `{:ok, travel}` includes `status`, per-name `obstacles`, and `analysis`.
+  `minimum_clearance` and interval maxima are observations, not exact extrema.
+  `first_violation`, `first_contact` (within 1.0e-7 mm, including overlap)
+  and `first_interference` give the first observed event or `nil`. `bracket`
+  spans the previous and current observation. `compliant_travel` and
+  `unobstructed_travel` end at the preceding sample for a violation and
+  interference respectively, capped at any earlier unresolved interval
+  for that condition. Without an observation or proof, the limit is `nil`.
+  Earlier events can hide in unresolved intervals
+  or between grid samples. `interference_intervals` groups consecutive
+  interfering observations; it does not prove continuous engagement.
+
+  Invalid options, invalid geometry and native failures return tagged errors.
+  """
+  @spec travel(Measure.source(), keyword()) :: {:ok, map()} | {:error, term()}
+  def travel(source, opts), do: Smith.Inspection.Travel.run(source, opts)
+
+  @doc """
+  Replays a travel observation as evaluated `moving`, `obstacle` and
+  `intersection` geometry. Use `at: :first_contact`, `:first_interference`,
+  `:first_violation`, `:minimum_clearance`, `:maximum_interference` or a numeric path coordinate.
+  `against:` selects one obstacle and is required for a numeric coordinate
+  with multiple obstacles. Missing events return `:no_event` or `:no_interference`.
+  """
+  @spec travel_pose(map(), keyword()) :: {:ok, map()} | {:error, term()}
+  def travel_pose(travel, opts), do: Smith.Inspection.Travel.pose(travel, opts)
+
+  @doc """
+  Returns the common material at a `travel_pose/2` position for rendering.
+  A numeric position without overlap gives an empty intersection.
+  """
+  @spec interference(map(), keyword()) :: {:ok, Result.t()} | {:error, term()}
+  def interference(travel, opts) do
+    with {:ok, pose} <- travel_pose(travel, opts), do: {:ok, pose.intersection}
   end
 
   @doc """
@@ -342,21 +399,6 @@ defmodule Smith.Inspection do
 
   defp section(source, view),
     do: source |> Smith.from_result() |> Smith.section(view) |> Smith.evaluate()
-
-  defp names(sources) do
-    if Enum.all?(Map.keys(sources), &(is_atom(&1) or is_binary(&1))) do
-      pairs =
-        sources
-        |> Enum.map(fn {name, value} -> {to_string(name), value} end)
-        |> Enum.sort_by(&elem(&1, 0))
-
-      if length(pairs) == length(Enum.uniq_by(pairs, &elem(&1, 0))),
-        do: {:ok, pairs},
-        else: {:error, :duplicate_name}
-    else
-      {:error, :invalid_name}
-    end
-  end
 
   defp fetch(sources, name) when is_atom(name) or is_binary(name) do
     case Map.fetch(sources, to_string(name)) do
