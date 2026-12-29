@@ -44,6 +44,20 @@ defmodule Smith.SupportTest do
     end
   end
 
+  test "a single remaining layer is valid away from the origin" do
+    shape =
+      solid(
+        Support.rib(from: {0, 0, 1.0}, to: {0, 0, 1.4}, width: 2, contact_gap: 0.2),
+        2 * 0.42 * 0.2
+      )
+
+    assert {:ok, {_, {_, _, top}}} = OCEx.bounds(shape)
+    assert_in_delta top, 1.2, 1.0e-6
+
+    assert {:error, :invalid_options} =
+             Support.rib(from: {0, 0, 1.0}, to: {0, 0, 1.399}, width: 2, contact_gap: 0.2)
+  end
+
   test "profile gap and attached single-layer neck make different post tips" do
     profile = PrintProfile.new(:coarse, layer_height: 0.25, contact_gap: 0.5)
     opts = @span ++ [diameter: 4, profile: profile]

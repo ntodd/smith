@@ -126,7 +126,7 @@ defmodule Smith.Support do
          {:ok, frame, length} <- extent(kind, opts, p),
          {:ok, neck_height} <- neck_height(opts, width, line, p.layer_height),
          height = length - neck_height,
-         true <- fits?(height, p.layer_height),
+         true <- fits?(height, p.layer_height - 1.0e-9),
          pillars = Keyword.get(opts, :pillars, 3),
          true <- kind != :web or web_fits?(pillars, width, thickness, height, line, p) do
       {:ok,
@@ -205,8 +205,8 @@ defmodule Smith.Support do
   defp web_fits?(n, width, t, height, line, p) when is_integer(n) and n in 2..64 do
     gap = (width - n * t) / (n - 1)
 
-    t >= p.layer_height and height - t >= p.layer_height and line <= gap and
-      gap <= p.maximum_bridge
+    t >= p.layer_height and height - t >= p.layer_height - 1.0e-9 and line <= gap + 1.0e-9 and
+      gap <= p.maximum_bridge + 1.0e-9
   end
 
   defp web_fits?(_, _, _, _, _, _), do: false
