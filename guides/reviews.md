@@ -117,6 +117,12 @@ controls or evidence, use `{name, {source, options}}` in the variants list.
 Each design has its own presentation. Stale source revisions, swapped diagnostic
 solids and changed constraint settings return `{:error, :revision_mismatch}`.
 
+A [printability report](printability.md) shows the profile, placement and
+sample coverage. Select **Section** on a failed span or thickness to see its
+endpoints, or on an overhang to locate the slope. Select it again to restore
+the prior cut. The dimension is a model measurement, not a projected screen
+length. Restore the installed pose and show all parts to review that evidence.
+
 ## Using the file
 
 - Drag to orbit, Shift-drag to pan, scroll to zoom. On touchscreens drag with

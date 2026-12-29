@@ -90,9 +90,9 @@ defmodule Smith.Inspection.Thickness do
 
       best = summary.best || %{length: nil, a: nil, b: nil, solid_index: nil}
 
-      status =
+      measured_status =
         cond do
-          errors != [] -> :error
+          is_nil(best.length) -> nil
           best.length < opts[:minimum] - tolerance -> :failed
           true -> :passed
         end
@@ -100,7 +100,8 @@ defmodule Smith.Inspection.Thickness do
       {:ok,
        Map.merge(mode, %{
          kind: :thickness,
-         status: status,
+         status: if(errors == [], do: measured_status, else: :error),
+         measurement_status: measured_status,
          source_revision: result.revision,
          expected: opts[:minimum],
          tolerance: tolerance,

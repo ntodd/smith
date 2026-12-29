@@ -12,6 +12,7 @@ export function mountEvidence(api) {
   const pose = c => Object.hasOwn(values, c.id) ? values[c.id] : c.value;
   const matches = id => api.layout() === "installed" && scene.controls.every(c => c.id === id || pose(c) === c.value);
   const base = () => matches(null);
+  const inspected = () => base() && api.allVisible();
   const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   const red = [204, 53, 35], green = [23, 145, 102];
   let active = null, shown = null;
@@ -30,31 +31,41 @@ export function mountEvidence(api) {
     add(row, "span", value);
   }
 
-  function action(parent, label, mesh, color, valid, jump) {
+  function action(parent, label, { mesh, color, witness, valid = base, jump }) {
     const button = add(parent, "button", label);
     button.type = "button";
-    const choice = { button, mesh, color, valid };
-    if (mesh) button.setAttribute("aria-pressed", "false");
+    const choice = { button, mesh, color, witness, valid };
+    if (mesh || witness) button.setAttribute("aria-pressed", "false");
     button.addEventListener("click", () => {
       const toggleOff = active === choice;
       if (jump && !toggleOff) jump();
-      active = mesh && !toggleOff ? choice : null;
+      active = (mesh || witness) && !toggleOff ? choice : null;
       update();
     });
   }
 
   function overlay(parent, label, mesh, color) {
-    if (mesh) action(parent, `Show ${label}`, mesh, color, base);
+    if (mesh) action(parent, `Show ${label}`, { mesh, color });
   }
 
   function update() {
     for (const refresh of updates) refresh();
     if (active && !active.valid()) active = null;
     if (shown === active) return;
-    shown?.button.setAttribute("aria-pressed", "false");
+    const previous = shown;
+    previous?.button.setAttribute("aria-pressed", "false");
     shown = active;
     shown?.button.setAttribute("aria-pressed", "true");
-    api.setOverlays(shown ? [{ key: `:evidence:${shown.mesh}`, mesh: shown.mesh, matrix: identity, color: shown.color }] : []);
+    if (previous?.witness || shown?.witness) api.setWitness(shown?.witness);
+    if (previous?.mesh || shown?.mesh) {
+      api.setOverlays(shown?.mesh ? [{ key: `:evidence:${shown.mesh}`, mesh: shown.mesh, matrix: identity, color: shown.color }] : []);
+    }
+  }
+
+  function clearWitness() {
+    if (!active?.witness) return;
+    active = null;
+    update();
   }
 
   function guarded(parent, valid, message) {
@@ -187,7 +198,8 @@ export function mountEvidence(api) {
       const measurement = e.interference_mm3 > 0 ? `${quantity(e.interference_mm3, "mm3")} overlap` : `${quantity(e.measured)} gap`;
       const note = `${e.against} · ${measurement}`;
       if (e.jump) {
-        action(jumps, label, e.mesh, red, () => valid() && current() === e.value, () => api.setPose(slider, e.value));
+        action(jumps, label, { mesh: e.mesh, color: red, valid: () => valid() && current() === e.value,
+          jump: () => api.setPose(slider, e.value) });
         const info = add(jumps, "div", note, "ev-meta");
         updates.push(() => { info.hidden = body.hidden; });
       } else {
@@ -197,27 +209,109 @@ export function mountEvidence(api) {
     }
   }
 
+  const coords = p => `${p.map(num).join(", ")} mm`;
+
+  function scope(parent, c) {
+    if (c.scope) field(parent, c.scope.mode === "only" ? "Only" : "Except", c.scope.names.join(", "));
+    if (c.feature) field(parent, "Feature", c.feature);
+    if (c.mode) field(parent, "Probe", words(c.mode));
+    if (c.within) field(parent, "Within", c.within.map(coords).join(" to "));
+  }
+
+  function coverage(parent, c) {
+    const stats = c.sampling;
+    if (!stats && !c.coverage) return;
+    const partial = c.coverage === "inconclusive" || c.errors?.length || c.status === "error";
+    const parts = [partial ? "Incomplete coverage" : "Sampled only"];
+    if (stats?.samples != null) parts.push(`${stats.samples} samples`);
+    const resolution = stats?.resolution_mm ?? stats?.resolution;
+    if (resolution != null) parts.push(`${quantity(resolution)} resolution`);
+    if (stats?.deflection_mm != null) parts.push(`${quantity(stats.deflection_mm)} deflection`);
+    if (stats?.excluded_samples) parts.push(`${stats.excluded_samples} excluded`);
+    add(parent, "div", parts.join(" · "), "ev-meta");
+  }
+
+  function measurement(parent, title, label, dimension, a, b, failed) {
+    if (a && failed) {
+      if (label) add(parent, "div", label, "ev-meta");
+      action(parent, `Section · ${title} · ${dimension}`, { witness: { a, b, dimension }, valid: inspected });
+    } else {
+      field(parent, label || title, dimension);
+    }
+    if (a) {
+      const details = add(parent, "details");
+      add(details, "summary", b ? "Endpoints" : "Location");
+      field(details, b ? "Start" : "Point", coords(a));
+      if (b) field(details, "End", coords(b));
+    }
+  }
+
+  function findings(parent, c) {
+    const list = c.findings;
+    const title = f => words(f.classification);
+    const layer = f => f.layer == null ? "" : ` · Layer ${f.layer}`;
+    let index = list.findIndex(f => f.status === "failed");
+    if (index < 0) index = Math.max(0, list.findIndex(f => f.status === "error"));
+    if (list.length > 1) {
+      const picker = add(parent, "select");
+      picker.setAttribute("aria-label", `Finding · ${words(c.kind)}`);
+      list.forEach((f, i) => picker.add(new Option(`${i + 1}. ${title(f)}${layer(f)} · ${f.status}`, i)));
+      picker.selectedIndex = index;
+      picker.onchange = () => {
+        if (active && detail.contains(active.button)) clearWitness();
+        detail.replaceChildren();
+        show(list[picker.selectedIndex]);
+      };
+    }
+    const detail = add(parent, "div");
+    show(list[index]);
+    function show(f) {
+      add(detail, "div", `${title(f)}${layer(f)}`, "ev-meta");
+      if (list.length > 1 || f.status !== c.status || f.reason) outcome(detail, f, "Samples passed");
+      scope(detail, f);
+      const angle = f.angle != null;
+      const span = !angle && f.span_mm != null;
+      const dimension = angle ? quantity(f.angle, "degrees") : span ? quantity(f.span_mm) : quantity(f.area_mm2, "mm2");
+      const pair = span && f.start && f.finish;
+      measurement(detail, title(f), null, dimension, pair ? f.start : f.point, pair ? f.finish : null, f.status === "failed");
+      if (span && f.maximum_span_mm != null) field(detail, "Maximum span", quantity(f.maximum_span_mm));
+      if (angle && f.maximum_angle != null) field(detail, "Maximum angle", quantity(f.maximum_angle, "degrees"));
+      if (f.supported_ends != null) field(detail, "Supported ends", `${f.supported_ends} of 2`);
+      if (f.anchor_lengths_mm) field(detail, "Anchors", f.anchor_lengths_mm.map(n => quantity(n)).join(" / "));
+    }
+  }
+
   function check(parent, c) {
     const value = v => Array.isArray(v) ? v.map(p => p.map(num).join(", ")).join(" to ") + " mm" : quantity(v, c.unit);
     const title = words(c.topology || c.kind || `Check ${c.index}`);
     add(parent, "div", [title, ...(c.models || [])].join(" · "), "ev-meta");
     if (c.analysis) return travel(parent, c);
-    const body = guarded(parent, base, "Restore the installed pose.");
-    outcome(body, c, c.sampling ? "Samples passed" : "Passed");
+    const body = guarded(parent, inspected, "Restore the installed pose and show all components.");
+    outcome(body, c, c.sampling || c.findings ? "Samples passed" : "Passed");
+    scope(body, c);
+    coverage(body, c);
     if (c.measurement_status === "failed") {
       add(body, "strong", `${c.region || "Measured region"} · Failed`, "ev-failed");
     } else if (c.region) field(body, "Region", c.region);
     for (const error of c.errors || []) {
-      const region = error.region ? `${error.region} · ` : "";
-      add(body, "div", `${region}solid ${error.solid_index + 1}: ${words(error.reason)}`, "ev-warning");
+      const where = [error.feature, error.region, error.solid_index == null ? null : `solid ${error.solid_index + 1}`].filter(Boolean);
+      const prefix = where.length ? `${where.join(" · ")}: ` : "";
+      add(body, "div", prefix + words(error.reason), "ev-warning");
     }
-    if (c.measured != null) field(body, c.sampling ? "Worst sample" : "Measured", value(c.measured));
-    if (c.expected != null) field(body, "Target", value(c.expected));
+    if (c.findings?.length) findings(body, c);
+    const showAggregate = c.findings?.length !== 1 || c.kind === 'unsupported_islands';
+    if (showAggregate && c.measured != null) {
+      const failed = c.status === "failed" || c.measurement_status === "failed";
+      measurement(body, title, c.sampling ? "Worst sample" : "Measured", value(c.measured), c.point_a || c.point, c.point_b, failed);
+    }
+    if (showAggregate && c.expected != null && !(c.findings && c.measured == null)) {
+      const target = ["wall_thickness", "feature_width", "floor_thickness", "thickness", "clearance"].includes(c.kind)
+        ? "Minimum" : c.kind === "overhang" || c.kind === "overhangs" ? "Maximum" : "Target";
+      field(body, target, value(c.expected));
+    }
     if (c.tolerance != null) field(body, "Tolerance", value(c.tolerance));
     if (c.interference_mm3 != null) field(body, "Overlap", quantity(c.interference_mm3, "mm3"));
     if (c.volume_tolerance != null) field(body, "Overlap tolerance", quantity(c.volume_tolerance, "mm3"));
-    if (c.sampling) add(body, "div", `${c.sampling.samples} samples · ${quantity(c.sampling.deflection_mm)} deflection`, "ev-meta");
-    for (const p of [c.point, c.point_a, c.point_b]) if (p) field(body, "Point", `${p.map(num).join(", ")} mm`);
   }
 
   for (const report of scene.inspections) {
@@ -226,6 +320,17 @@ export function mountEvidence(api) {
     if (report.kind === "travel") {
       travel(block, report);
     } else if (report.kind === "run") {
+      if (report.profile) {
+        const { name, material, revision } = report.profile;
+        const setup = add(block, "details");
+        add(setup, "summary", `Profile · ${name} · ${material}`);
+        field(setup, "Revision", revision);
+        if (report.placement) {
+          const { rotation, offset, on_bed } = report.placement;
+          field(setup, "Print rotation", rotation ? `${quantity(rotation[1], "degrees")} about ${rotation[0].map(num).join(", ")}` : "None");
+          field(setup, on_bed ? "Bed offset" : "Print offset", coords(offset));
+        }
+      }
       for (const c of report.checks) check(block, c);
       if (!report.checks.length) {
         const body = guarded(block, base, "Restore the installed pose.");
@@ -252,5 +357,5 @@ export function mountEvidence(api) {
       }
     }
   }
-  return update;
+  return { update, clearWitness };
 }

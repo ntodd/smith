@@ -73,6 +73,53 @@
   text-align: start;
 }
 .evidence button + .ev-meta { margin-top: 2px; }
+.evidence select {
+  width: 100%;
+  border: 1px solid var(--line);
+  background-color: var(--paper);
+  text-overflow: ellipsis;
+}
+.ev-witness {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  color: #a52c21;
+}
+.ev-span {
+  position: absolute;
+  left: 0;
+  top: -1.5px;
+  height: 3px;
+  background: currentColor;
+  outline: 1px solid var(--paper);
+  transform-origin: left center;
+}
+.ev-span::before, .ev-span::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 2px solid var(--paper);
+  background: currentColor;
+}
+.ev-span::after { left: 100%; }
+.ev-dimension {
+  position: absolute;
+  transform: translate(10px, calc(-100% - 10px));
+  background: #a52c21;
+  border-radius: 5px;
+  color: var(--paper);
+  padding: 4px 8px;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.ev-dimension.left { translate: calc(-100% - 20px) 0; }
+.ev-dimension.below { transform: translate(10px, 10px); }
 .evidence button[aria-pressed="true"] { background: #075985; color: white; }
 .evidence summary:hover { text-decoration: underline; text-underline-offset: 3px; }
 .evidence :is(button, summary):focus-visible { outline: 2px solid #075985; outline-offset: 2px; }

@@ -92,6 +92,31 @@ defmodule Smith.PrintabilityTest do
     end
   end
 
+  test "missing layer evidence cannot rank as passed or establish zero span" do
+    box = Smith.box(3, 4, 5)
+
+    assert {:ok, %{candidates: [c]}} =
+             Inspection.orientations(box,
+               candidates: [:top],
+               checks: [:wall_thickness],
+               max_samples: 1
+             )
+
+    assert c.status == :error
+    assert c.report.status == :error
+    {:ok, report} = Inspection.printability(box, checks: @slicing, max_samples: 1)
+
+    for check <- report.checks do
+      assert check.status == :error
+      assert is_nil(check.measured)
+    end
+
+    lip = Smith.box(3, 4, 5) |> Smith.fuse(Smith.box(10, 4, 1, at: {0, 0, 5}))
+    {:ok, %{checks: [slopes]}} = Inspection.printability(lip, checks: [:overhangs])
+    assert slopes.status == :failed
+    assert is_nil(slopes.measured)
+  end
+
   test "custom orientations retain errors and reject duplicate physical axes" do
     box = Smith.box(3, 4, 5)
 

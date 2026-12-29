@@ -100,6 +100,19 @@ explains the script workflow. ExDoc publishes [llms.txt](https://hexdocs.pm/smit
 and Markdown API pages; the package also includes an optional
 [Smith CAD skill](skills/smith-cad/SKILL.md).
 
+## Check a print before slicing
+
+```elixir
+profile = Smith.PrintProfile.preset(:petg)
+{:ok, build} = Smith.Inspection.printability(result, profile: profile)
+{:ok, _} = Smith.Review.export(result, path: "Build.html", inspections: %{build: build})
+```
+
+Open a failed measurement to section the model at its endpoints. The
+[printability guide](guides/printability.md) shows how to check lettering
+separately from walls, measure actual bridge spans, compare build directions
+and add removable ribs without changing the finished part.
+
 ## Hand someone an interactive model
 
 ```elixir

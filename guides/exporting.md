@@ -33,6 +33,7 @@ The returned record includes `name`, `revision`, `export_id`, `step`, `stl`, `th
 | `formats:`             | `[:step, :stl, :three_mf]` | Nonempty unique subset of those formats                      |
 | `on_bed:`              | `false`                    | Center printable XY bounds and put minimum Z at zero         |
 | `print_rotation:`      | None                       | `{axis_vector, degrees}`, about the world origin             |
+| `build_direction:`     | None                       | Axis pointing up from the bed; replaces `print_rotation:`   |
 | `print_offset:`        | Zero                       | World translation after print rotation                       |
 | `tolerance:`           | `0.03`                     | Absolute linear mesh deflection in mm                        |
 | `angular_tolerance:`   | `0.5`                      | Angular mesh deflection in radians                           |
@@ -62,6 +63,10 @@ print_model = files.stl |> File.read!() |> Smith.Mesh.from_stl()
 </div>
 
 Smaller deflection values generally produce more triangles and larger files. `tolerance:` is not a dimensional offset or printer clearance. Model clearances explicitly in the design. 3MF contains millimeter geometry; it is not a configured printer project.
+
+For a [print with sacrificial supports](printability.md), export a `Smith.Print`.
+It defaults to bed alignment and STL plus 3MF. The supported bundle identifies
+its finished model, profile and support regions. Export the original for STEP.
 
 ## Export checks
 

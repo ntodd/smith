@@ -339,10 +339,12 @@ defmodule Smith.Inspection.LayerCoverage do
 
   defp inside?(_, _), do: false
 
+  def anchored?(length, required), do: length > 0 and length + 1.0e-9 >= required
+
   defp choice(axis, rows, required) do
     {left, any_left} = reach(rows, :left)
     {right, any_right} = reach(rows, :right)
-    ends = Enum.count([left, right], &(&1 > 0 and &1 + 1.0e-9 >= required))
+    ends = Enum.count([left, right], &anchored?(&1, required))
 
     {kind, rank} =
       cond do

@@ -23,7 +23,27 @@ function section(rail, title) {
   return node;
 }
 
-function clipping(stage, viewport) {
+function witnessPlane(eye, {a, b}) {
+  let normal = eye;
+  if (b) {
+    const delta = b.map((v, i) => v - a[i]);
+    const length = Math.hypot(...delta);
+    if (length) {
+      // Remove the component along the dimension to keep both ends in the cut.
+      const unit = delta.map(v => v / length);
+      const along = unit.reduce((sum, v, i) => sum + v * eye[i], 0);
+      normal = eye.map((v, i) => v - along * unit[i]);
+      if (Math.hypot(...normal) < 1e-6) {
+        const [x, y, z] = unit;
+        normal = Math.abs(x) > Math.abs(z) ? [-y, x, 0] : [0, -z, y];
+      }
+    }
+  }
+  const scale = Math.hypot(...normal);
+  return {origin: a, normal: normal.map(v => v / scale), keep: 'negative'};
+}
+
+function clipping(stage, viewport, clearWitness) {
   const popover = element('div', 'clipping');
   const axis = element('select');
   axis.setAttribute('aria-label', 'Clipping plane');
@@ -77,6 +97,9 @@ function clipping(stage, viewport) {
     }
   }
   axis.onchange = () => {
+    const selected = axis.value;
+    clearWitness();
+    axis.value = selected;
     if (axis.value === 'custom') return set(custom);
     const i = ['x', 'y', 'z'].indexOf(axis.value);
     if (i < 0) return set(null);
@@ -88,8 +111,58 @@ function clipping(stage, viewport) {
     plane.origin = plane.normal.map(x => x * position.valueAsNumber);
     viewport.clip(plane);
   };
+  const marker = element('div', 'ev-witness');
+  marker.hidden = true;
+  marker.setAttribute('aria-hidden', 'true');
+  const span = element('span', 'ev-span');
+  const dimension = element('span', 'ev-dimension');
+  marker.append(span, dimension);
+  stage.append(marker);
+  const option = new Option('Measurement', 'witness');
+  let witness, saved;
+  function setWitness(next) {
+    witness = next;
+    if (!next) {
+      marker.hidden = true;
+      dimension.textContent = '';
+      option.remove();
+      axis.value = saved.axis;
+      set(saved.plane);
+      saved = null;
+      return;
+    }
+    if (!saved) {
+      saved = {axis: axis.value, plane};
+      axis.add(option);
+    }
+    axis.value = 'witness';
+    dimension.textContent = next.dimension;
+    set(witnessPlane(viewport.towardsEye(), next));
+    position.disabled = true;
+    const outside = p => {
+      const point = viewport.project(p, true);
+      return !point || point[0] < 0 || point[1] < 0 || point[0] > stage.clientWidth || point[1] > stage.clientHeight;
+    };
+    if (outside(next.a) || (next.b && outside(next.b))) viewport.fit();
+  }
+  function project() {
+    if (!witness) return;
+    const a = viewport.project(witness.a, true);
+    const b = witness.b ? viewport.project(witness.b, true) : a;
+    marker.hidden = !a || !b;
+    if (marker.hidden) return;
+    const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2;
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    span.style.width = `${Math.hypot(dx, dy)}px`;
+    span.style.transform = `translate(${a[0]}px, ${a[1]}px) rotate(${Math.atan2(dy, dx)}rad)`;
+    dimension.style.left = `${x}px`;
+    dimension.style.top = `${y}px`;
+    const left = x > stage.clientWidth / 2;
+    dimension.classList.toggle('left', left);
+    dimension.classList.toggle('below', y < 90 || (y < stage.clientHeight - 48 && (left ? dx * dy > 0 : dx * dy < 0)));
+  }
   set(null);
-  return {toggle, set, refresh};
+  return {toggle, set, refresh, setWitness, project};
 }
 
 function mountReview(root, data) {
@@ -113,7 +186,7 @@ function mountReview(root, data) {
   stage.append(canvas, tools, notice, hint);
   root.replaceChildren(header, stage);
   const layouts = new Set(['installed', 'exploded', 'display']);
-  let components, camera, showNotes;
+  let components, camera, showNotes, clip, evidence;
   function markViews(layout) {
     for (const [i, button] of Array.from(views.children).entries()) {
       const name = data.views[i];
@@ -123,17 +196,18 @@ function mountReview(root, data) {
   let layout;
   const viewport = createViewport(canvas, data.meshes, {
     onPick: key => components?.select(key),
-    onDraw: () => showNotes?.(),
+    onDraw: () => { showNotes?.(); clip?.project(); },
     onOrbit: () => { camera = null; markViews(layout); }
   });
   const showStills = mountStills(root, stage, views, revision, data, viewport);
   if (!viewport) return showStills(data.variants[0]);
   canvas.addEventListener('webglcontextlost', () => {
+    clip?.project();
     notice.textContent = 'Graphics interrupted. Waiting for the browser to restore the model…';
     notice.hidden = false;
   });
   canvas.addEventListener('webglcontextrestored', () => { notice.hidden = true; });
-  const clip = clipping(stage, viewport);
+  clip = clipping(stage, viewport, () => evidence?.clearWitness());
   let edgesOn = data.edges;
   const edges = action('Edges', () => {
     edgesOn = !edgesOn;
@@ -174,6 +248,8 @@ function mountReview(root, data) {
     revision.textContent = 'Rev ' + scene.revision.slice(0, 8);
     revision.title = scene.revision;
     showNotes = null;
+    evidence?.clearWitness();
+    evidence = null;
     clip.set(null, true);
     root.querySelector('aside')?.remove();
     const rail = element('aside');
@@ -194,7 +270,7 @@ function mountReview(root, data) {
     const first = data.views[0];
     layout = layouts.has(first) ? first : 'installed';
     camera = layouts.has(first) ? 'isometric' : first;
-    let refreshEvidence, rendered, overlays = [];
+    let rendered, overlays = [], allVisible;
     function draw(fit = false) {
       const visible = overlays.length
         ? rendered.map(item => ({...item, opacity: 0.18})).concat(overlays)
@@ -217,10 +293,14 @@ function mountReview(root, data) {
       components?.paint(items, layout);
       if (notes) for (const item of items) projected.set(item.key, item);
       rendered = items;
-      refreshEvidence?.();
+      if (evidence) {
+        allVisible = rendered.every(item => !item.enabled || !item.hidden);
+        evidence.update();
+      }
       draw(fit);
     }
     function restore(preset) {
+      evidence?.clearWitness();
       setMotion(preset.pose);
       layout = preset.layout;
       components?.reset(preset.highlight);
@@ -245,8 +325,10 @@ function mountReview(root, data) {
       const inspection = section(rail, 'Inspection');
       inspection.querySelector('h2').append(action('Restore pose', () => restore({layout: 'installed'})));
       inspection.append(container);
-      refreshEvidence = mountEvidence({
+      evidence = mountEvidence({
         scene, root: container, values,
+        setWitness: clip.setWitness,
+        allVisible: () => allVisible,
         layout: () => layout,
         setPose: (key, value) => restore({layout: 'installed', pose: {[key]: value}}),
         setOverlays: items => { overlays = items; draw(); }

@@ -49,6 +49,27 @@ defmodule Smith.SupportPlanTest do
     assert_in_delta top, 5.8, 1.0e-6
   end
 
+  test "a bridge failing only at a strip boundary is not an empty successful plan" do
+    tool =
+      Smith.polygon([{2, -1, -1}, {7.6, -1, -1}, {12.4, 11, -1}, {2, 11, -1}])
+      |> Smith.extrude({0, 0, 2})
+
+    {:ok, model} = Smith.box(16, 10, 2) |> Smith.cut(tool) |> Smith.evaluate()
+    p = PrintProfile.new(:bench, maximum_bridge: 9.99, layer_height: 1)
+    {:ok, r} = Inspection.bridges(model, profile: p, resolution: 10, directions: [{1, 0, 0}])
+    assert [%{classification: :bridge, status: :failed, span_mm: span}] = r.findings
+    assert_in_delta span, 10, 1.0e-6
+    assert {:error, :inconclusive_coverage} = Support.generate(model, from: r)
+  end
+
+  test "planning and inspection agree on anchor rounding" do
+    model = arch(3)
+    p = PrintProfile.new(:bench, bridge_anchor: 2.0000000001, maximum_bridge: 2.5)
+    {:ok, r} = Inspection.bridges(model, profile: p)
+    assert [%{supported_ends: 2, status: :failed}] = r.findings
+    assert {:ok, [_]} = Support.generate(model, from: r)
+  end
+
   test "one contacting rib creates two qualified landings" do
     model = arch(12)
     profile = PrintProfile.new(:bench, maximum_bridge: 8, contact_gap: 0)

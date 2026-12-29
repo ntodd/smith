@@ -215,12 +215,13 @@ export function createViewport(canvas, meshes, options = {}) {
 
   const along = (p, row) => (p[0]-center[0])*camera[row] + (p[1]-center[1])*camera[row+3] + (p[2]-center[2])*camera[row+6];
   const planeDistance = p => (p[0]-plane.origin[0])*plane.normal[0] + (p[1]-plane.origin[1])*plane.normal[1] + (p[2]-plane.origin[2])*plane.normal[2];
-  function project(p) {
+  function project(p, onSection = false) {
     if (lost || destroyed || !width || Math.abs(along(p, 2)) > depth) return null;
-    if (plane && planeDistance(p) * (plane.keep === 'negative' ? -1 : 1) < 0) return null;
+    // Both endpoints lie on the cut, even if the signed distance rounds below zero.
+    if (!onSection && plane && planeDistance(p) * (plane.keep === 'negative' ? -1 : 1) < 0) return null;
     const x = width / 2 + panX + pixels * along(p, 0);
     const y = height / 2 + panY - pixels * along(p, 1);
-    return x < 0 || x > width || y < 0 || y > height ? null : [x, y];
+    return !onSection && (x < 0 || x > width || y < 0 || y > height) ? null : [x, y];
   }
 
   function draw() {
@@ -409,6 +410,7 @@ export function createViewport(canvas, meshes, options = {}) {
   observer.observe(canvas);
   return {
     setItems, bounds, project, draw, fit: fitView,
+    towardsEye: () => [camera[2], camera[5], camera[8]],
     view(name) { [yaw, pitch] = presets[name]; fitView(); },
     edges(enabled) { showEdges = enabled; draw(); },
     clip(value) { plane = value; draw(); },

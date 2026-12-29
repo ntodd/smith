@@ -286,3 +286,126 @@ test('fractional slider keys cross zero exactly and return to the inspected base
     assert.equal(await slider.inputValue(), value);
   }
 });
+
+test('print findings cut the installed model, track the camera and restore the previous section', async t => {
+  const page = await open(t, 'Printability');
+  const panel = page.locator('.evidence');
+  const text = await panel.innerText();
+  assert.match(text, /Profile · /);
+  assert.match(text, /Only\s+<rim>/);
+  assert.equal(await panel.locator('rim').count(), 0);
+  assert.match(text, /\d+ samples/);
+  assert.match(text, /Maximum span\s+[\d.]+ mm/);
+  const bridge = panel.getByRole('button', {name: /^Section · bridge · [\d.]+ mm$/}).first();
+  const wall = panel.getByRole('button', {name: /^Section · (wall thickness|feature width) · /}).first();
+  const marker = page.locator('article .ev-witness');
+  const dimension = marker.locator('.ev-dimension');
+  const canvas = page.locator('canvas');
+  await button(page, 'Clip').click();
+  const plane = page.getByLabel('Clipping plane');
+  await plane.selectOption('x');
+  await button(page, 'Flip side').click();
+  const previous = await pixels(canvas);
+  await bridge.press('Enter');
+  assert.equal(await bridge.getAttribute('aria-pressed'), 'true');
+  assert.equal(await plane.inputValue(), 'witness');
+  assert.equal(await page.getByLabel('Section position').isDisabled(), true);
+  assert.notDeepEqual(await pixels(canvas), previous);
+  assert.equal(await dimension.innerText(), (await bridge.innerText()).split(' · ').at(-1));
+  const segment = marker.locator('.ev-span');
+  const start = await segment.boundingBox();
+  assert.ok(Math.hypot(start.width, start.height) > 5);
+  await wall.click();
+  assert.equal(await bridge.getAttribute('aria-pressed'), 'false');
+  assert.equal(await dimension.innerText(), (await wall.innerText()).split(' · ').at(-1));
+  await wall.click();
+  assert.equal(await marker.isVisible(), false);
+  assert.equal(await plane.inputValue(), 'x');
+  assert.deepEqual(await pixels(canvas), previous);
+  await bridge.click();
+  await button(page, 'Clip').click();
+  await button(page, 'Top').click();
+  assert.notDeepEqual(await segment.boundingBox(), start);
+  assert.ok(await dimension.isVisible());
+  await snap(page, 'Printability');
+  await button(page, 'Restore pose').click();
+  assert.equal(await marker.isVisible(), false);
+  assert.equal(await bridge.getAttribute('aria-pressed'), 'false');
+  assert.equal(await button(page, 'Clip').getAttribute('aria-pressed'), 'false');
+});
+
+test('a single angle witness yields to manual clipping and never leaks into another variant', async t => {
+  const page = await open(t, 'Printability', {viewport: {width: 375, height: 710}, hasTouch: true, isMobile: true});
+  const angle = page.getByRole('button', {name: /^Section · overhang · [\d.]+°$/}).first();
+  const marker = page.locator('article .ev-witness');
+  await button(page, 'Top').tap();
+  await angle.tap();
+  assert.match(await marker.innerText(), /°/);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
+  await snap(page, 'Printability-mobile');
+  await button(page, 'Clip').tap();
+  const plane = page.getByLabel('Clipping plane');
+  const details = angle.locator('..').locator('details');
+  await details.locator('summary').tap();
+  const point = await details.locator('.ev-field span:last-child').innerText();
+  const z = parseFloat(point.split(', ').at(-1));
+  const section = Number(await page.getByLabel('Section position').inputValue());
+  assert.ok(Math.abs(section - z) < 1e-6 * Math.max(1, Math.abs(z)));
+  await plane.selectOption('z');
+  assert.equal(await angle.getAttribute('aria-pressed'), 'false');
+  assert.equal(await marker.isVisible(), false);
+  assert.equal(await plane.inputValue(), 'z');
+  await angle.tap();
+  await page.getByLabel('Design variant').selectOption({label: 'Blank'});
+  assert.equal(await marker.isVisible(), false);
+  assert.equal(await plane.inputValue(), 'off');
+  assert.equal(await page.locator('.evidence').count(), 0);
+});
+
+test('a measured regional failure remains selectable despite incomplete coverage, but not when hidden', async t => {
+  const page = await open(t, 'Samples');
+  const section = button(page, 'Section · feature width · 0.2 mm');
+  await section.click();
+  assert.match(await page.locator('.evidence').innerText(), /triangle · solid 1: no samples/);
+  assert.equal(await page.locator('.ev-dimension').innerText(), '0.2 mm');
+  await page.getByLabel('Show line', {exact: true}).uncheck();
+  assert.equal(await page.locator('.ev-witness').isVisible(), false);
+  assert.equal(await button(page, 'Clip').getAttribute('aria-pressed'), 'false');
+  assert.match(await page.locator('.evidence').innerText(), /Not inspected/);
+  assert.doesNotMatch(await page.locator('.evidence').innerText(), /0\.2 mm/);
+  await button(page, 'Show all').click();
+  assert.equal(await section.getAttribute('aria-pressed'), 'false');
+});
+
+test('an interrupted graphics context never shows a stale measurement', async t => {
+  const page = await open(t, 'Printability');
+  const marker = page.locator('article .ev-witness');
+  await page.getByRole('button', {name: /^Section · bridge/}).first().click();
+  await marker.waitFor({state: 'visible'});
+  const canvas = page.locator('canvas');
+  const loss = await canvas.evaluateHandle(c => {
+    const gl = c.getContext('webgl2') || c.getContext('webgl');
+    return gl.getExtension('WEBGL_lose_context');
+  });
+  await loss.evaluate(ext => ext.loseContext());
+  await marker.waitFor({state: 'hidden'});
+  await page.getByRole('button', {name: /^Section · wall thickness/}).first().click();
+  assert.equal(await marker.isVisible(), false);
+  await loss.evaluate(ext => ext.restoreContext());
+  await marker.waitFor({state: 'visible'});
+  assert.match(await marker.innerText(), /1\.5 mm/);
+});
+
+test('diagnostic meshes and localized measurements are mutually exclusive', async t => {
+  const page = await open(t, 'Pocket');
+  const section = page.getByRole('button', {name: /^Section · wall thickness · /});
+  const removed = button(page, 'Show removed material').first();
+  await removed.click();
+  await section.click();
+  assert.equal(await removed.getAttribute('aria-pressed'), 'false');
+  assert.ok(await page.locator('.ev-witness').isVisible());
+  await removed.click();
+  assert.equal(await section.getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.locator('.ev-witness').isVisible(), false);
+  assert.equal(await button(page, 'Clip').getAttribute('aria-pressed'), 'false');
+});
