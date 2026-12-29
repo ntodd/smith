@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Share an offline model with `Smith.Review.export/2`. Move connected parts,
+  inspect named poses and design variants, replay checked interference and
+  include ray-traced stills in one HTML file. See the [review guide](guides/reviews.md).
+- Select assembly components in Kino and use touch and keyboard navigation
+  in both notebook and documentation previews.
+
 - Inspect a proposed cut with `Smith.Inspection.pocket/3`. Compare the actual
   removal to protected material and replay withdrawal against the remaining
   stock. Follow the new [organizer lesson](examples/organizer.livemd).

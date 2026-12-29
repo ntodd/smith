@@ -110,6 +110,25 @@ outside the checkout with fresh caches and installs both packages from archives;
 it does not use a path dependency. It checks native geometry, STEP exchange,
 serialized STL topology, 3MF contents, and Kino's optional dependency behavior.
 
+## Standalone reviews
+
+Node 22+ runs the review pose properties in `mix test`. They compare the same
+JavaScript shipped in the HTML file against fresh native assembly vertices.
+The optional browser check uses Playwright outside the project dependency tree:
+
+```sh
+export REVIEW_DIR="$(mktemp -d)"
+export NODE_PATH="$REVIEW_DIR/node_modules"
+npm install --prefix "$REVIEW_DIR" playwright@1.66.1
+"$NODE_PATH/.bin/playwright" install --only-shell chromium
+mix run scripts/viewport-fixtures.exs "$REVIEW_DIR"
+mix run scripts/review-fixtures.exs "$REVIEW_DIR"
+node --test scripts/viewport.test.cjs scripts/review.test.cjs
+```
+
+The test opens real `file://` URLs with networking disabled. Screenshots and
+HTML are in `REVIEW_DIR`. For a distributable example run `mix run examples/review.exs`.
+
 ## Interactive documentation previews
 
 `mix docs` evaluates marked examples and writes browser snapshots to the ignored

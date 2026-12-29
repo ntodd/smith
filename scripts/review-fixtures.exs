@@ -166,3 +166,43 @@ latch =
     inspections: %{outside: outside, between: between},
     path: Path.join(dir, "FixedEvidence.html")
   )
+
+{:ok, _} =
+  Smith.Review.export(slide,
+    path: Path.join(dir, "Studio.html"),
+    title: "Linear stage",
+    controls: [slide: [label: "Travel", step: 1]],
+    studio: [views: [:installed, :exploded], quality: :draft],
+    annotations: [[on: :carriage, at: {43, 24, 20}, text: "Mounting surface"]]
+  )
+
+cover = Assembly.new(:cover) |> Assembly.part(:cover, Smith.box(40, 20, 5))
+
+{:ok, _} =
+  Smith.Review.export(Smith.box(5, 10, 1),
+    path: Path.join(dir, "Variants.html"),
+    variants: [
+      {"Lid", {cover, scenes: [[name: "Identify", highlight: [:cover]]]}},
+      {"Assembly", stage},
+      {"Decimals", {slide, controls: [slide: [range: {-0.3, 0.3}, step: 0.1]]}}
+    ]
+  )
+
+triangle =
+  Smith.polygon([{2, 0, 0}, {4, 0, 0}, {3, :math.sqrt(3), 0}]) |> Smith.extrude({0, 0, 0.2})
+
+stripe = Smith.box(0.2, 8, 0.2)
+material = Smith.Material.new(:ink, color: "#336699")
+
+badge =
+  Smith.Part.new(:badge)
+  |> Smith.Part.region(:line, stripe, material: material)
+  |> Smith.Part.region(:triangle, triangle, material: material)
+
+{:ok, checks} =
+  Smith.Inspection.run(%{badge: badge},
+    checks: [{:feature_width, :badge, normal: {0, 0, 1}, minimum: 0.6, tolerance: 1.0e-6}]
+  )
+
+{:ok, _} =
+  Smith.Review.export(badge, path: Path.join(dir, "Samples.html"), inspections: %{width: checks})

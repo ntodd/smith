@@ -219,3 +219,70 @@ test('pocket, failed thickness checks and material differences remain inspectabl
   await toggle.click();
   assert.deepEqual(await pixels(canvas), before);
 });
+
+test('ray-traced stills are separate from the active pose', async t => {
+  const page = await open(t, 'Studio');
+  const canvas = page.locator('canvas');
+  const slider = page.getByRole('slider', {name: 'Travel'});
+  await slider.press('End');
+  const active = await pixels(canvas);
+  await button(page, 'Studio').click();
+  const still = page.getByRole('img', {name: /Installed/});
+  await still.evaluate(image => image.decode());
+  assert.equal(await still.evaluate(image => image.naturalWidth), 640);
+  assert.equal(await slider.isVisible(), false);
+  await button(page, 'Exploded').click();
+  await page.getByRole('img', {name: /Exploded/}).evaluate(image => image.decode());
+  await snap(page, 'Studio');
+  await button(page, 'Interactive').click();
+  assert.deepEqual(await pixels(canvas), active);
+  assert.equal(await slider.inputValue(), '21');
+});
+
+test('without WebGL, the file still shows the embedded PNG and no motion claims', async t => {
+  const page = await open(t, 'Motion', {}, ['--disable-webgl']);
+  const img = page.getByRole('img');
+  await img.evaluate(image => image.decode());
+  assert.ok(await img.evaluate(image => image.naturalWidth > 100));
+  assert.equal(await page.getByRole('slider').count(), 0);
+  assert.match(await page.locator('main').innerText(), /WebGL/);
+  await snap(page, 'Fallback');
+});
+
+test('a missing sample never conceals another region’s measured failure', async t => {
+  const page = await open(t, 'Samples');
+  const report = await page.locator('.evidence').innerText();
+  assert.match(report, /line · Failed/);
+  assert.match(report, /triangle · solid 1: no samples/);
+  assert.match(report, /0\.2 mm/);
+});
+
+test('a single-leaf variant can be selected and camera clipping tracks displaced geometry', async t => {
+  const page = await open(t, 'Variants');
+  const variant = page.getByLabel('Design variant');
+  await variant.selectOption({label: 'Lid'});
+  const canvas = page.locator('canvas');
+  const before = await pixels(canvas);
+  await button(page, 'Identify').click();
+  assert.equal(await button(page, 'Cover').getAttribute('aria-pressed'), 'true');
+  assert.notDeepEqual(await pixels(canvas), before);
+  await variant.selectOption({label: 'Assembly'});
+  await button(page, 'Clip').click();
+  await page.getByLabel('Clipping plane').selectOption('z');
+  const position = page.getByLabel('Section position');
+  assert.equal(Number(await position.getAttribute('max')), 20);
+  await button(page, 'Exploded').click();
+  assert.equal(Number(await position.getAttribute('max')), 46);
+  await position.press('End');
+  assert.equal(await position.inputValue(), '46');
+});
+
+test('fractional slider keys cross zero exactly and return to the inspected baseline', async t => {
+  const page = await open(t, 'Variants');
+  await page.getByLabel('Design variant').selectOption({label: 'Decimals'});
+  const slider = page.getByRole('slider', {name: 'Slide'});
+  for (const [key, value] of [['ArrowRight', '0.1'], ['ArrowLeft', '0'], ['ArrowLeft', '-0.1'], ['ArrowRight', '0']]) {
+    await slider.press(key);
+    assert.equal(await slider.inputValue(), value);
+  }
+});

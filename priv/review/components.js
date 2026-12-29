@@ -2,7 +2,7 @@ function mountComponents(rail, scene, changed) {
   const panel = section(rail, 'Components');
   const hidden = new Set(), ghost = new Set(), rows = new Map();
   let selected = new Set(), layout = 'installed';
-  const enabled = item => layout !== 'installed' || item.installed || item.kind === 'reference';
+  const enabled = item => layout !== 'installed' || item.enabled;
 
   const all = action('Show all', () => { reset(); changed(true); });
   panel.querySelector('h2').append(all);

@@ -19,9 +19,19 @@ defmodule Smith.Review.Evidence do
   def build(result, scene, inspections, mesh_opts)
       when is_map(inspections) and not is_struct(inspections) do
     # Keep excluded names so they cannot fall back to an identical installed part.
+    names =
+      case result do
+        %Assembly.Result{} ->
+          {:ok, members} = Assembly.members(result)
+          Map.new(members, &{&1.key, nil})
+
+        _ ->
+          %{}
+      end
+
     leaves =
-      Map.new(scene.items, fn item ->
-        {item.key, if(item.installed or item.kind == :reference, do: item.revision)}
+      Enum.reduce(scene.items, names, fn item, names ->
+        Map.put(names, item.key, if(item.enabled, do: item.revision))
       end)
 
     revisions = for {_, rev} <- leaves, rev, into: MapSet.new([result.revision]), do: rev
@@ -189,7 +199,9 @@ defmodule Smith.Review.Evidence do
   defp model(_, _, _), do: @mismatch
 
   defp matches?(name, revision, ctx) do
-    case Map.fetch(ctx.leaves, Assembly.path_key(name)) do
+    key = if is_struct(ctx.result, Assembly.Result), do: Assembly.path_key(name), else: name
+
+    case Map.fetch(ctx.leaves, key) do
       {:ok, member} -> member == revision
       :error -> revision in ctx.revisions
     end
@@ -220,6 +232,8 @@ defmodule Smith.Review.Evidence do
           :point_b,
           :topology,
           :excess_mm,
+          :region,
+          :measurement_status,
           :interference_mm3,
           :volume_tolerance,
           :source_revision
@@ -230,7 +244,8 @@ defmodule Smith.Review.Evidence do
       case c do
         %{sampling: stats} when is_map(stats) ->
           sampling = Map.take(stats, [:samples, :deflection_mm, :subdivisions, :excluded_samples])
-          {:ok, {Map.put(data, :sampling, sampling), []}}
+          errors = for error <- c.errors, do: Map.take(error, [:reason, :region, :solid_index])
+          {:ok, {Map.merge(data, %{sampling: sampling, errors: errors}), []}}
 
         _ ->
           {:ok, {data, []}}

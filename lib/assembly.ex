@@ -252,7 +252,8 @@ defmodule Smith.Assembly do
   `:kind` (`:part` or `:reference`), its world-space `:result`,
   `:options`, and effective `:installed`. A manufactured leaf is
   installed only if it and all its ancestor instances are installed;
-  references are never installed manufactured geometry.
+  references are never installed manufactured geometry. `:enabled` also
+  includes references whose ancestor instances are installed.
 
   Options include accumulated world display/exploded offsets and effective
   installed status. Print options are unchanged. This is the same leaf view
@@ -337,7 +338,8 @@ defmodule Smith.Assembly do
       if entry.kind == :assembly do
         leaves(entry.result, path, installed, display, exploded)
       else
-        installed = installed and entry.kind == :part
+        enabled = installed
+        installed = enabled and entry.kind == :part
 
         opts =
           entry.options
@@ -349,6 +351,7 @@ defmodule Smith.Assembly do
           Map.merge(entry, %{
             path: path,
             key: Enum.join(path, "/"),
+            enabled: enabled,
             installed: installed,
             options: opts
           })

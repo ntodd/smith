@@ -34,7 +34,10 @@ function mountMotion(rail, scene, values, changed) {
       function grid(index) {
         if (index <= 0) return min;
         const point = min + index * step;
-        if (point >= max) return max;
+        const roundoff = Number.EPSILON * (Math.abs(min) + Math.abs(index * step));
+        if (point >= max - roundoff) return max;
+        if (Math.abs(point - control.value) <= roundoff) return control.value;
+        if (Math.abs(point) <= roundoff) return 0;
         return Number(point.toPrecision(14));
       }
       function change(value) {

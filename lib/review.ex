@@ -8,11 +8,11 @@ defmodule Smith.Review do
   A mesh is a visual approximation, not a measurement or a clearance check.
   """
   alias Smith.Geometry
-  alias Smith.Review.{Evidence, HTML, Motion, Presets, Scene}
+  alias Smith.Review.{Evidence, HTML, Motion, Presets, Scene, Studio}
 
   @cameras [:isometric, :top, :bottom, :front, :back, :left, :right]
   @views [:installed, :display, :exploded | @cameras]
-  @presentation [:controls, :scenes, :annotations, :inspections]
+  @presentation [:controls, :scenes, :annotations, :inspections, :studio]
   @options [:path, :title, :views, :edges, :references, :tolerance, :angular_tolerance, :variants] ++
              @presentation
 
@@ -55,6 +55,11 @@ defmodule Smith.Review do
     Sampled results do not certify the gaps between samples. Reports can
     include extractable difference and interference meshes. Stale geometry
     or motion settings return `{:error, :revision_mismatch}`.
+  * `studio: [views: [:installed, :exploded], quality: :final]` adds selectable
+    ray-traced stills of the exported pose. Accepts `:width`, `:height`,
+    `:threads` and `:timeout` as in `Smith.Render.png/2`. Without `:studio`,
+    a small raster preview is embedded for browsers without WebGL. A requested
+    studio render never silently falls back to raster.
 
   Returns tagged errors for invalid controls, scenes, annotations, duplicate
   names, missing joint ranges, unknown members or joints, and limit violations.
@@ -83,7 +88,7 @@ defmodule Smith.Review do
 
       data = %{
         title: Keyword.get(opts, :title, scene.name),
-        views: Keyword.get(opts, :views, default_views(result)),
+        views: Keyword.get_lazy(opts, :views, fn -> default_views(designs) end),
         edges: Keyword.get(opts, :edges, false),
         variants: Enum.map(designs, &Map.delete(&1, :meshes)),
         meshes: meshes
@@ -96,15 +101,17 @@ defmodule Smith.Review do
     end
   end
 
-  defp default_views(%Smith.Assembly.Result{}),
-    do: [:installed, :exploded, :isometric, :top, :front, :right]
-
-  defp default_views(_), do: @cameras
+  defp default_views(designs) do
+    if Enum.any?(designs, & &1.assembly),
+      do: [:installed, :exploded, :isometric, :top, :front, :right],
+      else: @cameras
+  end
 
   defp design(result, opts) do
     with {:ok, scene} <- Scene.build(result, opts),
          {:ok, motion} <- Motion.build(result, Keyword.get(opts, :controls, []), scene.items),
-         scene = Map.merge(scene, motion),
+         {:ok, stills} <- Studio.build(result, scene, opts),
+         scene = Map.merge(scene, motion) |> Map.put(:stills, stills),
          {:ok, presets} <-
            Presets.build(result, scene, Keyword.take(opts, [:scenes, :annotations])),
          {:ok, evidence} <-
@@ -151,9 +158,9 @@ defmodule Smith.Review do
 
   defp variants(_, _), do: {:error, :invalid_options}
 
-  defp valid?(opts, views) do
+  defp valid?(opts, views) when length(views) in 1..length(@views)//1 do
     text?(opts[:path]) and text?(Keyword.get(opts, :title, "Model")) and
-      is_list(views) and views != [] and views == Enum.uniq(views) and
+      views == Enum.uniq(views) and
       Enum.all?(views, &(&1 in @views)) and
       Enum.all?([:edges, :references], &is_boolean(Keyword.get(opts, &1, false))) and
       Enum.all?([:tolerance, :angular_tolerance], fn key ->
@@ -161,6 +168,8 @@ defmodule Smith.Review do
         is_number(value) and value > 0
       end)
   end
+
+  defp valid?(_, _), do: false
 
   defp text?(s),
     do:

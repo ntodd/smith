@@ -11,7 +11,15 @@ defmodule Smith.Review.Scene do
     with :ok <- validate_instances(leaves),
          {:ok, meshes} <- meshes(leaves, Keyword.take(opts, [:tolerance, :angular_tolerance])) do
       items = Enum.with_index(leaves, &item/2)
-      {:ok, %{revision: result.revision, name: name, items: items, meshes: meshes}}
+
+      {:ok,
+       %{
+         revision: result.revision,
+         name: name,
+         items: items,
+         meshes: meshes,
+         assembly: is_struct(result, Assembly.Result)
+       }}
     end
   end
 
@@ -50,6 +58,7 @@ defmodule Smith.Review.Scene do
       kind: :part,
       pose: Frame.identity(),
       installed: true,
+      enabled: true,
       local: result,
       result: result,
       instance: {result, Frame.identity(), result},
@@ -69,6 +78,7 @@ defmodule Smith.Review.Scene do
       key: leaf.key,
       kind: leaf.kind,
       installed: leaf.installed,
+      enabled: leaf.enabled,
       mesh: leaf.local.revision,
       revision: leaf.result.revision,
       material: if(leaf[:material], do: leaf.material.id),
