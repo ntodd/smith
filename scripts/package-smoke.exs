@@ -33,6 +33,10 @@ tag = Smith.Sketch.slot(40,16) |> Smith.extrude(2) |> Smith.fuse(Smith.extrude(t
 IO.puts("Verified archive-installed font snapshots, measured text, previews and raised-letter export")
 
 false = Code.ensure_loaded?(Kino)
+{:ok, review} = Smith.Review.export(inlay, path: "output/Review.html")
+true = File.stat!(review.path).size == review.bytes
+true = review.revision == inlay.revision
+IO.puts("Verified archive-installed HTML review without Kino")
 true = Code.ensure_loaded?(Smith.Kino)
 try do
   Smith.Kino.render(Smith.box(1, 2, 3))

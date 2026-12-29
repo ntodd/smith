@@ -77,6 +77,8 @@ jobs:
           "$NODE_PATH/.bin/playwright" install --with-deps --only-shell chromium
           mix run scripts/viewport-fixtures.exs "$REVIEW_DIR"
           node --test scripts/viewport.test.cjs
+          mix run scripts/review-fixtures.exs "$REVIEW_DIR"
+          node --test scripts/review.test.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: smith-${{ matrix.os }}-${{ matrix.beam.elixir }}
