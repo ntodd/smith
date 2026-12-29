@@ -9,7 +9,7 @@ defmodule Smith.Inspection.Rules do
            Keyword.get(opts, :features, %{}),
          {:ok, pairs} <- Geometry.names(features),
          {:ok, bindings} <- Geometry.collect(pairs, &bind(&1, sources)) do
-      {:ok, %{profile: profile, features: Map.new(bindings)}}
+      {:ok, %{profile: profile, features: registries(bindings, Keyword.get(opts, :checks, []))}}
     else
       {:error, _} = error -> error
       _ -> {:error, :invalid_options}
@@ -24,20 +24,40 @@ defmodule Smith.Inspection.Rules do
 
   defp bind({name, definitions}, sources)
        when is_map(definitions) and not is_struct(definitions) do
-    with {:ok, _} <- Geometry.fetch(sources, name),
+    with {:ok, result} <- Geometry.fetch(sources, name),
          {:ok, _} <- Geometry.names(definitions),
-         do: {:ok, {name, definitions}}
+         do: {:ok, {name, result, definitions}}
   end
 
   defp bind(_, _), do: {:error, :invalid_options}
+
+  # Resolve only snapshots with scoped checks. Keep failures in the registry
+  # too, so they remain check errors and a later rule cannot rebind a selector.
+  defp registries([], _), do: %{}
+
+  defp registries(bindings, checks) do
+    requested =
+      for {kind, name, opts} <- checks,
+          kind in [:wall_thickness, :feature_width, :overhang],
+          is_atom(name) or is_binary(name),
+          Keyword.keyword?(opts) and scoped?(opts),
+          into: MapSet.new(),
+          do: to_string(name)
+
+    for {name, result, definitions} <- bindings, MapSet.member?(requested, name), into: %{} do
+      {name, Scope.resolve_features(result, definitions)}
+    end
+  end
+
+  defp scoped?(opts), do: Keyword.has_key?(opts, :only) or Keyword.has_key?(opts, :except)
 
   def measure(result, name, kind, opts, config) do
     if Keyword.keyword?(opts) do
       opts = defaults(opts, kind, config.profile)
 
       measured =
-        if Keyword.has_key?(opts, :only) or Keyword.has_key?(opts, :except) do
-          Scope.measure(result, kind, opts, Map.get(config.features, to_string(name), %{}))
+        if scoped?(opts) do
+          Scope.measure(result, kind, opts, Map.get(config.features, to_string(name), {:ok, %{}}))
         else
           Sampling.measure(result, kind, opts)
         end

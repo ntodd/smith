@@ -9,11 +9,11 @@ defmodule Smith.Inspection.Scope do
   @max_mask_solids 256
   @epsilon 1.0e-7
 
-  def measure(result, kind, opts, features) do
+  def measure(result, kind, opts, registry) do
     with {:ok, mode, names, limits} <- selection(opts),
-         {:ok, all} <- resolve_features(result, features),
+         {:ok, all} <- registry,
          {:ok, selected} <- Geometry.collect(names, &lookup(all, &1)),
-         {:ok, scope} <- plan(result, selected, kind, mode),
+         {:ok, scope} <- plan(result, selected, all, kind, mode),
          {:ok, measurement} <- Sampling.measure(result, kind, limits, scope) do
       {observed, measurement} = Map.pop!(measurement, :observed)
 
@@ -88,7 +88,7 @@ defmodule Smith.Inspection.Scope do
 
   # Resolve the registry, not just this rule's names: two different rules may
   # otherwise silently claim the same material.
-  defp resolve_features(result, features) do
+  def resolve_features(result, features) do
     with true <- is_map(features) and map_size(features) <= @max_features,
          true <- Enum.all?(Map.keys(features), &name?/1),
          {:ok, pairs} <- Geometry.names(features),
@@ -112,6 +112,8 @@ defmodule Smith.Inspection.Scope do
       false -> {:error, :invalid_options}
       error -> error
     end
+  rescue
+    ArithmeticError -> {:error, :numerical_failure}
   end
 
   defp resolve(result, {:at_revision, revision, definition}) do
@@ -261,26 +263,39 @@ defmodule Smith.Inspection.Scope do
 
   # Operations and regions identify real material, including a buried wall or
   # flush inlay. Overhangs, in contrast, exist only on the installed exterior.
-  defp plan(result, selected, kind, mode) do
-    {materials, masks} =
-      Enum.split_with(selected, &(kind != :overhang and &1.kind in [:added, :region]))
-
+  defp plan(result, selected, all, kind, mode) do
+    {materials, masks} = Enum.split_with(selected, &material?(&1, kind))
     {faces, volumes} = Enum.split_with(masks, &(&1.kind == :face))
     remapped = materials != [] or (kind == :feature_width and is_struct(result, Part.Result))
 
-    with {:ok, volumes} <- prepare_volumes(volumes, @max_mask_solids) do
+    # A shared boundary has zero volume but may still own a probe. Only
+    # neighboring masks can compete, and only a selected probe needs the test.
+    names = Enum.map(volumes, & &1.name)
+
+    neighbors =
+      for {name, f} <- all,
+          name not in names and f.kind != :face and not material?(f, kind),
+          Enum.any?(volumes, &(not separate?(f.bounds, &1.bounds))),
+          do: f
+
+    with {:ok, prepared} <- prepare_volumes(volumes ++ neighbors, @max_mask_solids) do
+      {volumes, neighbors} = Enum.split(prepared, length(volumes))
+
       {:ok,
        %{
          mode: mode,
          materials: materials,
          faces: faces,
          volumes: volumes,
+         neighbors: neighbors,
          remapped: remapped,
          remainder: mode == :except or masks != [],
          feature: nil
        }}
     end
   end
+
+  defp material?(f, kind), do: kind != :overhang and f.kind in [:added, :region]
 
   # Point containment is a per-solid query for every candidate probe.
   defp prepare_volumes([], _), do: {:ok, []}
@@ -357,16 +372,34 @@ defmodule Smith.Inspection.Scope do
 
   # Weld preserves order but may remove triangles. Do not guess face indices
   # if that happened: facet centroids need not lie on the exact curved face.
+  # OCCT GeomAbs_Plane in OCEx.mesh/3 face_types
+  @plane 0
   def tag(nil, _, _, triangles), do: {:ok, triangles}
-  def tag(%{faces: []}, _, _, triangles), do: {:ok, triangles}
+  def tag(%{faces: [], volumes: []}, _, _, triangles), do: {:ok, triangles}
   def tag(%{feature: name}, _, _, triangles) when not is_nil(name), do: {:ok, triangles}
 
   def tag(scope, shape, raw, triangles) do
+    if scope.faces == [] and Enum.all?(raw.face_types, &(&1 == @plane)) do
+      {:ok, triangles}
+    else
+      tag_faces(scope, shape, raw, triangles)
+    end
+  end
+
+  defp tag_faces(scope, shape, raw, triangles) do
     with {:ok, faces} <- OCEx.faces(shape),
          true <- length(faces) == length(raw.triangles_per_face),
-         true <- length(triangles) == length(raw.triangles),
-         {:ok, names} <- Geometry.collect(faces, &face_name(&1, scope.faces, scope.remapped)) do
-      {tagged, []} = Enum.zip_reduce(names, raw.triangles_per_face, {[], triangles}, &tag_face/3)
+         true <- length(faces) == length(raw.face_types),
+         true <- length(triangles) == length(raw.triangles) do
+      groups = [faces, raw.face_types, raw.triangles_per_face]
+
+      {tagged, []} =
+        Enum.zip_reduce(groups, {[], triangles}, fn [face, type, n], state ->
+          name = native(face_name(face, scope.faces, scope.remapped))
+          tags = if name, do: %{feature: name}, else: %{}
+          tag_face(surface(tags, face, type, scope.volumes), n, state)
+        end)
+
       {:ok, Enum.reverse(tagged)}
     else
       false -> {:error, :invalid_mesh}
@@ -376,10 +409,34 @@ defmodule Smith.Inspection.Scope do
 
   defp tag_face(_, 0, state), do: state
 
-  defp tag_face(name, n, {tagged, [triangle | rest]}) do
-    triangle = if name, do: Map.put(triangle, :feature, name), else: triangle
-    tag_face(name, n - 1, {[triangle | tagged], rest})
+  defp tag_face(tags, n, {tagged, [triangle | rest]}) do
+    tag_face(tags, n - 1, {[Map.merge(triangle, tags) | tagged], rest})
   end
+
+  defp surface(tags, _, @plane, _), do: tags
+  defp surface(tags, _, _, []), do: tags
+
+  defp surface(tags, face, _, volumes) do
+    bounds = native(OCEx.bounds(face))
+
+    if Enum.any?(volumes, &(not separate?(bounds, &1.bounds))) do
+      # OCEx.closest_points/2 needs a vertex. Reuse one template per face
+      # and project to this trimmed face, never to a nearby wall or mask.
+      case native(OCEx.vertices(face)) do
+        [v | _] -> Map.put(tags, :surface, {face, v, native(OCEx.point(v))})
+        [] -> throw({:scope_error, :invalid_mesh})
+      end
+    else
+      tags
+    end
+  end
+
+  defp surface_point(%{surface: {face, vertex, origin}}, point) do
+    probe = native(OCEx.translate(vertex, Smith.Plane.sub(point, origin)))
+    native(OCEx.closest_points(face, probe)).point_a
+  end
+
+  defp surface_point(_, point), do: point
 
   defp face_name(_, [], _), do: {:ok, nil}
 
@@ -415,9 +472,13 @@ defmodule Smith.Inspection.Scope do
   def route(%{feature: name, mode: mode}, _, _, _) when not is_nil(name),
     do: {mode == :only, name}
 
-  def route(%{mode: mode}, %{feature: name}, _, _), do: {mode == :only, name}
+  # A face can exclude a surface observation, never a span of material.
+  def route(%{mode: mode}, %{feature: name}, _, hit),
+    do: {mode == :only or not is_nil(hit), name}
 
-  def route(scope, _, start, finish) do
+  def route(scope, facet, origin, hit) do
+    start = surface_point(facet, origin)
+
     match =
       Enum.reduce(scope.volumes, nil, fn f, match ->
         cond do
@@ -428,8 +489,14 @@ defmodule Smith.Inspection.Scope do
       end)
 
     case match do
-      nil -> {scope.mode == :except, nil}
-      f -> {scope.mode == :only or crosses?(f, start, finish), f.name}
+      nil ->
+        {scope.mode == :except, nil}
+
+      f ->
+        if Enum.any?(scope.neighbors, &contains?(&1, start)),
+          do: throw({:scope_error, :ambiguous_selection})
+
+        {scope.mode == :only or crosses?(f, start, hit), f.name}
     end
   end
 
@@ -450,15 +517,21 @@ defmodule Smith.Inspection.Scope do
   # A rule can observe a span from either end. An exception on a volume can
   # waive it only if the *whole* chord lies inside, including across cavities.
   defp crosses?(_, _, nil), do: false
-  defp crosses?(%{kind: :bounds} = f, _, finish), do: not contains?(f, finish)
 
-  defp crosses?(f, start, finish) do
-    if contains?(f, finish) do
-      edge = native(OCEx.edge(start, finish))
-      outside = native(OCEx.cut(edge, f.mask))
-      native(OCEx.length(outside)) > 0
-    else
-      true
+  defp crosses?(f, start, {_, point, exit}) do
+    finish = surface_point(exit, point)
+
+    cond do
+      not contains?(f, finish) ->
+        true
+
+      f.kind == :bounds ->
+        false
+
+      true ->
+        edge = native(OCEx.edge(start, finish))
+        outside = native(OCEx.cut(edge, f.mask))
+        native(OCEx.length(outside)) > 0
     end
   end
 

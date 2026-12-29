@@ -165,6 +165,89 @@ defmodule Smith.InspectionScopeTest do
     end
   end
 
+  test "opposing face exceptions do not exempt the material between them" do
+    features = %{
+      top: {:face, Selector.facing(:z)},
+      bottom: {:face, Selector.facing({:z, :negative})}
+    }
+
+    report =
+      inspect_features(Smith.box(8, 6, 0.6), features, [
+        {:wall_thickness, :plate, only: [:top]},
+        {:wall_thickness, :plate, except: [:top, :bottom]},
+        {:feature_width, :plate, except: [:top, :bottom], normal: {1, 0, 0}, minimum: 0.8}
+      ])
+
+    assert [top, wall, width] = report.checks
+    assert top.feature == "top"
+    assert_in_delta elem(top.point_a, 2), 0.6, 1.0e-7
+
+    for check <- [wall, width] do
+      assert check.status == :failed
+      assert check.crosses_feature in ["top", "bottom"]
+      assert_in_delta check.measured, 0.6, 1.0e-7
+    end
+  end
+
+  test "a solid mask includes the actual bore ceiling, not the chords inside the void" do
+    plate = Smith.box(10, 10, 2)
+    bore = Smith.cylinder(2, 4, at: {5, 5, -1})
+    {:ok, result} = plate |> Smith.cut(bore) |> Smith.evaluate()
+
+    opts = [
+      build_direction: {1, 0, 0},
+      reference_point: {0, 0, 0},
+      contact_tolerance: 1.0e-6,
+      maximum: 45
+    ]
+
+    report =
+      inspect_features(result, %{all: {:solid, result}}, [
+        {:overhang, :plate, opts},
+        {:overhang, :plate, [only: [:all]] ++ opts},
+        {:overhang, :plate, [except: [:all]] ++ opts}
+      ])
+
+    assert [whole, scoped, rest] = report.checks
+    assert whole.status == :failed
+    assert scoped.status == :failed
+    assert scoped.sampling.samples == whole.sampling.samples
+    assert_in_delta scoped.measured, whole.measured, 1.0e-7
+    assert %{status: :error, reason: :no_samples} = rest
+
+    # A nearby boundary must not become coincident by widening the tolerance.
+    inset = Smith.cut(plate, Smith.cylinder(2.001, 4, at: {5, 5, -1}))
+
+    assert [%{status: :passed}] =
+             inspect_features(result, %{inset: {:solid, inset}}, [
+               {:overhang, :plate, [only: [:inset]] ++ opts}
+             ]).checks
+  end
+
+  test "complementary rules share a face binding for the duration of one inspection" do
+    calls = :atomics.new(1, [])
+
+    selector =
+      Selector.parallel(:z)
+      |> Selector.where(fn %{normal: {_, _, z}} ->
+        if :atomics.add_get(calls, 1, 1) <= 2, do: z < 0, else: z > 0
+      end)
+
+    plate = Smith.box(8, 6, 2)
+    features = %{mark: {:face, selector}}
+
+    checks = [
+      {:overhang, :plate, except: [:mark], build_direction: @z},
+      {:overhang, :plate, only: [:mark], build_direction: @z}
+    ]
+
+    assert [%{status: :passed}, %{status: :failed}] =
+             inspect_features(plate, features, checks).checks
+
+    assert [%{status: :failed}, %{status: :passed}] =
+             inspect_features(plate, features, checks).checks
+  end
+
   test "a face query uses the actual curved face, not its box or tessellation distance" do
     check = only(Smith.cylinder(3, 0.3), %{rim: {:face, Selector.type(:cylinder)}}, [:rim])
     assert check.status == :passed
@@ -231,6 +314,25 @@ defmodule Smith.InspectionScopeTest do
       ])
 
     assert Enum.all?(report.checks, &(&1.status == :error and &1.reason == :overlapping_features))
+  end
+
+  test "a probe on a shared mask boundary is ambiguous even in separate rules" do
+    features = %{
+      left: {:bounds, {{0, 0, 0}, {3, 6, 2}}},
+      right: {:bounds, {{3, 0, 0}, {9, 6, 2}}}
+    }
+
+    report =
+      inspect_features(Smith.box(9, 6, 2), features, [
+        {:wall_thickness, :plate, only: [:left]},
+        {:wall_thickness, :plate, only: [:right]},
+        {:wall_thickness, :plate, only: [:left, :right]},
+        {:wall_thickness, :plate, except: [:left]}
+      ])
+
+    for check <- report.checks do
+      assert %{status: :error, reason: :ambiguous_selection} = check
+    end
   end
 
   test "a stale, missing, conflicting or unresolved assignment cannot pass" do

@@ -321,8 +321,8 @@ defmodule Smith.Inspection.Sampling do
         {keep, feature} = Scope.route(scope, facet, origin, nil)
         if keep or not is_nil(feature), do: %{acc | missing: true}, else: acc
 
-      {distance, point, exit} ->
-        {keep, _} = route = Scope.route(scope, facet, origin, point)
+      {distance, point, exit} = hit ->
+        {keep, _} = route = Scope.route(scope, facet, origin, hit)
         # Project both normals into the same plane for feature widths.
         opposite = inward(exit.normal, axis)
         span = %{measured: distance, point_a: origin, point_b: point}
