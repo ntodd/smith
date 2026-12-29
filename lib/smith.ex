@@ -1501,6 +1501,8 @@ defmodule Smith do
   solids and run mesh checks, even when only STEP is requested.
 
   A `Smith.Part.Result` preserves its regions in a single 3MF.
+  A `Smith.Print` exports STL and 3MF with sacrificial supports.
+  Export its finished result separately for STEP; see `Smith.Print.export/3`.
   For an individual result, options and returned record fields are documented
   in `Smith.Export.write/3`. For an assembly, see the
   [assembly export options](assemblies.html#evaluation-and-export). Assembly
@@ -1516,13 +1518,16 @@ defmodule Smith do
   """
   @doc group: "Evaluation and export"
   @spec export(
-          Result.t() | Smith.Part.Result.t() | Smith.Assembly.Result.t(),
+          Result.t() | Smith.Part.Result.t() | Smith.Assembly.Result.t() | Smith.Print.t(),
           String.t(),
           keyword()
         ) ::
           {:ok, map()} | {:error, term()}
   def export(%{__struct__: Smith.Assembly.Result} = result, root, opts),
     do: Smith.Assembly.Export.write(result, root, opts)
+
+  def export(%{__struct__: Smith.Print} = print, root, opts),
+    do: Smith.Print.export(print, root, opts)
 
   def export(result, root, opts), do: Smith.Export.write(result, root, opts)
 
