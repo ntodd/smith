@@ -8,11 +8,11 @@ defmodule Smith.Review do
   A mesh is a visual approximation, not a measurement or a clearance check.
   """
   alias Smith.Geometry
-  alias Smith.Review.{HTML, Motion, Presets, Scene}
+  alias Smith.Review.{Evidence, HTML, Motion, Presets, Scene}
 
   @cameras [:isometric, :top, :bottom, :front, :back, :left, :right]
   @views [:installed, :display, :exploded | @cameras]
-  @presentation [:controls, :scenes, :annotations]
+  @presentation [:controls, :scenes, :annotations, :inspections]
   @options [:path, :title, :views, :edges, :references, :tolerance, :angular_tolerance, :variants] ++
              @presentation
 
@@ -48,6 +48,13 @@ defmodule Smith.Review do
     A variant can instead be `{model, presentation_options}`. Controls,
     scenes and annotations belong only to their own design. Names are unique.
     A bad variant fails the entire export.
+  * `inspections: %{stroke: report}` includes precomputed `Smith.Inspection`
+    travel, run, pocket and comparison reports for this design. Joint events
+    within an exported slider's range restore the inspected coordinates.
+    Only the original installed configuration can show applicable evidence.
+    Sampled results do not certify the gaps between samples. Reports can
+    include extractable difference and interference meshes. Stale geometry
+    or motion settings return `{:error, :revision_mismatch}`.
 
   Returns tagged errors for invalid controls, scenes, annotations, duplicate
   names, missing joint ranges, unknown members or joints, and limit violations.
@@ -99,8 +106,19 @@ defmodule Smith.Review do
          {:ok, motion} <- Motion.build(result, Keyword.get(opts, :controls, []), scene.items),
          scene = Map.merge(scene, motion),
          {:ok, presets} <-
-           Presets.build(result, scene, Keyword.take(opts, [:scenes, :annotations])) do
-      {:ok, Map.merge(scene, presets)}
+           Presets.build(result, scene, Keyword.take(opts, [:scenes, :annotations])),
+         {:ok, evidence} <-
+           Evidence.build(
+             result,
+             scene,
+             Keyword.get(opts, :inspections, %{}),
+             Keyword.take(opts, [:tolerance, :angular_tolerance])
+           ) do
+      meshes = Map.merge(scene.meshes, evidence.meshes)
+
+      {:ok,
+       Map.merge(scene, presets)
+       |> Map.merge(%{meshes: meshes, inspections: evidence.inspections})}
     end
   end
 

@@ -2,8 +2,8 @@ defmodule Smith.Review.HTML do
   @moduledoc false
   alias Smith.Geometry
 
-  @scripts ~w(kino/toolbar.js kino/viewport.js review/components.js review/motion.js review/presentation.js review/viewer.js review/boot.js)
-  @styles ~w(review/viewer.css review/components.css review/presentation.css)
+  @scripts ~w(kino/toolbar.js kino/viewport.js review/components.js review/motion.js review/presentation.js review/evidence.js review/viewer.js review/boot.js)
+  @styles ~w(review/viewer.css review/components.css review/presentation.css review/evidence.css)
 
   def write(data, path) do
     with {:ok, scripts} <- assets(@scripts),

@@ -1,6 +1,31 @@
 [dir] = System.argv()
 File.mkdir_p!(dir)
 
+stock = Smith.box(18, 18, 10)
+tool = Smith.box(4, 4, 3, at: {7, 7, 3})
+
+{:ok, pocket} =
+  Smith.Inspection.pocket(stock, tool,
+    clearance: 0.5,
+    minimum_floor: 3,
+    method: :sampled,
+    resolution: 2
+  )
+
+{:ok, diff} = Smith.Inspection.compare(stock, pocket.result)
+
+{:ok, walls} =
+  Smith.Inspection.run(%{insert: pocket.result},
+    checks: [{:wall_thickness, :insert, minimum: 3, tolerance: 0}]
+  )
+
+{:ok, _} =
+  Smith.Review.export(pocket.result,
+    path: Path.join(dir, "Pocket.html"),
+    title: "Pocket depth",
+    inspections: %{depth: pocket, thickness: walls, change: diff}
+  )
+
 {:ok, _} =
   Smith.Review.export(Smith.box(32, 16, 4) |> Smith.hole(on: :top, diameter: 6, through: :all),
     path: Path.join(dir, "Plate.html"),
@@ -82,4 +107,62 @@ pivot =
   Smith.Review.export(pivot,
     controls: [pivot: [step: 3]],
     path: Path.join(dir, "Locked.html")
+  )
+
+latch =
+  Assembly.new(:latch)
+  |> Assembly.part(:base, Smith.box(1, 1, 1, at: {5, 0, 0}))
+  |> Assembly.part(:rod, Smith.box(1, 1, 1), exploded_offset: {0, 2, 0})
+  |> Assembly.part(:stop, Smith.box(1, 1, 1, at: {0, 0, 4}))
+  |> Assembly.joint(:rail, on: :base)
+  |> Assembly.joint(:pin, on: :rod)
+  |> Assembly.connect(:pin,
+    to: :rail,
+    kind: :cylindrical,
+    offset: 2,
+    limits: [offset: {0, 8}, angle: {-90, 90}]
+  )
+
+{:ok, report} =
+  Smith.Inspection.travel(latch,
+    joint: :pin,
+    offset: {7, 1},
+    against: [:stop],
+    resolution: 1,
+    tolerance: 0,
+    method: :sampled
+  )
+
+{:ok, _} =
+  Smith.Review.export(latch,
+    title: "Pin stop",
+    controls: [pin: [step: 3]],
+    views: [:installed, :exploded, :front],
+    inspections: %{stroke: report},
+    path: Path.join(dir, "Evidence.html")
+  )
+
+{:ok, outside} =
+  Smith.Inspection.travel(latch,
+    joint: :pin,
+    offset: {7, 3},
+    against: [:base],
+    resolution: 1,
+    tolerance: 0
+  )
+
+{:ok, between} =
+  Smith.Inspection.travel(latch,
+    joint: :pin,
+    offset: {7, 1},
+    against: [:base],
+    resolution: 2,
+    tolerance: 0,
+    method: :sampled
+  )
+
+{:ok, _} =
+  Smith.Review.export(latch,
+    inspections: %{outside: outside, between: between},
+    path: Path.join(dir, "FixedEvidence.html")
   )

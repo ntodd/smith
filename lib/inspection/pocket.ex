@@ -37,6 +37,7 @@ defmodule Smith.Inspection.Pocket do
          result: result,
          envelope: envelope,
          removed: removed,
+         removed_revision: removed.revision,
          direction: cut.direction,
          distance: cut.distance,
          removed_volume_mm3: cut.removed_volume_mm3,

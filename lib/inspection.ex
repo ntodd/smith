@@ -219,7 +219,7 @@ defmodule Smith.Inspection do
   `minimum:` specifies the required travel gap, independently of its design.
 
   `{:ok, report}` includes snapshots `result`, `envelope` and `removed`,
-  `removed_volume_mm3`, `minimum_floor`, `minimum_wall` and `protected`
+  `removed_revision`, `removed_volume_mm3`, `minimum_floor`, `minimum_wall` and `protected`
   (removed volume by name in mm³). A missing boundary has distance `nil`.
   `distance` and `direction` describe the common pull. `travel` contains
   a check against the remaining stock for each reference, keyed by string
@@ -300,8 +300,9 @@ defmodule Smith.Inspection do
   @doc """
   Computes added and removed solid material between two stages.
 
-  Returns `added` and `removed` as evaluated results, their volumes in mm³,
-  and both source revisions. Empty differences are valid results with zero
+  Returns `added` and `removed` as evaluated results, `added_revision`,
+  `removed_revision`, both source revisions and both volumes in mm³.
+  Empty differences are valid results with zero
   volume. Both stages must contain solids. Boolean comparison can be expensive
   for coincident spline surfaces; this performs actual geometry operations,
   not a bounding-box or mesh comparison.
@@ -322,6 +323,8 @@ defmodule Smith.Inspection do
        %{
          added: added_result,
          removed: removed_result,
+         added_revision: added_result.revision,
+         removed_revision: removed_result.revision,
          added_mm3: av,
          removed_mm3: rv,
          before_revision: a.revision,
