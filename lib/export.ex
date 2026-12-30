@@ -18,7 +18,7 @@ defmodule Smith.Export do
   Assembly exports go through `Smith.export/3`. This module's writers
   accept individual `Smith.Result` and `Smith.Part.Result` values.
   """
-  alias Smith.{Mesh, Result, Part, Geometry}
+  alias Smith.{Mesh, Result, Part, Geometry, PrintPlacement}
   @type source :: Result.t() | Part.Result.t()
 
   @doc """
@@ -45,6 +45,7 @@ defmodule Smith.Export do
   | `:angular_tolerance` | `0.5` | Print mesh angular deflection in radians |
   | `:step_tolerance` | `1.0e-6` | Relative STEP volume error threshold; greater than zero and at most `1.0e-5` |
   | `:print_rotation` | `nil` | `{axis, degrees}` about world zero |
+  | `:build_direction` | None | Model-space bed normal to align with +Z instead of `:print_rotation` |
   | `:print_offset` | `{0, 0, 0}` | World translation after print rotation |
   | `:on_bed` | `false` | Centers rotated bounds in XY and puts minimum Z at zero |
   | `:display_orientation` | `:print` | `:print` or `:installed` orientation for the preview mesh |
@@ -140,7 +141,8 @@ defmodule Smith.Export do
          {:ok, brep} <- OCEx.to_brep(result.shape),
          :ok <- validate(result, brep),
          {:ok, metadata} <- metadata(Keyword.get(opts, :metadata, %{})),
-         {:ok, printable, placement} <- place(result.shape, opts),
+         {:ok, printable, placement} <-
+           PrintPlacement.resolve(result.shape, PrintPlacement.options(opts)),
          {:ok, print} <-
            mesh(
              printable,
@@ -217,8 +219,7 @@ defmodule Smith.Export do
                Keyword.get(opts, :angular_tolerance, 0.5),
                :region
              ),
-           {:ok, rotated} <- rotate(shape, placement.rotation),
-           {:ok, placed} <- OCEx.translate(rotated, placement.offset),
+           {:ok, placed} <- PrintPlacement.place(shape, placement),
            {:ok, display} <- display_mesh(shape, placed, opts) do
         {:ok,
          %{
@@ -460,28 +461,6 @@ defmodule Smith.Export do
 
   defp unique?(values), do: length(values) == length(Enum.uniq(values))
 
-  defp place(shape, opts) do
-    with {:ok, rotated} <- rotate(shape, opts[:print_rotation]),
-         {:ok, offset} <- print_offset(rotated, opts),
-         {:ok, printable} <- OCEx.translate(rotated, offset) do
-      {:ok, printable,
-       %{
-         rotation: opts[:print_rotation],
-         offset: offset,
-         on_bed: Keyword.get(opts, :on_bed, false)
-       }}
-    end
-  end
-
-  defp print_offset(shape, opts) do
-    if opts[:on_bed] do
-      with {:ok, {{lx, ly, lz}, {hx, hy, _}}} <- OCEx.bounds(shape),
-           do: {:ok, {-(lx + hx) / 2, -(ly + hy) / 2, -lz}}
-    else
-      {:ok, Keyword.get(opts, :print_offset, {0, 0, 0})}
-    end
-  end
-
   defp check_bed(print, opts) do
     if opts[:on_bed] do
       # Curved mesh extrema can differ from exact CAD bounds by the linear deflection.
@@ -548,6 +527,7 @@ defmodule Smith.Export do
       :angular_tolerance,
       :step_tolerance,
       :on_bed,
+      :build_direction,
       :print_rotation,
       :print_offset,
       :display_offset,
@@ -571,9 +551,6 @@ defmodule Smith.Export do
   end
 
   defp options(_), do: {:error, :invalid_options}
-  defp rotate(shape, nil), do: {:ok, shape}
-  defp rotate(shape, {axis, degrees}), do: OCEx.rotate(shape, {0, 0, 0}, axis, degrees)
-  defp rotate(_, _), do: {:error, :invalid_options}
   defp ensure(true, _), do: :ok
   defp ensure(false, reason), do: {:error, reason}
 
