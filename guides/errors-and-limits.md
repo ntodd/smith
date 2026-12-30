@@ -64,7 +64,7 @@ A BREP revision identifies that serialized geometry. It is not a semantic design
 
 OCEx performs CPU-bound work on dirty schedulers, with a mutex serializing native operations. Other ordinary BEAM processes remain schedulable, but submitting more geometry tasks does not create parallel kernel throughput. Evaluation is synchronous. Timing out or killing the caller cannot interrupt an already running native operation.
 
-C++ exceptions are caught and translated. A native memory fault can still terminate the VM. Run experimental or untrusted modeling workloads in a separate OS process when isolation is required. Geometry operations in the NIF do not support hot upgrade or hard cancellation.
+C++ exceptions are caught and translated. A native memory fault can still terminate the VM. Run experimental or untrusted modeling workloads in a separate OS process when isolation is required. That includes STEP files from sources you don't trust: `Smith.from_step/1` parses them inside the VM. Geometry operations in the NIF do not support hot upgrade or hard cancellation.
 
 The optional [studio renderer](inspection.html#studio-previews) uses a separate
 CPU process. The native rendering job stops on timeout or caller exit. This
@@ -101,6 +101,8 @@ rendering when the notebook needs to recover from an error.
 - [Coordinated motion](motion.md) checks a declared sequence of joint movements, in proportion within each phase. It does not plan the sequence, close linkages, drive one joint from another or simulate forces.
 - Sweeps require an open path and a single-boundary planar profile placed perpendicular to its starting tangent. There is no automatic profile placement, multisection sweep, or guide spine. Sharp corners and self-intersections may fail.
 - Shelling requires a single solid and at least one selected face opening. Signed thickness builds inward or outward. Sealed cavities are not supported by shelling.
+- `Smith.from_step/1` reads geometry only. An assembly arrives as one combined shape, without product names, the assembly tree, colors or materials. Split it with `Smith.solids/1`. STL, 3MF and OBJ files cannot be imported. See [importing](exporting.md#import-a-step-file).
+- Cuts and fuses expect that the solids inside one shape do not overlap. On a `Smith.compound/1` or an imported assembly with overlapping solids, the result can be wrong without an error. Fuse the solids first, or cut each one.
 - Mirror reflects about an explicit plane. Split keeps either or both solid sides of a plane; section returns filled planar faces, including holes. Neither operation performs projection.
 - Draft supports planar, cylindrical, and conical selected faces; tangent-connected faces may also change. Collapsing faces and topology transitions are not generally supported.
 - Offset follows surface normals in 3D, not a sketch outline within its plane. Thickening accepts faces and open shells. Compound members are processed independently, without fusion. Self-intersection repair is not enabled, and validity checks do not prove every self-intersection absent. See [forming and cutting](forming.md).

@@ -226,6 +226,78 @@ IO.puts("#{file.path}: #{file.bytes} bytes")
 
 The record also has the `revision` of the geometry, as a bundle's does. This overwrites the given file, requires the parent directory to exist, and does not perform bundle verification or update `current.json`. Raw STL uses OCEx defaults of 0.1 mm / 0.5 rad.
 
+## Import a STEP file
+
+Start a recipe from a part that was drawn elsewhere with `Smith.from_step/1`. It
+takes the same operations as a recipe you wrote yourself:
+
+```elixir
+imported = Smith.from_step("block.step")
+drilled = imported |> Smith.cut(Smith.cylinder(3, 20, at: {10, 5, -1}))
+```
+
+<div class="smith-doc-preview" data-preview="exporting-import" data-model="drilled" data-label="Imported block with a new hole">
+<p>Interactive preview available in HexDocs.</p>
+</div>
+
+The file is read each time the recipe is evaluated, and a relative path starts at
+the directory you evaluate it from. Save a new version of the file and evaluate again
+to use it. A recipe that places the import several times reads it for each one. For a
+large file, evaluate the import once and place `Smith.from_result(result)` instead.
+
+- **Units.** Sizes are converted to millimeters from the unit in the file. A part drawn
+  1 inch wide is 25.4 mm wide in Smith. If a part is the wrong size, the file declares
+  the wrong unit. Check a known dimension with `Smith.Measure.extent/2`.
+- **Assemblies.** A file with several solids or an assembly arrives as one combined
+  shape, with every instance in place. Product names, the assembly tree, colors and
+  materials are dropped. See [below](#take-an-imported-assembly-apart) for its parts.
+- **Failures.** A missing, truncated or non-STEP file gives a `Smith.Error` with
+  `operation: :from_step` and `reason: :io_error`. A file that can be read but holds no
+  valid geometry gives `:invalid_shape`.
+- **Untrusted files.** The file is parsed inside the Erlang VM, and one that crashes the
+  parser takes the VM down with it. Read files you don't trust in a separate OS process.
+
+STL, 3MF and OBJ files hold triangles rather than CAD surfaces and cannot be imported.
+
+### Take an imported assembly apart
+
+One shape is enough when the assembly is a fixed object, such as a motor that you
+make room for. To name its parts, move them or change one of them, split the evaluated
+import with `Smith.solids/1`:
+
+```elixir
+{:ok, kit} =
+  Smith.compound([Smith.box(20, 10, 4), Smith.box(2, 2, 12, at: {30, 4, 0})])
+  |> Smith.evaluate()
+
+{:ok, _} = Smith.export(kit, "kit.step")
+
+{:ok, imported_kit} = Smith.from_step("kit.step") |> Smith.evaluate()
+{:ok, [plate, pin]} = Smith.solids(imported_kit)
+
+drilled_plate =
+  Smith.from_result(plate) |> Smith.hole(on: :top, diameter: 2.4, through: :all)
+
+parts =
+  Smith.Assembly.new(:kit)
+  |> Smith.Assembly.part(:plate, drilled_plate)
+  |> Smith.Assembly.part(:pin, Smith.from_result(pin))
+```
+
+<div class="smith-doc-preview" data-preview="exporting-import-parts" data-model="parts" data-label="Imported kit with named parts">
+<p>Interactive preview available in HexDocs.</p>
+</div>
+
+The solids have no names and their order can change with the file, so check a size or
+position before you rely on it.
+
+> #### Overlapping parts {: .warning}
+>
+> Parts of a vendor assembly often overlap a little, as in a press fit or a screw in
+> its thread. Do not cut or fuse the combined shape then. The result can be wrong
+> without an error, for example a hole that is not there. Split it first, and cut
+> each solid or fuse them one by one.
+
 ## Two-dimensional views
 
 Use `Smith.Drawing.new/2` followed by `Smith.Drawing.write/3` for SVG or DXF.

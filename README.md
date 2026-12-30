@@ -259,7 +259,7 @@ alongside printable geometry.
 - [Coordinated motion](guides/motion.md): declared joint sequences, collisions, and contact between parts.
 - [Executable requirements](guides/requirements.md): gaps, travel, stops, and retention as ExUnit tests.
 - [Tolerances and print variation](guides/tolerances.md): worst-case fits and measured printer spread.
-- [Exporting](guides/exporting.md): formats, mesh settings, verification, and output manifests.
+- [Exporting](guides/exporting.md): formats, mesh settings, verification, output manifests, and STEP import.
 - [Livebook](guides/livebook.md): visible build stages and downloadable images.
 - [Errors and limits](guides/errors-and-limits.md): evaluation failures, native execution, and supported scope.
 

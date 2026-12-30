@@ -96,7 +96,7 @@ recipe rewrites are needed.
 Repeated, self-contained subrecipes are automatically evaluated once within an
 evaluation, including parts that differ only by translation, rotation or mirror.
 Native reuse is bounded and ends when evaluation returns or raises. Recipes containing
-callbacks, sketches or retained snapshots are not memoized; nested evaluations have their
+callbacks, sketches, STEP imports or retained snapshots are not memoized; nested evaluations have their
 own scope. `Smith.from_result/1` remains useful for explicitly retaining geometry
 across separate evaluations, with revision checks intact.
 
@@ -227,5 +227,8 @@ produces a new snapshot; it does not change the old one. Keep the Elixir recipe
 for editing. The evaluated `revision` is a SHA-256 hash of serialized BREP, used
 to identify exports and detect stale results. The hash can differ across kernel
 versions or platforms.
+
+To start from a part that was drawn elsewhere, read its STEP file with
+`Smith.from_step/1`. See [importing](exporting.md#import-a-step-file).
 
 For measured filters, sorting, topology metadata, mirrored parts, blind holes, and recessed fasteners, see [mechanical parts](mechanical-parts.md).

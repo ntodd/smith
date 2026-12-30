@@ -504,6 +504,9 @@ defmodule Smith do
   including where members overlap. An empty list evaluates to an empty
   compound. Use `fuse/2` to unite material, or `Smith.Assembly` to name
   parts and export them separately.
+
+  Do not cut or fuse a compound whose solids overlap. The result can be wrong
+  without an error. Fuse the members first, or cut each one.
   """
   @doc group: "Modeling"
   @spec compound([Model.t()]) :: Model.t()
@@ -982,6 +985,31 @@ defmodule Smith do
     do: shape |> Smith.Selector.inspect(:faces, selector) |> Options.label(:inspect_faces)
 
   @doc """
+  Splits an evaluated result into one result per solid.
+
+  Use this to take an imported assembly or a `compound/1` apart. Pass each
+  solid to `from_result/1` to model with it, or to give it a name in a
+  `Smith.Assembly`. Every solid stays where it was and has its own revision.
+
+  Solids come in the native order of the shape. That order can change when the
+  shape does, so tell them apart by position or size. A result without solids,
+  such as a face, returns an empty list.
+
+      iex> kit = Smith.compound([Smith.box(20, 10, 4), Smith.box(2, 2, 12, at: {30, 0, 0})])
+      iex> {:ok, result} = Smith.evaluate(kit)
+      iex> {:ok, [plate, pin]} = Smith.solids(result)
+      iex> drilled = Smith.from_result(plate) |> Smith.hole(on: :top, diameter: 3, through: :all)
+      iex> {:ok, _} = Smith.evaluate(drilled)
+      iex> OCEx.bounds(pin.shape)
+      {:ok, {{30.0, 0.0, 0.0}, {32.0, 2.0, 12.0}}}
+  """
+  @doc group: "Topology"
+  @spec solids(Result.t()) :: {:ok, [Result.t()]} | {:error, atom()}
+  def solids(%Result{shape: shape}) do
+    with {:ok, solids} <- OCEx.solids(shape), do: Geometry.collect(solids, &Geometry.snapshot/1)
+  end
+
+  @doc """
   Appends a world-coordinate translation in millimeters.
 
   The source recipe remains unchanged. Transformation order matters:
@@ -1280,6 +1308,57 @@ defmodule Smith do
   @spec from_result(Result.t()) :: Model.t()
   def from_result(%Result{} = result), do: new(:from_result, [result])
 
+  @doc """
+  Starts a recipe from the geometry in a STEP file.
+
+  Use this to cut, measure or place a part that was drawn elsewhere, such as a
+  vendor's model. The recipe takes the same operations as `box/4`, and works as
+  a tool, a part region or an assembly member.
+
+  The file is read during evaluation, and a relative path is resolved then, from
+  the current directory. Every evaluation reads the file again, once for each
+  place the recipe is used, so an edited file is always picked up. To place a
+  large file many times, evaluate it once and use `from_result/1`.
+
+  Sizes are converted to millimeters from the unit in the file: a part drawn
+  1 inch wide is 25.4 mm wide here. The position in the file is kept.
+
+  A file with several solids or an assembly arrives as one combined shape, with
+  each instance in place. Product names, the assembly tree, colors and materials
+  are not read. Take the evaluated shape apart with `solids/1` to work on its parts.
+  Do that before you cut or fuse an assembly whose parts overlap, such as a press
+  fit or a screw in its thread. On the combined shape the result can be wrong
+  without an error.
+
+  A file that is missing, truncated or not STEP returns
+  `%Smith.Error{operation: :from_step, reason: :io_error}`. One that can be read
+  but has no valid geometry returns `:invalid_shape`, and a path that is empty or
+  not a string `:invalid_argument`.
+
+  > #### Untrusted files {: .warning}
+  >
+  > OCCT parses the file inside the Erlang VM, so a file that crashes the parser
+  > takes the VM down with it. Read files you don't trust in a separate OS
+  > process. See [native execution](errors-and-limits.html#native-execution).
+
+      iex> path = Path.join(System.tmp_dir!(), "smith-doc-\#{System.pid()}.step")
+      iex> {:ok, block} = Smith.box(20, 10, 4) |> Smith.evaluate()
+      iex> {:ok, _} = Smith.export(block, path)
+      iex> drill = Smith.cylinder(3, 20, at: {10, 5, -1})
+      iex> {:ok, result} = Smith.from_step(path) |> Smith.cut(drill) |> Smith.evaluate()
+      iex> File.rm!(path)
+      iex> {:ok, volume} = OCEx.volume(result.shape)
+      iex> abs(volume - (800 - 36 * :math.pi())) < 1.0e-6
+      true
+
+  <div class="smith-doc-preview" data-preview="api-from-step" data-model="result" data-label="Imported block with a new hole">
+  <p>Interactive preview available in HexDocs.</p>
+  </div>
+  """
+  @doc group: "Evaluation and export"
+  @spec from_step(String.t()) :: Model.t()
+  def from_step(path), do: new(:from_step, [path])
+
   @spec evaluate(
           Model.t()
           | Smith.Part.t()
@@ -1312,7 +1391,8 @@ defmodule Smith do
 
   Evaluation is synchronous. Compatible Boolean runs are grouped automatically;
   repeated self-contained geometry is reused within the call, including copies
-  with different placements. Recipes with callbacks or sketches are not memoized.
+  with different placements. Recipes with callbacks,
+  sketches or STEP imports are not memoized.
   Native shape reuse ends with the evaluation. A bounded, expiring cache of
   serialized pure prefixes can also avoid rebuilding unchanged work across edits.
   Adjacent rigid transforms are composed before transforming the geometry.
@@ -1711,6 +1791,8 @@ defmodule Smith do
       error -> error
     end
   end
+
+  defp apply_operation(:from_step, nil, [path]), do: OCEx.read_step(path)
 
   defp apply_operation(:sketch, nil, [sketch]), do: Smith.Sketch.evaluate(sketch)
 

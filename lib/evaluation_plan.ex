@@ -2,6 +2,7 @@ defmodule Smith.EvaluationPlan do
   @moduledoc false
 
   # Operations whose geometry follows from their arguments alone, so it can be stored.
+  # Not from_step: its file can change while the path stays the same.
   @pure_operations ~w(box cylinder cone sphere torus edge arc spline bezier polygon
     profile compound translate rotate extrude clean mirror cut fuse common)a
   @reuse_operations @pure_operations ++ [:fillet, :chamfer, :hole, :counterbore, :countersink]
