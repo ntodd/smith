@@ -20,6 +20,8 @@ defmodule Smith.Case.Artifacts do
   def contact(source, report, check),
     do: {report, fn -> contact_reviews(source, report, check) end}
 
+  def tolerance(report, model), do: {report, model && fn -> tolerance_reviews(report, model) end}
+
   # Presentation must never replace the requirement failure that caused it.
   def write(nil, _), do: []
 
@@ -39,14 +41,20 @@ defmodule Smith.Case.Artifacts do
                  do: save(Path.join(directory, "report.json"), json)
           end)
 
-        review = Path.join(directory, "review.html")
-
-        html =
-          with {:ok, attempts} <- safely(reviews),
-               do: export(attempts, review, title)
-
-        [Enum.join([line("Report", json), line("Review", html)], "\n")]
+        lines = [line("Report", json) | review(reviews, directory, title)]
+        [Enum.join(lines, "\n")]
     end
+  end
+
+  # Arithmetic has nothing to draw.
+  defp review(nil, _, _), do: []
+
+  defp review(reviews, directory, title) do
+    html =
+      with {:ok, attempts} <- safely(reviews),
+           do: export(attempts, Path.join(directory, "review.html"), title)
+
+    [line("Review", html)]
   end
 
   defp save(path, content), do: with(:ok <- File.write(path, content), do: {:ok, path})
@@ -132,6 +140,7 @@ defmodule Smith.Case.Artifacts do
 
   defp body(%Result{} = result), do: {:ok, result}
   defp body(%{shape: shape}), do: Geometry.snapshot(shape)
+  defp body(recipe), do: with({:ok, result} <- Geometry.result(recipe), do: body(result))
 
   defp contact_reviews(source, report, %{joint: _} = check),
     do: joint_reviews(source, check, %{"Requirements" => report})
@@ -155,6 +164,29 @@ defmodule Smith.Case.Artifacts do
 
   defp evidence(%{kind: :blocked} = blocked), do: %{"Retention" => blocked}
   defp evidence(travel), do: %{"Travel" => travel}
+
+  # The model is illustrative, so one drawing of each distinct worst design is enough.
+  defp tolerance_reviews(report, model) do
+    nominal = Map.new(report.inputs, fn {name, input} -> {name, input.nominal} end)
+
+    worst =
+      for %{status: status, worst: %{inputs: inputs}, name: name} <- report.responses,
+          status == :failed and inputs != nominal,
+          do: {"Worst #{name}: #{Message.inputs(inputs)}", inputs}
+
+    with {:ok, start} <- drawing(model.(nominal)),
+         {:ok, variants} <-
+           Geometry.collect(Enum.uniq_by(worst, &elem(&1, 1)), fn {name, inputs} ->
+             with {:ok, result} <- drawing(model.(inputs)), do: {:ok, {name, result}}
+           end) do
+      {:ok, [{start, [variants: variants, references: true]}, {start, []}]}
+    end
+  end
+
+  defp drawing(parts) when is_map(parts) and not is_struct(parts),
+    do: scene("Nominal", Enum.sort(parts))
+
+  defp drawing(source), do: Geometry.inspection_result(source)
 
   # One entry per distinct pose, falling back to the closest approach.
   defp events(%{kind: :blocked, first_interference: nil} = travel) do

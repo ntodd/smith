@@ -46,7 +46,15 @@ defmodule Smith.Case.Message do
     ])
   end
 
-  def reason(reason), do: rows([{"reason", inspect(reason)}])
+  def reason(reason), do: rows([{"reason", inspect(reason)}, {"next", request(reason)}])
+
+  defp request(:unmeasured_variation),
+    do: "measure it with Smith.Calibration.spread/2, or state a tolerance"
+
+  defp request(:missing_assumption),
+    do: "add assume: :worst_at_limits or assume: :nothing; see Smith.Tolerance"
+
+  defp request(_), do: nil
 
   # Align one block of label/value pairs, dropping those without a value.
   defp rows(rows) do
@@ -283,6 +291,110 @@ defmodule Smith.Case.Message do
          "#{quantity(closest.measured, :mm)} from #{closest.against} at #{position(travel, closest.at)}"},
         {"coverage", coverage(travel)}
       ] ++ unresolved(travel) ++ [{"next", advice(travel)}]
+    )
+  end
+
+  def tolerance(report) do
+    judged = Enum.reject(report.responses, &(&1.status == :unchecked))
+
+    case Enum.reject(judged, &(&1.status == :passed)) do
+      [response] ->
+        {"#{response.name} across tolerances", response(response) ++ footer(report)}
+
+      problems ->
+        lines =
+          Enum.flat_map(problems, fn response ->
+            head = "#{response.status} · #{response.name}"
+            [head | Enum.map(response(response), &("    " <> &1))] ++ [""]
+          end)
+
+        count = "#{length(problems)} of #{length(judged)} responses across tolerances"
+        {count, lines ++ footer(report)}
+    end
+  end
+
+  def inputs(inputs),
+    do: inputs |> Enum.sort() |> Enum.map_join(", ", fn {name, n} -> "#{name} #{number(n)}" end)
+
+  defp response(r) do
+    unit = r.unit || :count
+    short = if r.margin && r.margin < 0, do: quantity(-r.margin, unit)
+
+    rows(
+      [
+        {"reason", r.reason && inspect(r.reason)},
+        {"worst", r.worst && "#{worst(r, unit)} at #{inputs(r.worst.inputs)}"},
+        {"required", required(r, unit)},
+        {if(r.limit == :maximum, do: "over by", else: "short by"), short},
+        {"nominal", r.nominal && quantity(r.nominal, unit)}
+      ] ++
+        if(r.status == :failed, do: contributions(r, unit), else: []) ++
+        [{"next", next(r, unit)}]
+    )
+  end
+
+  defp next(%{reason: :assumption_contradicted}, _),
+    do:
+      "use assume: :nothing with more levels:, or narrow the inputs; the extreme is not at a limit"
+
+  # No nominal can place this spread inside the allowed range.
+  defp next(%{status: :failed, minimum: low, maximum: high, margin: margin} = r, unit)
+       when is_number(low) and is_number(high) and is_number(margin) do
+    spread = r.high.value - r.low.value
+
+    if spread > high - low + 2 * r.tolerance,
+      do:
+        "reduce the variation; results span #{quantity(spread, unit)} and the requirement allows #{quantity(high - low, unit)}"
+  end
+
+  defp next(_, _), do: nil
+
+  defp worst(%{limit: :overlap, worst: worst}, _),
+    do: "overlap #{quantity(worst.interference_mm3, :mm3)}"
+
+  defp worst(%{worst: worst}, unit), do: quantity(worst.value, unit)
+
+  defp required(r, unit) do
+    [
+      r.minimum && "at least #{quantity(r.minimum, unit)}",
+      r.maximum && "at most #{quantity(r.maximum, unit)}"
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.join(" and ")
+  end
+
+  defp contributions(r, unit) do
+    for %{effect: effect} = s <- r.sensitivities, effect, abs(effect) > r.tolerance do
+      moves = "moves it #{quantity(abs(effect), unit)}"
+
+      {s.input,
+       if(s.estimated_shift,
+         do:
+           "#{moves}; about #{signed(s.estimated_shift)} on its nominal would fix it (estimate)",
+         else: moves
+       )}
+    end
+    |> Enum.map(fn {input, text} -> {Atom.to_string(input), text} end)
+  end
+
+  defp signed(n) when n > 0, do: "+" <> number(n)
+  defp signed(n), do: number(n)
+
+  defp footer(report) do
+    shown =
+      for e <- Enum.take(report.errors, 3),
+          do: {"could not evaluate", "#{inputs(e.inputs)}: #{inspect(e.reason)}"}
+
+    more = length(report.errors) - length(shown)
+
+    coverage =
+      if report.coverage == :worst_case,
+        do: "all combinations of limits, #{report.evaluations} designs",
+        else: "#{report.evaluations} sampled designs, nothing between them"
+
+    rows(
+      shown ++
+        [{"could not evaluate", if(more > 0, do: "#{more} more")}, {"coverage", coverage}]
     )
   end
 

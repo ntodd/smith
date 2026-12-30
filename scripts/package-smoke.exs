@@ -48,6 +48,10 @@ defmodule PackagedRequirement do
 end
 %{failures: 0, total: 1} = ExUnit.run()
 IO.puts("Verified archive-installed requirement assertions without a runtime ExUnit dependency")
+{:ok, %{status: :passed, coverage: :worst_case}} =
+  Smith.Tolerance.analyze([rail: {12, 0.1}, slot: {12.6, 0.15}], &%{gap: (&1.slot - &1.rail) / 2},
+    assume: :worst_at_limits, requirements: [gap: [minimum: 0.15]])
+IO.puts("Verified archive-installed tolerance analysis")
 {:ok, review} = Smith.Review.export(inlay, path: "output/Review.html")
 true = File.stat!(review.path).size == review.bytes
 true = review.revision == inlay.revision

@@ -9,6 +9,12 @@ defmodule Smith.PrintProfile do
   `:xy_compensation` is a general outline correction and `:elephant_foot` is
   the first-layer inset. No correction or fit silently changes a recipe or export.
 
+  A compensation corrects the average part; the matching variation is how far one
+  part can still differ from it. `:hole_variation`, `:shaft_variation` and
+  `:xy_variation` are ± magnitudes per side, and `nil` until you measure them with
+  `Smith.Calibration.spread/2`. Use them as inputs to `Smith.Tolerance`. No preset
+  has a value, because the spread belongs to your machine.
+
   The revision identifies the machine, material and every setting, independently
   of model geometry. Presets are starting points for calibration, not promises of
   strength, adhesion, dimensional accuracy or slicer performance.
@@ -18,8 +24,11 @@ defmodule Smith.PrintProfile do
   @positive ~w(nozzle_diameter extrusion_width layer_height minimum_wall minimum_floor minimum_feature maximum_bridge bridge_anchor)a
   @nonnegative ~w(sliding_clearance contact_gap elephant_foot)a
   @signed ~w(xy_compensation shaft_compensation hole_compensation)a
+  @variations ~w(xy_variation shaft_variation hole_variation)a
+  @process ~w(material nozzle_diameter extrusion_width layer_height)a
   @keys @positive ++
-          @nonnegative ++ @signed ++ [:press_fit_clearance, :maximum_overhang, :material]
+          @nonnegative ++
+          @signed ++ @variations ++ [:press_fit_clearance, :maximum_overhang, :material]
   defstruct name: nil,
             material: :pla,
             revision: nil,
@@ -38,6 +47,9 @@ defmodule Smith.PrintProfile do
             xy_compensation: 0.0,
             shaft_compensation: 0.0,
             hole_compensation: 0.0,
+            xy_variation: nil,
+            shaft_variation: nil,
+            hole_variation: nil,
             elephant_foot: 0.0
 
   @type t :: %__MODULE__{name: atom() | String.t(), revision: String.t()}
@@ -49,8 +61,9 @@ defmodule Smith.PrintProfile do
   and limits (`:minimum_wall`, `:minimum_feature`, `:minimum_floor`,
   `:maximum_bridge`, `:bridge_anchor`) are positive. `:maximum_overhang` is
   0–90°. Use a nonnegative `:sliding_clearance`, `:contact_gap` and
-  `:elephant_foot`, and nonpositive `:press_fit_clearance`. Invalid settings,
-  unknown keys or duplicates return `{:error, :invalid_options}`.
+  `:elephant_foot`, and nonpositive `:press_fit_clearance`. Variations are
+  nonnegative, or `nil` when unmeasured. Invalid settings, unknown keys or
+  duplicates return `{:error, :invalid_options}`.
   """
   @spec new(atom() | String.t(), keyword()) :: t() | error()
   def new(name, opts \\ []), do: configure(%__MODULE__{name: name}, opts)
@@ -74,10 +87,21 @@ defmodule Smith.PrintProfile do
 
   def preset(_), do: {:error, :invalid_options}
 
-  @doc "Returns a new profile, retaining all settings not explicitly overridden."
+  @doc """
+  Returns a new profile, retaining all settings not explicitly overridden.
+
+  Measured variations describe one process. Changing `:material`,
+  `:nozzle_diameter`, `:extrusion_width` or `:layer_height` resets the ones you
+  do not supply again to `nil`. Compensations are kept as a starting point.
+  """
   @spec override(t(), keyword()) :: t() | error()
   def override(profile, opts) do
-    with :ok <- validate(profile), do: configure(profile, opts)
+    with :ok <- validate(profile),
+         %__MODULE__{} = changed <- configure(profile, opts) do
+      if Enum.all?(@process, &(Map.fetch!(profile, &1) == Map.fetch!(changed, &1))),
+        do: changed,
+        else: configure(changed, for(key <- @variations, do: {key, opts[key]}))
+    end
   end
 
   @doc "Checks settings and rejects fields changed outside `override/2` as `:revision_mismatch`."
@@ -99,10 +123,13 @@ defmodule Smith.PrintProfile do
          true <- Enum.all?(@positive, &positive?(Map.fetch!(p, &1))),
          true <- Enum.all?(@nonnegative, &nonnegative?(Map.fetch!(p, &1))),
          true <- Enum.all?(@signed, &amount?(Map.fetch!(p, &1))),
+         true <-
+           Enum.all?(@variations, &(Map.fetch!(p, &1) == nil or nonnegative?(Map.fetch!(p, &1)))),
          true <- amount?(p.press_fit_clearance) and p.press_fit_clearance <= 0,
          true <-
            is_number(p.maximum_overhang) and p.maximum_overhang >= 0 and p.maximum_overhang <= 90 do
-      data = Map.delete(p, :revision)
+      # Leave out unmeasured variations so older profiles keep their revision.
+      data = Map.drop(p, [:revision | Enum.filter(@variations, &(Map.fetch!(p, &1) == nil))])
       %{p | revision: Geometry.hash(:erlang.term_to_binary(data, [:deterministic]))}
     else
       false -> {:error, :invalid_options}

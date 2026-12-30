@@ -197,4 +197,92 @@ defmodule Smith.CalibrationTest do
     assert {:ok, volume} = OCEx.volume(shape)
     volume
   end
+
+  describe "spread/2" do
+    test "turns repeated readings into a radius correction and its remaining variation" do
+      assert {:ok, spread} = Calibration.spread([5.8, 5.9, 6.0], modeled: 6)
+      assert_in_delta spread.mean, 5.9, 1.0e-12
+      assert_in_delta spread.deviation, 0.1, 1.0e-12
+      assert_in_delta spread.compensation, 0.05, 1.0e-12
+      # Three samples say little about a printer, and the factor shows it.
+      assert_in_delta spread.variation, 9.789 * 0.1 / 2, 1.0e-9
+      assert spread.samples == 3
+
+      # A coupon drawn with an existing correction yields the new absolute setting.
+      assert {:ok, again} = Calibration.spread([6.0, 5.98, 6.02], modeled: 6.1)
+      assert_in_delta again.compensation, 0.05, 1.0e-12
+
+      profile =
+        PrintProfile.override(PrintProfile.preset(:pla),
+          hole_compensation: spread.compensation,
+          hole_variation: spread.variation
+        )
+
+      assert :ok = PrintProfile.validate(profile)
+    end
+
+    test "identical readings are limited by the instrument, not reported as perfect" do
+      assert {:ok, a} = Calibration.spread([6.0, 6.0, 6.0], modeled: 6)
+      assert a.deviation > 0 and a.variation > 0
+      assert {:ok, b} = Calibration.spread([6.0, 6.0, 6.0], modeled: 6, resolution: 0.05)
+      assert_in_delta b.variation / a.variation, 5, 1.0e-9
+      # A visible spread already includes the instrument.
+      assert {:ok, c} = Calibration.spread([5.8, 5.9, 6.0], modeled: 6, resolution: 0.05)
+      assert_in_delta c.deviation, 0.1, 1.0e-12
+    end
+
+    test "readings that cannot support an estimate are rejected" do
+      for {readings, opts} <- [
+            {[6.0, 6.1], [modeled: 6]},
+            {[], [modeled: 6]},
+            {[6.0, 6.1, nil], [modeled: 6]},
+            {[6.0, 6.1, -6.0], [modeled: 6]},
+            {[6.0, 6.1, 6.0], []},
+            {[6.0, 6.1, 6.0], [modeled: 0]},
+            {[6.0, 6.1, 6.0], [modeled: 6, resolution: 0]},
+            {[6.0, 6.1, 6.0], [modeled: 6, sigma: 3]},
+            {6.0, [modeled: 6]}
+          ] do
+        assert {:error, :invalid_options} = Calibration.spread(readings, opts)
+      end
+    end
+
+    # Simulates measuring a printer: the interval should cover 95% of its parts
+    # in at least 95% of calibrations. 2000 trials have a standard error of 0.5%.
+    test "the interval covers the parts a simulated printer makes" do
+      rng = :rand.seed_s(:exsss, {1, 2, 3})
+      bias = -0.13
+      deviation = 0.04
+
+      for count <- [3, 5, 10, 30, 45], reduce: rng do
+        rng ->
+          {hits, rng} =
+            Enum.map_reduce(1..2000, rng, fn _, rng ->
+              {readings, rng} =
+                Enum.map_reduce(1..count, rng, fn _, rng ->
+                  {z, rng} = :rand.normal_s(rng)
+                  {6 + bias + deviation * z, rng}
+                end)
+
+              {:ok, s} = Calibration.spread(readings, modeled: 6, resolution: 1.0e-6)
+              # Diameters printed after the correction, relative to the 6 mm nominal.
+              center = bias + 2 * s.compensation
+
+              inside =
+                normal((2 * s.variation - center) / deviation) -
+                  normal((-2 * s.variation - center) / deviation)
+
+              {if(inside >= 0.95, do: 1, else: 0), rng}
+            end)
+
+          confidence = Enum.sum(hits) / 2000
+          assert confidence > 0.935, "#{count} readings gave #{confidence}"
+          # Beyond the table the factor is conservative rather than exact.
+          if count <= 30, do: assert(confidence < 0.965, "#{count} readings gave #{confidence}")
+          rng
+      end
+    end
+  end
+
+  defp normal(z), do: 0.5 * (1 + :math.erf(z / :math.sqrt(2)))
 end

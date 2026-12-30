@@ -23,8 +23,8 @@ defmodule SlidingBox do
 
   @length 74
   @width 44
-  # Lid underside. The grooves are centered on the lid.
-  @lid_z 19
+  # The shell's grooves and the lid are both drawn around this height.
+  @lid_center 20
 
   def defaults, do: @defaults
 
@@ -33,8 +33,12 @@ defmodule SlidingBox do
     changes |> Enum.to_list() |> Keyword.validate!(Enum.to_list(@defaults)) |> Map.new()
   end
 
+  @doc "Catch height left in front of a lid that is lifted to the top of its grooves."
+  def engagement(p \\ @defaults),
+    do: 7 + p.catch_height - (@lid_center + p.groove_height / 2 - p.lid_thickness)
+
   def shell(p \\ @defaults) do
-    groove_z = @lid_z + p.lid_thickness / 2 - p.groove_height / 2
+    groove_z = @lid_center - p.groove_height / 2
 
     Smith.box(@length, @width, 24)
     |> Smith.cut([
@@ -52,10 +56,12 @@ defmodule SlidingBox do
   end
 
   def lid(p \\ @defaults) do
-    Smith.box(70.7, p.lid_width, p.lid_thickness, at: {3.3, (@width - p.lid_width) / 2, @lid_z})
+    z = @lid_center - p.lid_thickness / 2
+
+    Smith.box(70.7, p.lid_width, p.lid_thickness, at: {3.3, (@width - p.lid_width) / 2, z})
     |> Smith.cut(
       Smith.box(3 + 2 * p.catch_gap, 8 + 2 * p.catch_gap, 9,
-        at: {67.5 - p.catch_gap, 18 - p.catch_gap, @lid_z - 1}
+        at: {67.5 - p.catch_gap, 18 - p.catch_gap, z - 1}
       )
     )
   end
@@ -67,7 +73,7 @@ defmodule SlidingBox do
     |> Smith.cut(for x <- [5, 34.25], do: Smith.box(27.75, 34, 14, at: {x, 5, 4.7}))
   end
 
-  @doc "A 12 mm slice of the shell and lid: print this pair first to try the sliding fit."
+  @doc "A 12 mm slice of the shell and lid, enough to measure the fit before printing the box."
   def fit_coupon(p \\ @defaults) do
     slice = Smith.box(12, @width, 24, at: {40, 0, 0})
     %{shell: Smith.common(shell(p), slice), lid: Smith.common(lid(p), slice)}

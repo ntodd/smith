@@ -12,4 +12,6 @@ defmodule Smith.DocumentationTest do
   doctest Smith.Mesh
   doctest Smith.Kino
   doctest Smith.Inspection
+  doctest Smith.Tolerance
+  doctest Smith.Calibration
 end

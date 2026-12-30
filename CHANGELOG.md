@@ -7,6 +7,14 @@
   measurement, the shortfall and the offending pose, and writes a JSON report
   and an offline review. Follow [executable requirements](guides/requirements.md)
   and the sliding box example.
+- Check a fit across the variation of its dimensions with `Smith.Tolerance`. It
+  evaluates every combination of limits, names the worst parts, ranks each
+  dimension's influence and estimates the nominal change that would restore a
+  failed fit. `Smith.Case.assert_tolerance/3` keeps the check in a test suite.
+  See [tolerances and print variation](guides/tolerances.md).
+- Turn repeated coupon readings into a compensation and a remaining variation
+  with `Smith.Calibration.spread/2`. Print profiles store the variation, which is
+  `nil` until measured and resets when the process changes.
 - Measure the gap between two bodies with `Smith.Inspection.clearance/2`.
   Serialize `Smith.Inspection.travel/2` reports with `Smith.Inspection.json/1`.
 - Clearance checks report 0 mm for a part buried inside a compound. The check

@@ -59,6 +59,32 @@ defmodule SlidingBoxTest do
     assert_blocked(box, joint: :tray_lift, offset: {0, 3}, against: :lid)
   end
 
+  # These tolerances are examples. Replace them with sizes measured from your prints.
+  test "the lid slides and stays latched when every part is slightly off" do
+    p = SlidingBox.defaults()
+
+    assert_tolerance(
+      [
+        groove_width: {p.groove_width, 0.15},
+        lid_width: {p.lid_width, 0.15},
+        groove_height: {p.groove_height, 0.1},
+        lid_thickness: {p.lid_thickness, 0.1},
+        catch_height: {p.catch_height, 0.1}
+      ],
+      fn sizes ->
+        p = SlidingBox.params(sizes)
+
+        %{
+          gap: Smith.Inspection.clearance(SlidingBox.lid(p), SlidingBox.shell(p)),
+          engagement: SlidingBox.engagement(p)
+        }
+      end,
+      assume: :worst_at_limits,
+      requirements: [gap: [minimum: 0.1], engagement: [minimum: 0.6]],
+      model: &SlidingBox.assembly(SlidingBox.params(&1))
+    )
+  end
+
   test "walls and floors suit a 0.4 mm nozzle" do
     profile = Smith.PrintProfile.preset(:pla)
     p = SlidingBox.defaults()
