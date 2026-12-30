@@ -75,8 +75,8 @@ defmodule Smith.RecipesTest do
   test "explicit batches support overlapping tools and retain empty-list identity" do
     base = Smith.box(10, 10, 10)
     tools = for x <- [5, 8], do: Smith.box(10, 10, 10) |> Smith.translate({x, 0, 0})
-    assert Smith.cut_many(base, []) == base
-    assert Smith.fuse_many(base, []) == base
+    # Deprecated, so call them without a warning.
+    for op <- [:cut_many, :fuse_many], do: assert(apply(Smith, op, [base, []]) == base)
 
     for {op, volume} <- [cut_many: 500, fuse_many: 1800] do
       {:ok, result} = apply(Smith, op, [base, tools]) |> Smith.evaluate()
@@ -87,7 +87,7 @@ defmodule Smith.RecipesTest do
 
     assert {:error,
             %Smith.Error{operation: :cut_many, reason: %Smith.Error{operation: :cylinder}}} =
-             base |> Smith.cut_many([Smith.cylinder(-1, 2)]) |> Smith.evaluate()
+             apply(Smith, :cut_many, [base, [Smith.cylinder(-1, 2)]]) |> Smith.evaluate()
   end
 
   defp nested_error({:error, %Smith.Error{reason: %Smith.Error{} = reason}}), do: {:error, reason}

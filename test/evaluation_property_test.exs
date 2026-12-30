@@ -7,7 +7,7 @@ defmodule Smith.EvaluationPropertyTest do
   @runs String.to_integer(System.get_env("SMITH_PROPERTY_RUNS", "24"))
   if @runs < 1, do: raise("SMITH_PROPERTY_RUNS must be positive")
 
-  @native [box: 3, cut: 2, cut_many: 2, fuse: 2, fuse_many: 2, from_brep: 1]
+  @native [box: 3, cut: 2, cut_many: 2, fillet: 3, fuse: 2, fuse_many: 2, from_brep: 1]
 
   setup do
     Code.ensure_loaded!(OCEx)
@@ -56,6 +56,22 @@ defmodule Smith.EvaluationPropertyTest do
     end)
   end
 
+  # The number of batches and of single steps for boxes at these places. A box may
+  # overlap one other in its batch, and a batch has at least three.
+  defp expected_steps(places, {width, depth}) do
+    crowded? = fn {x, y}, run ->
+      Enum.count(run, fn {u, v} -> abs(x - u) < width and abs(y - v) < depth end) > 1
+    end
+
+    runs =
+      Enum.reduce(places, [[]], fn place, [run | done] ->
+        if crowded?.(place, run), do: [[place], run | done], else: [[place | run] | done]
+      end)
+
+    {short, long} = Enum.split_with(runs, &(length(&1) < 3))
+    {length(long), length(Enum.concat(short))}
+  end
+
   defp assert_same_geometry(a, b) do
     assert {:ok, va} = OCEx.volume(a.shape)
     assert {:ok, vb} = OCEx.volume(b.shape)
@@ -85,15 +101,168 @@ defmodule Smith.EvaluationPropertyTest do
 
       # Reuse the tool at equal, overlapping, touching or separated positions.
       # Three consecutive tools is the minimum run that Smith batches.
-      tools =
-        for {u, v} <- [{x, 5}, {x + offset, 5} | more],
-            do: Smith.translate(tool, {u, v, -1})
+      places = [{x, 5}, {x + offset, 5} | more]
+      tools = for {u, v} <- places, do: Smith.translate(tool, {u, v, -1})
+      {batches, single} = expected_steps(places, {width, 4})
 
       # Only two boxes should be built, the blank and one shared tool.
       recipe = apply(Smith, op, [base, tools])
-      assert {:ok, actual} = evaluate(trace, recipe, [{batch, 1}, {op, 0}, {:box, 2}])
+      assert {:ok, actual} = evaluate(trace, recipe, [{batch, batches}, {op, single}, {:box, 2}])
       assert_same_geometry(actual, stepwise(base, Enum.map(tools, &{op, &1})))
     end
+  end
+
+  test "a run of tools is one batch, whatever the tools are made of", %{trace: trace} do
+    {:ok, kept} = Smith.box(2, 2, 6) |> Smith.fillet(edges: :all, radius: 0.2) |> Smith.evaluate()
+
+    for tool <- [
+          Smith.box(2, 2, 6) |> Smith.fillet(edges: {:parallel, :z}, radius: 0.5),
+          Smith.box(2, 2, 6) |> Smith.chamfer(edges: :all, distance: 0.2),
+          Smith.box(2, 2, 6) |> Smith.hole(on: :top, diameter: 1, through: :all),
+          Smith.Sketch.circle(1) |> Smith.extrude(6),
+          Smith.cylinder(1, 6) |> Smith.split(Smith.Plane.yz(), keep: :positive),
+          Smith.from_result(kept)
+        ],
+        {op, batch} <- [cut: :cut_many, fuse: :fuse_many] do
+      IncrementalCache.clear()
+      base = Smith.box(20, 16, 4)
+      tools = for x <- [3, 4, 9, 14], do: Smith.translate(tool, {x, 6, -1})
+      assert {:ok, actual} = evaluate(trace, apply(Smith, op, [base, tools]), [{batch, 1}])
+      assert {:ok, explicit} = Smith.evaluate(apply(Smith, batch, [base, tools]))
+      assert_same_geometry(actual, explicit)
+      assert_same_geometry(actual, stepwise(base, Enum.map(tools, &{op, &1})))
+    end
+  end
+
+  test "tools that crowd each other are applied one at a time", %{trace: trace} do
+    base = Smith.box(20, 16, 4)
+    tool = Smith.box(2, 2, 6) |> Smith.fillet(edges: {:parallel, :z}, radius: 0.2)
+    at = fn places -> for {x, y} <- places, do: Smith.translate(tool, {x, y, -1}) end
+
+    for {places, batches, single} <- [
+          # All in the same place, then each on top of the last few.
+          {List.duplicate({1, 1}, 6), 0, 6},
+          {for(i <- 1..6, do: {1 + i * 0.2, 1}), 0, 6},
+          # Neighbours that overlap, that touch, and rows with a crowd between them.
+          {for(i <- 1..6, do: {i * 1.5, 1}), 1, 0},
+          {for(i <- 1..3, j <- 1..3, do: {i * 2, j * 2}), 1, 0},
+          {[{1, 1}, {5, 1}, {9, 1}, {9, 1}, {9, 1}, {13, 1}, {1, 5}], 2, 0}
+        ],
+        {op, batch} <- [cut: :cut_many, fuse: :fuse_many] do
+      IncrementalCache.clear()
+      tools = at.(places)
+      recipe = apply(Smith, op, [base, tools])
+      assert {:ok, actual} = evaluate(trace, recipe, [{batch, batches}, {op, single}])
+      assert_same_geometry(actual, stepwise(base, Enum.map(tools, &{op, &1})))
+    end
+  end
+
+  test "flat tools crowd each other too", %{trace: trace} do
+    # A disc has a box without any thickness.
+    disc = fn x -> Smith.Sketch.circle(1, at: {x, 2}) |> Smith.evaluate() |> elem(1) end
+
+    base =
+      Smith.from_result(Smith.Sketch.rectangle(20, 4, at: {10, 2}) |> Smith.evaluate() |> elem(1))
+
+    for {xs, batches, single} <- [
+          {for(i <- 0..5, do: 5 + i * 0.1), 0, 6},
+          {for(i <- 0..5, do: 2 + i * 3), 1, 0}
+        ],
+        {op, batch} <- [cut: :cut_many, fuse: :fuse_many] do
+      IncrementalCache.clear()
+      tools = Enum.map(xs, &Smith.from_result(disc.(&1)))
+      recipe = apply(Smith, op, [base, tools])
+      assert {:ok, actual} = evaluate(trace, recipe, [{batch, batches}, {op, single}])
+      assert {:ok, area} = OCEx.area(actual.shape)
+      assert {:ok, expected} = OCEx.area(stepwise(base, Enum.map(tools, &{op, &1})).shape)
+      assert_in_delta area, expected, 1.0e-7
+    end
+  end
+
+  test "a kept empty result can be used again after a group", %{trace: trace} do
+    box = Smith.box(4, 4, 4)
+    boxes = for x <- [1, 3, 5], do: Smith.box(1, 1, 6, at: {x, 1, -1})
+    {:ok, result} = box |> Smith.cut(box) |> Smith.evaluate()
+    empty = Smith.from_result(result)
+
+    # The empty tool is applied alone, between the two groups.
+    recipe = box |> Smith.cut(boxes ++ [empty | boxes]) |> Smith.fuse(empty)
+    assert {:ok, _} = evaluate(trace, recipe, cut_many: 2, cut: 1, fuse: 1)
+
+    # Nothing to group with an empty body.
+    assert {:ok, actual} = evaluate(trace, Smith.fuse(empty, boxes), fuse_many: 0, fuse: 3)
+    assert {:ok, volume} = OCEx.volume(actual.shape)
+    assert_in_delta volume, 18, 1.0e-7
+    assert {:ok, %{revision: revision}} = Smith.evaluate(empty)
+    assert revision == result.revision
+  end
+
+  test "a tool is built once, also when its group fails", %{trace: trace} do
+    base = Smith.box(10, 10, 10)
+    good = for x <- [1, 4], do: Smith.box(1, 1, 1, at: {x, 1, 9.5})
+    bad = Smith.box(2, 2, 2) |> Smith.fillet(edges: :all, radius: 9)
+    nested = Enum.reduce(1..8, bad, fn _, tool -> Smith.cut(base, [tool | good]) end)
+    assert {:error, %Error{step: 2, operation: :cut}} = evaluate(trace, nested, fillet: 1)
+
+    # The line cannot be fused, so the steps around it run one at a time.
+    rounded = fn x ->
+      Smith.box(2, 2, 2, at: {x, 1, 9}) |> Smith.fillet(edges: :all, radius: 0.1)
+    end
+
+    line = Smith.line({0, 0, 0}, {2, 0, 0})
+    recipe = Smith.fuse(base, [rounded.(1), line, rounded.(6)])
+
+    assert {:error, %Error{step: 3, operation: :fuse, reason: :operation_failed}} =
+             evaluate(trace, recipe, fillet: 2)
+  end
+
+  test "a tool that raises does so in its turn" do
+    raises = %Smith.Model{operations: [{:arc, [1, 2, 3]}]}
+    box = Smith.box(1, 1, 1)
+    line = Smith.line({0, 0, 0}, {2, 0, 0})
+    assert {:error, %Error{step: 3}} = box |> Smith.fuse([box, line, raises]) |> Smith.evaluate()
+
+    assert_raise UndefinedFunctionError, fn ->
+      box |> Smith.fuse([box, box, raises]) |> Smith.evaluate()
+    end
+  end
+
+  test "a tool with a callback stays on its own, in its place", %{trace: trace} do
+    parent = self()
+
+    plain =
+      for x <- [1, 4, 7],
+          do: Smith.box(2, 2, 6, at: {x, 6, -1}) |> Smith.fillet(edges: :all, radius: 0.1)
+
+    seen = fn name ->
+      Smith.box(2, 2, 6, at: {11, 6, -1})
+      |> Smith.fillet(
+        radius: 0.1,
+        edges: fn edge ->
+          send(parent, {:edge, name, edge.length})
+          true
+        end
+      )
+    end
+
+    recipe = Smith.box(20, 16, 4) |> Smith.cut(plain ++ [seen.(:a), seen.(:b)] ++ plain)
+    assert {:ok, _} = evaluate(trace, recipe, cut_many: 2, cut: 2)
+    names = for _ <- 1..24, do: assert_received({:edge, _, _}) |> elem(1)
+    assert names == List.duplicate(:a, 12) ++ List.duplicate(:b, 12)
+    refute_received {:edge, _, _}
+  end
+
+  test "the first step that fails is reported, even if a later tool cannot be built" do
+    line = Smith.line({0, 0, 0}, {2, 0, 0})
+    rounded = Smith.box(2, 2, 2) |> Smith.fillet(edges: :all, radius: 0.1)
+    broken = Smith.box(2, 2, 2) |> Smith.fillet(edges: :all, radius: 9)
+
+    assert {:error, %Error{step: 2, operation: :fuse, reason: :operation_failed}} =
+             Smith.box(4, 4, 4) |> Smith.fuse([line, broken, rounded]) |> Smith.evaluate()
+
+    assert {:error,
+            %Error{step: 3, operation: :fuse, reason: %Error{step: 2, operation: :fillet}}} =
+             Smith.box(4, 4, 4) |> Smith.fuse([rounded, broken, line]) |> Smith.evaluate()
   end
 
   defp checkpoint_key(recipe) do
@@ -160,7 +329,7 @@ defmodule Smith.EvaluationPropertyTest do
     end
   end
 
-  property "replaying a failed group after a cache hit preserves the first nested error", %{
+  property "a failed group after a cache hit preserves the first nested error", %{
     trace: trace
   } do
     check all(
@@ -190,7 +359,14 @@ defmodule Smith.EvaluationPropertyTest do
                 step: ^step,
                 operation: :fuse,
                 reason: %Error{step: 1, operation: ^bad, reason: :invalid_argument}
-              }} = evaluate(trace, recipe, from_brep: 1, cut: 0, cut_many: 0, fuse: good)
+              }} =
+               evaluate(trace, recipe,
+                 from_brep: 1,
+                 cut: 0,
+                 cut_many: 0,
+                 fuse: if(good < 3, do: good, else: 0),
+                 fuse_many: if(good < 3, do: 0, else: 1)
+               )
     end
   end
 end

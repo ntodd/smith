@@ -113,7 +113,7 @@ dots = for x <- [-15, 0, 15], do: Smith.cylinder(5.5, 0.8, at: {x, 0, 3.2})
 
 marker =
   Part.new(:marker, volume_tolerance: 1.0e-7)
-  |> Part.region(:body, Smith.cut_many(blank, dots), material: navy)
+  |> Part.region(:body, Smith.cut(blank, dots), material: navy)
   |> Part.region(:left, left, material: mint)
   |> Part.region(:center, center, material: gold)
   |> Part.region(:right, right, material: coral)
@@ -216,14 +216,15 @@ not represent the serialized STL check.
 For a raw file:
 
 ```elixir
-{:ok, :ok} = Smith.export(result, "block.step")
+{:ok, file} = Smith.export(result, "block.step")
+IO.puts("#{file.path}: #{file.bytes} bytes")
 ```
 
 <div class="smith-doc-preview" data-preview="exporting-3-result" data-model="result" data-label="STEP geometry">
 <p>Interactive preview available in HexDocs.</p>
 </div>
 
-This overwrites the given file, requires the parent directory to exist, and does not perform bundle verification or update `current.json`. Raw STL uses OCEx defaults of 0.1 mm / 0.5 rad.
+The record also has the `revision` of the geometry, as a bundle's does. This overwrites the given file, requires the parent directory to exist, and does not perform bundle verification or update `current.json`. Raw STL uses OCEx defaults of 0.1 mm / 0.5 rad.
 
 ## Two-dimensional views
 

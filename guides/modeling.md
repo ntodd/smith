@@ -70,12 +70,20 @@ ball = Smith.sphere(3, at: {0, 0, 3})
 ## Boolean composition
 
 Write ordinary `Smith.cut/2` and `Smith.fuse/2` recipes, including lists of tools.
-The evaluator automatically groups compatible consecutive operations to reduce
-repeated intersection and cleanup work. Tools containing selectors or callbacks,
-retained results, and operations that inspect or transform the current body
-remain evaluation boundaries. Failed groups are retried in recipe order so
-errors identify the original failing step. Older OCEx versions use sequential
-operations automatically.
+Three or more cuts or fuses in a row become one native operation, which saves
+repeated intersection and cleanup work. Tools can be filleted, drilled, extruded from
+a sketch or taken from an earlier result.
+
+- A tool joins a group while it overlaps at most one tool in it. Tools that crowd the
+  same place are faster one at a time.
+- A tool with a callback, such as a function that selects edges, is applied on its own
+  after the steps before it. Your function never runs for a step that isn't reached.
+- Operations that inspect or transform the current body also end a group.
+
+Every tool is built once. If a group fails, its tools are applied one by one, so the
+error names the step that failed. Older OCEx versions always work that way. Faces and
+edges can be listed in another order than after separate cuts, so select them by
+position or size rather than with `Smith.Selector.take/2` on a tie.
 
 Hole features also avoid repeatedly measuring the whole part. Through-holes
 reuse an enclosing box within a consecutive run, while `on: :top` placement
@@ -85,15 +93,10 @@ cutters and body-dependent placement keep sequential behavior, including the
 checks that pilots and recesses remove material. No optimization options or
 recipe rewrites are needed.
 
-`Smith.cut_many/2` and `Smith.fuse_many/2` explicitly request a single native
-batch, including tools that automatic planning treats as boundaries. These
-advanced operations require OCEx batch support and can report different
-failure steps. Ordinary recipes do not need them for automatic optimization.
-
 Repeated, self-contained subrecipes are automatically evaluated once within an
 evaluation, including parts that differ only by translation, rotation or mirror.
 Native reuse is bounded and ends when evaluation returns or raises. Recipes containing
-callbacks or retained snapshots are not memoized; nested evaluations have their
+callbacks, sketches or retained snapshots are not memoized; nested evaluations have their
 own scope. `Smith.from_result/1` remains useful for explicitly retaining geometry
 across separate evaluations, with revision checks intact.
 

@@ -120,6 +120,14 @@ defmodule Smith.Geometry do
         length(opts) == length(Enum.uniq_by(opts, &elem(&1, 0))) and
         Enum.all?(Keyword.keys(opts), &(&1 in allowed))
 
+  # A box around the shape that is quick to measure and may be a little large. Older
+  # OCEx releases only have the precise bounds.
+  def envelope(shape) do
+    if Code.ensure_loaded?(OCEx.Internal) and function_exported?(OCEx.Internal, :envelope, 1),
+      do: apply(OCEx.Internal, :envelope, [shape]),
+      else: OCEx.bounds(shape)
+  end
+
   def collect(values, fun) do
     Enum.reduce_while(values, {:ok, []}, fn item, {:ok, acc} ->
       case fun.(item) do

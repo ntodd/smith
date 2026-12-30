@@ -1,9 +1,7 @@
 defmodule Smith.EvaluationPlan do
   @moduledoc false
 
-  # Only self-contained geometry recipes may be prepared speculatively.
-  # Selectors, callbacks, retained results, and unknown/future operations are
-  # barriers. Keep the original indexed nodes for sequential error recovery.
+  # Operations whose geometry follows from their arguments alone, so it can be stored.
   @pure_operations ~w(box cylinder cone sphere torus edge arc spline bezier polygon
     profile compound translate rotate extrude clean mirror cut fuse common)a
   @reuse_operations @pure_operations ++ [:fillet, :chamfer, :hole, :counterbore, :countersink]
@@ -132,7 +130,7 @@ defmodule Smith.EvaluationPlan do
         if pure?(args), do: :transforms, else: {:barrier, index}
 
       {{operation, [%Smith.Model{} = tool]}, index} when operation in [:cut, :fuse] ->
-        if pure?(tool), do: operation, else: {:barrier, index}
+        if callback?(tool), do: {:barrier, index}, else: operation
 
       {{operation, opts}, index} when operation in [:hole, :counterbore, :countersink] ->
         if is_list(opts) and Keyword.keyword?(opts) and match?(%Smith.Plane{}, opts[:on]) and
@@ -151,6 +149,33 @@ defmodule Smith.EvaluationPlan do
       group -> [group]
     end)
   end
+
+  # Intersections between the tools of a native batch cost more than the batch saves
+  # once several tools share a place. One overlap each still pays off.
+  def crowded?(box, run), do: crowded?(box, run, 0)
+
+  defp crowded?(_, _, 2), do: true
+  defp crowded?(_, [], _), do: false
+
+  defp crowded?(box, [{_, _, other} | run], count),
+    do: crowded?(box, run, if(overlap?(box, other), do: count + 1, else: count))
+
+  defp overlap?({{x0, y0, z0}, {x1, y1, z1}}, {{u0, v0, w0}, {u1, v1, w1}}) do
+    overlap?(x0, x1, u0, u1) and overlap?(y0, y1, v0, v1) and overlap?(z0, z1, w0, w1)
+  end
+
+  # Boxes that only touch are clear of each other. A flat tool has next to no thickness,
+  # so what counts as touching depends on the thinner box.
+  defp overlap?(a0, a1, b0, b1),
+    do: min(a1, b1) - max(a0, b0) > min(1.0e-5, min(a1 - a0, b1 - b0) / 2)
+
+  # The tools of a group are built before the operations on them run. Only the caller's
+  # own functions could tell.
+  defp callback?(value) when is_function(value), do: true
+  defp callback?([head | tail]), do: callback?(head) or callback?(tail)
+  defp callback?(value) when is_tuple(value), do: value |> Tuple.to_list() |> callback?()
+  defp callback?(value) when is_map(value), do: value |> Map.to_list() |> callback?()
+  defp callback?(_), do: false
 
   defp pure?(value), do: pure?(value, @pure_operations)
 

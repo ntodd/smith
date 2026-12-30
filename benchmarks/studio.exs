@@ -13,7 +13,7 @@ defmodule StudioBenchmark do
 
     part =
       Part.new(:keypad, volume_tolerance: 1.0e-7)
-      |> Part.region(:body, Smith.cut_many(base, recesses),
+      |> Part.region(:body, Smith.cut(base, recesses),
         material: Material.new(:navy, color: "#2C4B72")
       )
 

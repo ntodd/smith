@@ -108,7 +108,7 @@ defmodule Smith.Assembly.Export do
          {:ok, staged} <- Export.stage_many(part_entries(leaves, opts), root),
          records = annotate(staged, leaves, opts[:name]),
          {:ok, report} <- artifacts(result, records, root, opts),
-         {:ok, :ok} <- Export.publish_assembly(report, records, root),
+         {:ok, _} <- Export.publish_assembly(report, records, root),
          do: {:ok, report}
   end
 
