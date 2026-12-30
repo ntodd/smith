@@ -27,6 +27,17 @@ defmodule Smith.Measure do
           }
 
   @doc """
+  Measures one contiguous span of solid material at a model-space `:point`.
+
+  Use `direction: {dx, dy, dz}` for a line probe, or `mode: :normal` for
+  local surface thickness. A cavity ends a span; neither air nor a second
+  wall counts towards the measurement. The returned anchors and revision
+  can be reused in drawings and `Smith.Inspection.run/2`.
+  """
+  @spec thickness_at(source(), keyword()) :: {:ok, t()} | {:error, term()}
+  def thickness_at(source, opts), do: Smith.Inspection.Thickness.at(source, opts)
+
+  @doc """
   Measures world-axis extent (`:x`, `:y`, or `:z`) from native bounds.
 
   Returns a linear measurement. Its anchors lie on the bounding envelope,

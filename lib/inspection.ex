@@ -34,7 +34,7 @@ defmodule Smith.Inspection do
           | {:travel, name(), [Assembly.member_path()], keyword()}
           | {:first_contact, name(), Assembly.member_path(), keyword()}
           | {:measurement, name(), Measure.t(), keyword()}
-          | {:wall_thickness | :feature_width | :overhang, name(), keyword()}
+          | {:wall_thickness | :feature_width | :overhang | :thickness, name(), keyword()}
 
   @doc """
   Inspects a nonempty map of named sources and evaluates ordered checks.
@@ -66,6 +66,7 @@ defmodule Smith.Inspection do
     * `{:measurement, name, measurement, expected: number, tolerance: number}`
       — compares a `Smith.Measure` to its target in the measurement's units.
       The measurement revision must match the named source.
+    * `{:thickness, name, opts}` — check a local window as in `thickness/2`.
     * `{:wall_thickness, name, minimum: mm, tolerance: mm}` — estimates the
       narrowest material span along inward facet normals.
     * `{:feature_width, name, normal: vector, minimum: mm, tolerance: mm}` —
@@ -159,6 +160,19 @@ defmodule Smith.Inspection do
       error -> error
     end
   end
+
+  @doc """
+  Checks the minimum observed material span in a model-space `within: {low, high}`
+  window. Supply `:resolution` in mm and `:minimum` in mm. The window selects
+  probes, not cut faces. Use `mode: :directional` with `:direction`, `:normal`
+  for surface normals, or `:section` with a plane `:normal` for in-plane widths.
+
+  `{:ok, report}` includes the measured span, `:point_a`, `:point_b`, sampling
+  evidence and the model revision. A sampled pass is not a global minimum.
+  Use `Smith.Measure.thickness_at/2` for one specific location.
+  """
+  @spec thickness(Measure.source(), keyword()) :: {:ok, map()} | {:error, term()}
+  def thickness(source, opts), do: Smith.Inspection.Thickness.inspect_source(source, opts)
 
   @doc """
   Inspects rigid motion against a nonempty `against:` map of named solids.
@@ -459,7 +473,7 @@ defmodule Smith.Inspection do
     do: source |> Smith.from_result() |> Smith.section(view) |> Smith.evaluate()
 
   defp error_context({kind, name, _}, sources)
-       when kind in [:wall_thickness, :feature_width, :overhang] and
+       when kind in [:wall_thickness, :feature_width, :overhang, :thickness] and
               (is_atom(name) or is_binary(name)) do
     model = to_string(name)
     context = if String.valid?(model), do: %{kind: kind, models: [model]}, else: %{kind: kind}
@@ -677,6 +691,13 @@ defmodule Smith.Inspection do
     else
       false -> {:error, :revision_mismatch}
       error -> error
+    end
+  end
+
+  defp check({:thickness, name, opts}, sources) do
+    with {:ok, result} <- fetch(sources, name),
+         {:ok, check} <- thickness(result, opts) do
+      {:ok, Map.put(check, :models, [to_string(name)]), nil}
     end
   end
 
