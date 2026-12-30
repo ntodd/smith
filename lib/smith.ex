@@ -40,8 +40,8 @@ defmodule Smith.Error do
 
     * `:step` — one-based operation index in construction order, or `nil`
       for an assembly member validation failure.
-    * `:operation` — the failed recipe operation, `:assembly`, `:joint` or
-      `:connect`, or the name of the function that was called.
+    * `:operation` — the failed recipe operation, `:assembly`, `:joint`,
+      `:connect` or `:attach`, or the name of the function that was called.
     * `:reason` — an error atom or a nested `Smith.Error` from a tool recipe.
     * `:option` — for `:invalid_options`, which option was wrong and how:
       `{:missing, key}`, `{:unknown, key}`, `{:duplicate, key}`,

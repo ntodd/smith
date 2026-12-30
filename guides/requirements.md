@@ -114,9 +114,8 @@ drawer =
   |> Assembly.part(:case, Smith.box(60, 40, 20) |> Smith.cut(Smith.box(60, 34, 14, at: {3, 3, 3})))
   |> Assembly.part(:tray, Smith.box(56, 33.4, 13.4, at: {3.4, 3.3, 3.3}))
   |> Assembly.part(:lip, Smith.box(2, 20, 4, at: {60.3, 10, 1}))
-  |> Assembly.joint(:rail, on: :case, at: Plane.yz())
-  |> Assembly.joint(:slide, on: :tray, at: Plane.yz())
-  |> Assembly.connect(:slide, to: :rail, kind: :linear, limits: [offset: {0, 60}])
+  |> Assembly.attach(:tray, on: :case, name: :slide,
+    at: Plane.yz(), kind: :linear, limits: [offset: {0, 60}])
   |> evaluate!()
 
 travel = assert_travel drawer,

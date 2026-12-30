@@ -42,7 +42,9 @@ defmodule Smith.Assembly.Joint do
 
   @doc false
   def resolve(entries, definitions, connections, move) do
-    with {:ok, definitions} <- definitions(entries, definitions),
+    with {:ok, definitions} <- expand(definitions, fn {joints, _} -> joints end),
+         {:ok, connections} <- expand(connections, fn {_, connection} -> [connection] end),
+         {:ok, definitions} <- definitions(entries, definitions),
          {:ok, graph, reports} <- connections(entries, definitions, connections),
          {:ok, entries} <- solve_all(entries, definitions, graph, move) do
       {:ok, entries, Enum.map(definitions, &world(entries, &1)), reports}
@@ -54,6 +56,52 @@ defmodule Smith.Assembly.Joint do
   @doc false
   def records(joints), do: Enum.map(joints, &Map.from_struct/1)
 
+  @coordinates %{
+    rigid: [],
+    revolute: [:angle],
+    linear: [:offset],
+    cylindrical: [:angle, :offset],
+    ball: [:angles]
+  }
+  @motion [:kind, :angle, :offset, :angles, :limits]
+
+  # An attachment is in both lists, so its parts take their place among the others.
+  defp expand(list, pick) do
+    with {:ok, lists} <-
+           Smith.Geometry.collect(list, fn
+             %{attach: member, options: opts} ->
+               with {:ok, parts} <- attachment(member, opts), do: {:ok, pick.(parts)}
+
+             item ->
+               {:ok, [item]}
+           end),
+         do: {:ok, Enum.concat(lists)}
+  end
+
+  # It stands for two joints and the connection between them.
+  defp attachment(member, opts) do
+    with :ok <- Options.check(opts, [:on, :at, :by, :name | @motion], [:on]),
+         name = Keyword.get(opts, :name, member),
+         :ok <- named(member, :invalid_part_name),
+         :ok <- named(name, :invalid_joint_name) do
+      at = Keyword.get(opts, :at, :xy)
+      mount = Assembly.key(name) <> "-mount"
+      source = %{name: name, options: [on: member, at: Keyword.get(opts, :by, at)]}
+      target = %{name: mount, options: [on: opts[:on], at: at]}
+      connection = %{from: name, options: [to: mount] ++ Keyword.take(opts, @motion)}
+      mark = &Map.put(&1, :attach, member)
+      {:ok, {[mark.(source), mark.(target)], mark.(connection)}}
+    else
+      {:error, reason} -> failure(:attach, member, reason)
+    end
+  end
+
+  defp named(name, reason), do: if(Assembly.valid_name?(name), do: :ok, else: {:error, reason})
+
+  # The caller of an attachment did not write the joints and the connection inside it.
+  defp blame(%{attach: member}, _, _, reason), do: failure(:attach, member, reason)
+  defp blame(_, operation, part, reason), do: failure(operation, part, reason)
+
   defp definitions(entries, definitions) do
     Enum.reduce_while(definitions, {:ok, []}, fn definition, {:ok, result} ->
       name = Assembly.key(definition.name)
@@ -61,10 +109,10 @@ defmodule Smith.Assembly.Joint do
 
       cond do
         not Assembly.valid_name?(definition.name) ->
-          {:halt, failure(:joint, definition.name, :invalid_joint_name)}
+          {:halt, blame(definition, :joint, definition.name, :invalid_joint_name)}
 
         Enum.any?(result, &(&1.name == name)) ->
-          {:halt, failure(:joint, name, :duplicate_joint)}
+          {:halt, blame(definition, :joint, name, :duplicate_joint)}
 
         true ->
           case definition(entries, opts) do
@@ -73,7 +121,7 @@ defmodule Smith.Assembly.Joint do
               {:cont, {:ok, result ++ [joint]}}
 
             {:error, reason} ->
-              {:halt, failure(:joint, name, reason)}
+              {:halt, blame(definition, :joint, name, reason)}
           end
       end
     end)
@@ -108,11 +156,18 @@ defmodule Smith.Assembly.Joint do
           limits: limits
         }
 
-        edge = %{from: from, to: report.to, target: hd(target.member), motion: motion}
+        edge = %{
+          from: from,
+          to: report.to,
+          target: hd(target.member),
+          motion: motion,
+          connection: connection
+        }
+
         {:cont, {:ok, Map.put(graph, hd(source.member), edge), reports ++ [report]}}
       else
         {:error, reason} ->
-          {:halt, failure(:connect, from, reason)}
+          {:halt, blame(connection, :connect, from, reason)}
       end
     end)
   end
@@ -144,7 +199,7 @@ defmodule Smith.Assembly.Joint do
         {:ok, entries, done}
 
       MapSet.member?(visiting, owner) ->
-        failure(:connect, owner, :connection_cycle)
+        blame(graph[owner].connection, :connect, owner, :connection_cycle)
 
       not Map.has_key?(graph, owner) ->
         {:ok, entries, MapSet.put(done, owner)}
@@ -170,7 +225,7 @@ defmodule Smith.Assembly.Joint do
 
           case move.(Enum.at(entries, index), delta) do
             {:ok, entry} -> {:ok, List.replace_at(entries, index, entry), MapSet.put(done, owner)}
-            {:error, reason} -> failure(:connect, owner, reason)
+            {:error, reason} -> blame(edge.connection, :connect, owner, reason)
           end
         end
     end
@@ -197,17 +252,9 @@ defmodule Smith.Assembly.Joint do
     %{definition | frame: Frame.compose(entry.pose, definition.frame)}
   end
 
-  @coordinates %{
-    rigid: [],
-    revolute: [:angle],
-    linear: [:offset],
-    cylindrical: [:angle, :offset],
-    ball: [:angles]
-  }
-
   defp motion(opts) do
     # An unsupported kind has no coordinates to allow, so check it first.
-    with :ok <- Options.check(opts, [:to, :angle, :offset, :angles, :limits, kind: &kind?/1]),
+    with :ok <- Options.check(opts, [:to, {:kind, &kind?/1} | @motion -- [:kind]]),
          kind = Keyword.get(opts, :kind, :rigid),
          fields = @coordinates[kind],
          rules = [:to, :kind, :limits | Enum.map(fields, &{&1, value(&1)})],

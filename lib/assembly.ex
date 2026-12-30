@@ -147,7 +147,69 @@ defmodule Smith.Assembly do
     do: %{assembly | joints: assembly.joints ++ [%{name: name, options: opts}]}
 
   @doc """
+  Attaches one member to another in a single call.
+
+  This is `joint/3` on both members and `connect/3` between them:
+
+      iex> recipe =
+      ...>   Smith.Assembly.new(:cabinet)
+      ...>   |> Smith.Assembly.part(:case, Smith.box(40, 30, 20))
+      ...>   |> Smith.Assembly.part(:door, Smith.box(1, 30, 20, at: {40.5, 0, 0}))
+      ...>   |> Smith.Assembly.attach(:door,
+      ...>     on: :case,
+      ...>     at: Smith.Plane.new(normal: {0, 0, -1}, origin: {40.5, 0, 0}),
+      ...>     kind: :revolute,
+      ...>     limits: [angle: {0, 120}]
+      ...>   )
+      iex> {:ok, cabinet} = Smith.evaluate(recipe)
+      iex> {:ok, open} = Smith.Assembly.pose(cabinet, door: 90)
+      iex> [%{from: from, to: to, values: values}] = open.connections
+      iex> {from, to, values}
+      {"door", "door-mount", %{angle: 90}}
+
+  `member` moves. It is a part, reference or subassembly at this level, and so is the
+  member it is attached to.
+
+  ## Options
+
+    * `:on`: the member that `member` follows. Required.
+    * `:at`: a `Smith.Plane` in the original coordinates of the `:on` member, or `:xy`,
+      `:xz` or `:yz`. Its normal is the axis to turn about or slide along. Default `:xy`.
+    * `:by`: the plane of `member` that comes to lie on `:at`, in the original
+      coordinates of `member`. The default is `:at`, which leaves two parts that were
+      drawn in place where they are.
+    * `:kind`, `:angle`, `:offset`, `:angles` and `:limits`: the motion, as in
+      `connect/3`. The default `:rigid` fixes the part.
+    * `:name`: the name of the joint. Default: the member's name.
+
+  `pose/2` and `Smith.Motion.move/3` use this name for the coordinate, or with a suffix
+  such as `"door.angle"` if the kind has several. A rigid attachment has none.
+
+  The joint on the other member is called `"<name>-mount"`. Both joints can be fetched
+  and can carry other connections. A name that is taken returns `:duplicate_joint`.
+
+  A member can have one connection, and it replaces the member's own `:position` and
+  `:rotation`. For a joint inside a nested assembly, use `connect/3`.
+
+  Mistakes are reported by `Smith.evaluate/1` as a `Smith.Error` with operation
+  `:attach` and the member as `part`.
+  """
+  @spec attach(t(), atom() | String.t(), keyword()) :: t()
+  def attach(%__MODULE__{} = assembly, member, opts) do
+    # Evaluation expands it, so that mistakes surface there, like all others.
+    attachment = %{attach: member, options: opts}
+
+    %{
+      assembly
+      | joints: assembly.joints ++ [attachment],
+        connections: assembly.connections ++ [attachment]
+    }
+  end
+
+  @doc """
   Connects a moving attachment frame to a target frame.
+
+  Use `attach/3` instead if neither joint exists yet.
 
   `source` and required `to:` are joint names or paths to joints in
   nested instances. The source's top-level member moves as a rigid unit,
@@ -568,8 +630,11 @@ defmodule Smith.Assembly do
         {:cont, {:ok, [evaluated | results], cache}}
       else
         {:error, %Error{} = error} ->
+          # The name may be what is wrong, and then it need not be a string.
           part =
-            if error.part, do: key(entry.name) <> "/" <> key(error.part), else: entry.name
+            if error.part,
+              do: key(entry.name) <> "/" <> (key(error.part) || inspect(error.part)),
+              else: entry.name
 
           {:halt, {:error, %{error | part: part}}}
 

@@ -13,7 +13,7 @@ case Smith.box(20, 10, 4)
 end
 ```
 
-`Smith.Error` contains `step` (one-based construction index), `operation`, `reason`, `option`, and optional `part`. Nested tool failures retain their nested error. Assembly option/name errors use `operation: :assembly` and may have no step. Joint definition and connection failures use `:joint` or `:connect`, with the affected name/path in `part`. Invalid top-level recipe terms return `:invalid_recipe`; an empty model returns `:empty_model`.
+`Smith.Error` contains `step` (one-based construction index), `operation`, `reason`, `option`, and optional `part`. Nested tool failures retain their nested error. Assembly option/name errors use `operation: :assembly` and may have no step. Joint definition and connection failures use `:joint` or `:connect`, with the affected name/path in `part`. A failed `Smith.Assembly.attach/3` uses `:attach` with the attached member. Invalid top-level recipe terms return `:invalid_recipe`; an empty model returns `:empty_model`.
 
 ### Wrong options
 

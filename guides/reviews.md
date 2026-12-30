@@ -31,10 +31,8 @@ alias Smith.{Assembly, Inspection, Plane, Review}
   |> Assembly.part(:carriage, Smith.box(20, 24, 8, at: {0, 3, 5}),
     exploded_offset: {0, 0, 18})
   |> Assembly.part(:stop, Smith.box(4, 30, 12, at: {68, 0, 4}))
-  |> Assembly.joint(:track, on: :base, at: Plane.yz())
-  |> Assembly.joint(:travel, on: :carriage, at: Plane.yz())
-  |> Assembly.connect(:travel, to: :track, kind: :linear,
-    limits: [offset: {0, 56}], offset: 10)
+  |> Assembly.attach(:carriage, on: :base, name: :travel,
+    at: Plane.yz(), kind: :linear, limits: [offset: {0, 56}], offset: 10)
   |> Smith.evaluate()
 
 {:ok, _} = Review.export(stage,

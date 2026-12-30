@@ -52,6 +52,9 @@
 - Move the joints of an evaluated assembly with `Smith.Assembly.pose/2`, as in
   `Smith.Assembly.pose(result, door: 30)`. The parts are not built again. It takes the
   coordinate names of `Smith.Motion.move/3`, so the `pose` of a sequence event works too.
+- Attach a part to another in one call with `Smith.Assembly.attach/3`, as in
+  `Smith.Assembly.attach(cabinet, :door, on: :case, at: hinge, kind: :revolute)`. It is
+  short for a `joint/3` on each part and the `connect/3` between them.
 - `Smith.Assembly.fetch_member/2` returns one member as `members/1` describes it, with
   its pose and options.
 - A custom plane whose X direction is nearly parallel to its normal now has square

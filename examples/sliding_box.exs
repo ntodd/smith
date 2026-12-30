@@ -92,25 +92,24 @@ defmodule SlidingBox do
     |> Assembly.part(:lid, lid(p), exploded_offset: {0, 0, 40})
     |> Assembly.part(:catch, catch_block(p), exploded_offset: {0, 0, 24})
     |> Assembly.part(:tray, tray(), exploded_offset: {0, 0, 20})
-    |> Assembly.joint(:rail, on: :shell, at: Plane.yz())
-    |> Assembly.joint(:floor, on: :shell)
-    |> Assembly.joint(:lid_travel, on: :lid, at: Plane.yz())
-    |> Assembly.joint(:catch_travel, on: :catch)
-    |> Assembly.joint(:tray_lift, on: :tray)
-    |> Assembly.connect(:lid_travel,
-      to: :rail,
+    |> Assembly.attach(:lid,
+      on: :shell,
+      name: :lid_travel,
+      at: Plane.yz(),
       kind: :linear,
       offset: pose[:lid_travel],
       limits: [offset: {-1, 80}]
     )
-    |> Assembly.connect(:catch_travel,
-      to: :floor,
+    |> Assembly.attach(:catch,
+      on: :shell,
+      name: :catch_travel,
       kind: :linear,
       offset: pose[:catch_travel],
       limits: [offset: {-2.5, 0}]
     )
-    |> Assembly.connect(:tray_lift,
-      to: :floor,
+    |> Assembly.attach(:tray,
+      on: :shell,
+      name: :tray_lift,
       kind: :linear,
       offset: pose[:tray_lift],
       limits: [offset: {0, 40}]

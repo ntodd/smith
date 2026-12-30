@@ -40,6 +40,29 @@ reversal for mating faces. Define opposing local frames if that is what the
 design requires. A connection overrides the moving member's initial position
 and rotation; geometry within that member stays rigid.
 
+## Attach in one call
+
+Most joints connect two parts at one place and are used once. `Smith.Assembly.attach/3`
+defines both frames and the connection together. This is the same hinge:
+
+```elixir
+hinge = Assembly.new(:hinge)
+  |> Assembly.part(:base, Smith.box(20, 20, 4))
+  |> Assembly.part(:arm, Smith.box(30, 6, 3))
+  |> Assembly.attach(:arm, on: :base,
+    at: Plane.xy(origin: {10, 10, 4.4}), by: Plane.xy(origin: {3, 3, 0}),
+    kind: :revolute, angle: 45, limits: [angle: {-90, 90}])
+```
+
+`at:` is the plane on the base and `by:` the plane on the arm that comes to lie on it. If
+both parts are drawn in place, leave `by:` out. At zero the arm is then where it was drawn,
+and `at:` is the axis it turns about or slides along.
+
+The joint has the name of the part that moves, so its coordinate is `arm`. The joint on
+the base is called `arm-mount`. With `name: :swing` they are `swing` and `swing-mount`. Use
+`joint/3` and `connect/3` when several parts share a frame, or when a joint belongs to a
+nested assembly.
+
 ## Choose the allowed motion
 
 | Kind | Coordinates | Motion |
