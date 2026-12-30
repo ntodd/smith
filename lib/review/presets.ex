@@ -1,6 +1,6 @@
 defmodule Smith.Review.Presets do
   @moduledoc false
-  alias Smith.{Assembly, Geometry, Plane}
+  alias Smith.{Assembly, Geometry, Options, Plane}
   alias Smith.Assembly.Frame
 
   @views [nil, :isometric, :top, :bottom, :front, :back, :left, :right]
@@ -11,12 +11,8 @@ defmodule Smith.Review.Presets do
   defguardp proper_list(values) when is_list(values) and length(values) >= 0
 
   def build(result, scene, opts) do
-    with true <- Geometry.options(opts, [:scenes, :annotations]),
-         scenes when proper_list(scenes) <- Keyword.get(opts, :scenes, []),
-         notes when proper_list(notes) <- Keyword.get(opts, :annotations, []) do
-      compile(result, scene, scenes, notes)
-    else
-      _ -> {:error, :invalid_options}
+    with :ok <- Options.check(opts, scenes: &Options.list?/1, annotations: &Options.list?/1) do
+      compile(result, scene, Keyword.get(opts, :scenes, []), Keyword.get(opts, :annotations, []))
     end
   end
 

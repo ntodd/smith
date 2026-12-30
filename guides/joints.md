@@ -58,7 +58,7 @@ They are pose parameters, not a unique description of orientation.
 `limits:` is an optional keyword list of inclusive `{minimum, maximum}` pairs.
 Use `:angle` and/or `:offset` for axis joints, and `:x`, `:y`, `:z` for ball
 angles. An omitted limit is unbounded. Incorrect keys or reversed intervals
-return `:invalid_options`; a coordinate outside its interval returns `:joint_limit`.
+return `:invalid_options` and name the option; a coordinate outside its interval returns `:joint_limit`.
 Values are checked as supplied, without clamping or wrapping angles.
 
 ```elixir

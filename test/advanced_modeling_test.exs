@@ -30,7 +30,9 @@ defmodule Smith.AdvancedModelingTest do
   test "empty queries return lists; feature selections reject emptiness and incorrect counts" do
     body = result(Smith.box(20, 16, 10))
     assert {:ok, []} = Smith.faces(body, Selector.type(:sphere))
-    assert {:error, :invalid_options} = Smith.faces(body, Selector.facing(:bad))
+
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
+             Smith.faces(body, Selector.facing(:bad))
 
     assert {:error, :invalid_selector_result} =
              Smith.edges(body, Selector.where(fn _ -> :yes end))
@@ -184,7 +186,10 @@ defmodule Smith.AdvancedModelingTest do
     assert normal < -0.99
     turned = result(Smith.box(20, 16, 10) |> Smith.rotate({0, 1, 0}, 90))
     assert {:ok, [_]} = Smith.faces(turned, Selector.facing(:x))
-    assert {:error, :invalid_options} = Smith.edges(body, Selector.facing(:z))
+
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
+             Smith.edges(body, Selector.facing(:z))
+
     assert {:ok, []} = Smith.faces(body, Selector.type(:sphere) |> Selector.at_max(:z))
   end
 

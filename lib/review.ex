@@ -7,14 +7,12 @@ defmodule Smith.Review do
   extractable tessellated geometry, not source recipes, native shapes or STEP.
   A mesh is a visual approximation, not a measurement or a clearance check.
   """
-  alias Smith.Geometry
+  alias Smith.{Geometry, Options}
   alias Smith.Review.{Evidence, HTML, Motion, Presets, Scene, Sequence, Studio}
 
   @cameras [:isometric, :top, :bottom, :front, :back, :left, :right]
   @views [:installed, :display, :exploded | @cameras]
   @presentation [:controls, :scenes, :annotations, :inspections, :sequence, :studio]
-  @options [:path, :title, :views, :edges, :references, :tolerance, :angular_tolerance, :variants] ++
-             @presentation
 
   @doc """
   Writes a single HTML file to the required `:path` in an existing directory.
@@ -75,7 +73,7 @@ defmodule Smith.Review do
 
   On success returns the path, byte count, geometry revision and a SHA-256
   export ID covering the data and viewer. Changing the file name alone doesn't
-  change that ID. Returns `{:error, :invalid_options}`, `{:error, :revision_mismatch}`
+  change that ID. Returns a `Smith.Error` naming a bad option, `{:error, :revision_mismatch}`
   or the underlying modeling, native or file error. A failed export does not
   overwrite an existing file.
   """
@@ -83,10 +81,10 @@ defmodule Smith.Review do
           {:ok,
            %{path: String.t(), bytes: pos_integer(), revision: String.t(), export_id: String.t()}}
           | {:error, term()}
-  def export(source, opts) do
-    with true <- Geometry.options(opts, @options),
-         views = Keyword.get(opts, :views, @cameras),
-         true <- valid?(opts, views),
+  def export(source, opts), do: source |> write(opts) |> Options.label(:review)
+
+  defp write(source, opts) do
+    with :ok <- Options.check(opts, rules(), [:path]),
          {:ok, result} <- Geometry.inspection_result(source),
          {:ok, scene} <- design(result, opts),
          {:ok, variants} <- variants(Keyword.get(opts, :variants, []), opts),
@@ -104,7 +102,8 @@ defmodule Smith.Review do
 
       HTML.write(data, opts[:path])
     else
-      false -> {:error, :invalid_options}
+      # A variant shares its name with the installed design or another variant.
+      false -> Options.invalid(:variants)
       error -> error
     end
   end
@@ -118,19 +117,23 @@ defmodule Smith.Review do
   defp design(result, opts) do
     with {:ok, opts} <- Sequence.options(result, opts),
          {:ok, scene} <- Scene.build(result, opts),
-         {:ok, motion} <- Motion.build(result, Keyword.get(opts, :controls, []), scene.items),
+         {:ok, motion} <-
+           result
+           |> Motion.build(Keyword.get(opts, :controls, []), scene.items)
+           |> Options.value(:controls),
          {:ok, stills} <- Studio.build(result, scene, opts),
          scene = Map.merge(scene, motion) |> Map.put(:stills, stills),
          {:ok, sequence} <- Sequence.build(scene, opts[:sequence]),
          {:ok, presets} <-
            Presets.build(result, scene, Keyword.take(opts, [:scenes, :annotations])),
          {:ok, evidence} <-
-           Evidence.build(
-             result,
+           result
+           |> Evidence.build(
              scene,
              Keyword.get(opts, :inspections, %{}),
              Keyword.take(opts, [:tolerance, :angular_tolerance])
-           ) do
+           )
+           |> Options.value(:inspections) do
       meshes = Map.merge(scene.meshes, evidence.meshes)
 
       {:ok,
@@ -152,34 +155,40 @@ defmodule Smith.Review do
             model -> {model, []}
           end
 
-        with true <- text?(to_string(key)) and Geometry.options(local, @presentation),
+        with true <- text?(to_string(key)),
+             :ok <- Options.check(local, @presentation),
              {:ok, result} <- Geometry.inspection_result(source),
              {:ok, scene} <- design(result, local ++ common) do
           {:ok, %{scene | name: String.trim(to_string(key))}}
         else
-          false -> {:error, :invalid_options}
+          false -> Options.invalid(:variants)
           error -> error
         end
 
       _ ->
-        {:error, :invalid_options}
+        Options.invalid(:variants)
     end)
   end
 
-  defp variants(_, _), do: {:error, :invalid_options}
+  defp variants(_, _), do: Options.invalid(:variants)
 
-  defp valid?(opts, views) when length(views) in 1..length(@views)//1 do
-    text?(opts[:path]) and text?(Keyword.get(opts, :title, "Model")) and
-      views == Enum.uniq(views) and
-      Enum.all?(views, &(&1 in @views)) and
-      Enum.all?([:edges, :references], &is_boolean(Keyword.get(opts, &1, false))) and
-      Enum.all?([:tolerance, :angular_tolerance], fn key ->
-        value = Keyword.get(opts, key, 1)
-        is_number(value) and value > 0
-      end)
+  defp rules do
+    [
+      :variants,
+      path: &text?/1,
+      title: &text?/1,
+      views: &views?/1,
+      edges: &is_boolean/1,
+      references: &is_boolean/1,
+      tolerance: &Options.positive?/1,
+      angular_tolerance: &Options.positive?/1
+    ] ++ @presentation
   end
 
-  defp valid?(_, _), do: false
+  defp views?(views) when length(views) in 1..length(@views)//1,
+    do: views == Enum.uniq(views) and Enum.all?(views, &(&1 in @views))
+
+  defp views?(_), do: false
 
   defp text?(s),
     do:

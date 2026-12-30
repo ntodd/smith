@@ -267,7 +267,7 @@ defmodule Smith.ThicknessTest do
           [point: @z, mode: :normal, direction: @z],
           [point: @z, mode: :section, normal: @z, direction: @z]
         ] do
-      assert {:error, :invalid_options} = Measure.thickness_at(body, opts)
+      assert {:error, %Smith.Error{reason: :invalid_options}} = Measure.thickness_at(body, opts)
     end
 
     for opts <- [
@@ -278,7 +278,7 @@ defmodule Smith.ThicknessTest do
           [minimum: 1, tolerance: -1],
           [minimum: 1, mode: :other]
         ] do
-      assert {:error, :invalid_options} = Inspection.thickness(body, opts)
+      assert {:error, %Smith.Error{reason: :invalid_options}} = Inspection.thickness(body, opts)
     end
 
     assert {:ok, %{status: :error, errors: [%{reason: :sample_limit}]}} =

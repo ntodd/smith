@@ -136,7 +136,13 @@ defmodule Smith.ReviewMotionTest do
       assert {:error, :revision_mismatch} = Motion.build(stale, [:lid_travel], scene.items)
 
       assert {:error, :revision_mismatch} =
-               Inspection.travel(stale, joint: :lid_travel, offset: {4, 5}, against: [:base])
+               Inspection.travel(stale,
+                 joint: :lid_travel,
+                 offset: {4, 5},
+                 against: [:base],
+                 tolerance: 0,
+                 resolution: 1
+               )
     end
   end
 

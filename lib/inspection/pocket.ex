@@ -1,15 +1,15 @@
 defmodule Smith.Inspection.Pocket do
   @moduledoc false
   alias Smith.Features.Pocket
-  alias Smith.Geometry
+  alias Smith.{Geometry, Options}
   alias Smith.Inspection.Travel
 
   @analysis ~w(minimum tolerance resolution method max_evaluations volume_tolerance)a
 
   def inspect_source(stock, reference, opts) do
-    with true <- Keyword.keyword?(opts),
+    with :ok <- if(Keyword.keyword?(opts), do: :ok, else: Options.malformed()),
          {analysis, options} = Keyword.split(opts, @analysis),
-         true <- Geometry.options(analysis, @analysis),
+         :ok <- Options.check(analysis, Travel.rules()),
          {:ok, source} <- Geometry.result(stock),
          {:ok, cut} <- Pocket.analyze(source.shape, reference, options, &shape/1, :inspect),
          {:ok, result} <- Geometry.snapshot(cut.shape),
@@ -49,9 +49,6 @@ defmodule Smith.Inspection.Pocket do
          travel: Map.new(checks),
          minimum_clearance: minimum
        }}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   end
 

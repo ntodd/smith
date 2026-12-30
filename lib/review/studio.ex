@@ -1,6 +1,6 @@
 defmodule Smith.Review.Studio do
   @moduledoc false
-  alias Smith.{Assembly, Geometry, Plane, Render}
+  alias Smith.{Assembly, Geometry, Options, Plane, Render}
 
   def build(result, scene, opts) do
     first = hd(Keyword.get(opts, :views, [:isometric]))
@@ -18,18 +18,16 @@ defmodule Smith.Review.Studio do
         render(result, scene, [first], config ++ mesh_opts)
 
       {:ok, studio} ->
-        with true <-
-               Geometry.options(studio, [:views, :width, :height, :quality, :threads, :timeout]),
-             [_ | _] = views <- Keyword.get(studio, :views, [:installed]),
-             true <- valid_views?(views) do
+        rules = [:width, :height, :quality, :threads, :timeout, views: &valid_views?/1]
+
+        with :ok <- Options.ensure(Keyword.keyword?(studio), :studio),
+             :ok <- Options.check(studio, rules) do
           render(
             result,
             scene,
-            views,
+            Keyword.get(studio, :views, [:installed]),
             [renderer: :raytrace] ++ Keyword.delete(studio, :views) ++ mesh_opts
           )
-        else
-          _ -> {:error, :invalid_options}
         end
     end
   end
@@ -52,7 +50,7 @@ defmodule Smith.Review.Studio do
           else: {:installed, view}
 
       with {:ok, layers} <- layers(result, scene, layout),
-           {:ok, png} <- Render.png(layers, [view: camera] ++ opts) do
+           {:ok, png} <- Render.image(layers, [view: camera] ++ opts) do
         {:ok, %{renderer: Keyword.fetch!(opts, :renderer), view: view, png: Base.encode64(png)}}
       end
     end)

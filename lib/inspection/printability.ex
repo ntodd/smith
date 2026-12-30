@@ -1,6 +1,6 @@
 defmodule Smith.Inspection.Printability do
   @moduledoc false
-  alias Smith.{Geometry, Inspection, Print, PrintProfile, PrintPlacement}
+  alias Smith.{Geometry, Inspection, Options, Print, PrintProfile, PrintPlacement}
 
   @axes [
     top: {0, 0, 1},
@@ -30,8 +30,8 @@ defmodule Smith.Inspection.Printability do
   end
 
   def orientations(source, opts) do
-    with true <-
-           Geometry.options(opts, [:candidates | @options -- [:print_rotation, :build_direction]]),
+    with :ok <-
+           Options.check(opts, [:candidates | @options -- [:print_rotation, :build_direction]]),
          {names, common} = Keyword.pop(opts, :candidates, Keyword.keys(@axes)),
          {:ok, axes} <- candidates(names),
          {:ok, input} <- input(source, common),
@@ -64,9 +64,6 @@ defmodule Smith.Inspection.Printability do
          profile_revision: input.profile.revision,
          candidates: Enum.sort_by(entries, &rank/1)
        }}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   end
 
@@ -74,15 +71,15 @@ defmodule Smith.Inspection.Printability do
     with {:ok, axes} <-
            Geometry.collect(names, fn name ->
              dir = if is_atom(name), do: Keyword.get(@axes, name), else: name
-             with {:ok, axis} <- Geometry.unit(dir), do: {:ok, axis}
+             dir |> Geometry.unit() |> Options.value(:candidates)
            end) do
       if Enum.uniq(axes) == axes,
         do: {:ok, Enum.zip(names, axes)},
-        else: {:error, :invalid_options}
+        else: Options.invalid(:candidates)
     end
   end
 
-  defp candidates(_), do: {:error, :invalid_options}
+  defp candidates(_), do: Options.invalid(:candidates)
 
   defp rank(%{coverage: :inconclusive}), do: {true, true, true, nil, nil, nil, nil}
 
@@ -92,17 +89,17 @@ defmodule Smith.Inspection.Printability do
   end
 
   defp input(source, opts) do
-    with true <- Geometry.options(opts, @options),
-         resolution = Keyword.get(opts, :resolution, 0.5),
-         true <- is_number(resolution) and resolution > 0,
-         true <- Keyword.get(opts, :max_samples, 100_000) in 1..1_000_000,
+    rules =
+      [
+        resolution: &Options.positive?/1,
+        max_samples: &(&1 in 1..1_000_000),
+        checks: &checks?/1
+      ] ++ (@options -- [:resolution, :max_samples, :checks])
+
+    with :ok <- Options.check(opts, rules),
          checks = Keyword.get(opts, :checks, @defaults),
-         true <- checks?(checks),
          {:ok, profile, printable, finished} <- prepare(source, opts) do
       {:ok, %{checks: checks, profile: profile, printable: printable, finished: finished}}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   end
 
@@ -117,7 +114,7 @@ defmodule Smith.Inspection.Printability do
 
   defp prepare(source, opts) do
     with profile <- Keyword.get_lazy(opts, :profile, fn -> PrintProfile.preset(:pla) end),
-         :ok <- PrintProfile.validate(profile),
+         :ok <- PrintProfile.check(profile),
          {:ok, result} <- Geometry.result(source),
          {:ok, [_ | _]} <- OCEx.solids(result.shape) do
       {:ok, profile, result, result}
@@ -152,7 +149,7 @@ defmodule Smith.Inspection.Printability do
              do: spec(check, input.profile, up, opts)
            ),
          {:ok, base} <-
-           Inspection.run(%{model: input.finished},
+           Inspection.evaluate(%{model: input.finished},
              profile: input.profile,
              features: %{model: Keyword.get(opts, :features, %{})},
              checks: specs
@@ -212,19 +209,22 @@ defmodule Smith.Inspection.Printability do
   defp printable_report(base, %{finished: result, printable: result}), do: {:ok, base}
 
   defp printable_report(_, input),
-    do: Inspection.run(%{model: input.printable}, profile: input.profile)
+    do: Inspection.evaluate(%{model: input.printable}, profile: input.profile)
 
   defp coverage(input, opts, true) do
     settings = Keyword.drop(opts, [:features, :checks]) |> Keyword.put(:profile, input.profile)
-    with {:ok, a} <- Inspection.bridges(input.printable, settings), do: {:ok, a.placement, a}
+
+    with {:ok, a} <- Inspection.Bridges.inspect_source(input.printable, settings),
+         do: {:ok, a.placement, a}
   end
 
   defp coverage(input, opts, false) do
     if Keyword.has_key?(opts, :directions) do
-      {:error, :invalid_options}
+      # Only layer checks look at a direction, and none was requested.
+      Options.conflict(:directions)
     else
       with {:ok, _, placement} <-
-             PrintPlacement.resolve(
+             PrintPlacement.settle(
                input.printable.shape,
                PrintPlacement.inspection_options(opts)
              ),

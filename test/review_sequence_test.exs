@@ -103,8 +103,12 @@ defmodule Smith.ReviewSequenceTest do
     report = check(gate, passing())
     assert {:error, :revision_mismatch} = export(dir, gate(1), sequence: report)
     assert {:error, :revision_mismatch} = export(dir, Smith.box(1, 1, 1), sequence: report)
-    assert {:error, :invalid_options} = export(dir, gate, sequence: passing())
-    assert {:error, :invalid_options} = export(dir, gate, sequence: %{kind: :sequence})
+
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
+             export(dir, gate, sequence: passing())
+
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
+             export(dir, gate, sequence: %{kind: :sequence})
 
     hasty = check(gate, Motion.move(Motion.new(), %{"lift.offset" => 6, "drive" => 24}))
     variants = [{"Together", {gate, sequence: hasty}}]
@@ -150,7 +154,9 @@ defmodule Smith.ReviewSequenceTest do
           :report
         ] do
       assert {:error, reason} = export(dir, gate, sequence: broken)
-      assert reason in [:invalid_options, :unknown_joint]
+
+      assert match?(%Smith.Error{operation: :review, option: {:invalid, :sequence}}, reason) or
+               reason == :unknown_joint
     end
 
     # Another spelling of the same coordinate is not the one the poses use.
@@ -168,7 +174,8 @@ defmodule Smith.ReviewSequenceTest do
         phases: Enum.map(report.phases, &%{&1 | from: spelled.(&1.from), to: spelled.(&1.to)})
     }
 
-    assert {:error, :invalid_options} = export(dir, gate, sequence: respelled)
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
+             export(dir, gate, sequence: respelled)
 
     # Labels in the coordinate list are not what the controls are built from.
     renamed = %{report | coordinates: Enum.map(report.coordinates, &%{&1 | joint: "missing"})}

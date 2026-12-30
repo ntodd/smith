@@ -78,7 +78,7 @@ defmodule Smith.ReviewTest do
           [path: path, tolerance: 0],
           [path: path, references: 1]
         ] do
-      assert {:error, :invalid_options} = Review.export(result, opts)
+      assert {:error, %Smith.Error{reason: :invalid_options}} = Review.export(result, opts)
     end
 
     assert {:error, :revision_mismatch} = Review.export(%{result | revision: "stale"}, path: path)

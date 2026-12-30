@@ -54,9 +54,8 @@ defmodule Smith.Sketch do
       the local bounds lands at `:at`.
 
   `align: :none` uses the unaligned rectangle `{0, 0}..{width, height}`,
-  then adds `:at`. Unknown/duplicate options return
-  `:invalid_sketch_options` at evaluation; unsupported alignments return
-  `:invalid_alignment`.
+  then adds `:at`. Evaluation names a wrong option in its `Smith.Error`;
+  unsupported alignments return `:invalid_alignment`.
 
       iex> sketch = Smith.Sketch.rectangle(4, 6, align: {:min, :max}, at: {10, 20})
       iex> {:ok, face} = Smith.evaluate(sketch)
@@ -372,9 +371,7 @@ defmodule Smith.Sketch do
 
   @doc false
   def extrude(sketch, height, opts) when is_number(height) and height != 0 do
-    if Plane.keywords?(opts, [:both, :taper]) and
-         is_boolean(Keyword.get(opts, :both, false)) and
-         is_number(Keyword.get(opts, :taper, 0)) do
+    with :ok <- Smith.Options.check(opts, both: &is_boolean/1, taper: &Smith.Options.number?/1) do
       if not Keyword.get(opts, :both, false) and Keyword.get(opts, :taper, 0) == 0 do
         extrude(sketch, height)
       else
@@ -382,8 +379,6 @@ defmodule Smith.Sketch do
              {:ok, face} <- evaluate(sketch),
              do: OCEx.extrude(face, Plane.scale(frame.n, height), opts)
       end
-    else
-      {:error, :invalid_options}
     end
   end
 
@@ -406,18 +401,13 @@ defmodule Smith.Sketch do
 
   defp prepare(%__MODULE__{} = sketch, inherited) do
     opts = sketch.options
-    allowed = if sketch.kind == :profile, do: [:on, :at], else: [:on, :at, :align]
+    allowed = if sketch.kind == :profile, do: [:on], else: [:on, :align]
 
-    with true <- Plane.keywords?(opts, allowed),
-         true <- point?(Keyword.get(opts, :at, {0, 0})),
+    with :ok <- Smith.Options.check(opts, [{:at, &point?/1} | allowed]),
          {:ok, frame} <- sketch_frame(sketch, inherited),
          {:ok, base} <- base(sketch.kind, sketch.data, opts),
-         :ok <- rounding(base, sketch.rounding) do
-      {:ok, base, frame}
-    else
-      false -> {:error, :invalid_sketch_options}
-      error -> error
-    end
+         :ok <- rounding(base, sketch.rounding),
+         do: {:ok, base, frame}
   end
 
   defp prepare(_, _), do: {:error, :invalid_sketch}
@@ -719,7 +709,7 @@ defmodule Smith.Sketch do
   defp area(points),
     do: Enum.reduce(lines(points), 0, fn {:line, a, b}, sum -> sum + cross(a, b) end) / 2
 
-  defp point?({x, y}), do: is_number(x) and is_number(y)
+  defp point?({x, y}), do: Smith.Options.number?(x) and Smith.Options.number?(y)
   defp point?(_), do: false
   defp add({a, b}, {x, y}), do: {a + x, b + y}
   defp sub({a, b}, {x, y}), do: {a - x, b - y}

@@ -169,7 +169,10 @@ defmodule Smith.TravelTest do
     assert {:ok, p} = Inspection.travel_pose(t, at: 0, against: :rail)
     assert {:ok, []} = OCEx.solids(p.intersection.shape)
     assert {:error, :ambiguous_selection} = Inspection.travel_pose(t, at: 1)
-    assert {:error, :invalid_options} = Inspection.travel_pose(t, at: 9, against: :rail)
+
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
+             Inspection.travel_pose(t, at: 9, against: :rail)
+
     assert {:error, :unknown_model} = Inspection.travel_pose(t, at: 0, against: :unknown)
     stale = put_in(t, [:sources, :obstacles, "rail", Access.key(:shape)], p.moving.shape)
     assert {:error, :revision_mismatch} = Inspection.travel_pose(stale, at: :first_interference)
@@ -237,11 +240,11 @@ defmodule Smith.TravelTest do
           [tolerance: -1],
           [foo: 1]
         ] do
-      assert {:error, :invalid_options} = slide(%{stop: cube(9)}, opts)
+      assert {:error, %Smith.Error{reason: :invalid_options}} = slide(%{stop: cube(9)}, opts)
     end
 
-    assert {:error, :invalid_options} = slide(%{})
-    assert {:error, :invalid_options} = slide([cube(4) | :bad])
+    assert {:error, %Smith.Error{reason: :invalid_options}} = slide(%{})
+    assert {:error, %Smith.Error{reason: :invalid_options}} = slide([cube(4) | :bad])
     assert {:error, :invalid_name} = slide(%{nil => cube(4)})
     assert {:error, :duplicate_name} = slide(%{:stop => cube(4), "stop" => cube(6)})
     {:ok, edge} = OCEx.edge({0, 0, 0}, {1, 0, 0})

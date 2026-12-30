@@ -31,7 +31,7 @@ defmodule Smith.Part do
 
   See the [export guide](exporting.html) for a worked example.
   """
-  alias Smith.{Geometry, Material, Model}
+  alias Smith.{Geometry, Material, Model, Options}
   alias Smith.Part.Result
   defstruct [:name, :options, entries: []]
   @opaque t :: %__MODULE__{name: atom() | String.t(), options: keyword(), entries: list()}
@@ -58,8 +58,8 @@ defmodule Smith.Part do
   Reuse a `Smith.Material` value to share its 3MF material entry.
 
   Validation runs in `Smith.evaluate/1`. Invalid definitions return
-  `:no_regions`, `:invalid_name`, `:duplicate_region`, `:invalid_options`,
-  `:invalid_material` or `{:conflicting_material, id}`. Geometry failures
+  `:no_regions`, `:invalid_name`, `:duplicate_region`, `:invalid_material` or
+  `{:conflicting_material, id}`, or a `Smith.Error` naming a wrong option. Geometry failures
   return `{:region, name, reason}` or a native error. Excess overlap returns
   `{:region_overlap, first_name, second_name, measured_mm3}`.
   """
@@ -71,9 +71,10 @@ defmodule Smith.Part do
   @doc false
   def evaluate(%__MODULE__{} = part) do
     with {:ok, name} <- name(part.name),
-         true <- Geometry.options(part.options, [:volume_tolerance]),
+         :ok <-
+           Options.check(part.options, volume_tolerance: &Options.nonnegative?/1)
+           |> Options.label(:part),
          tol = Keyword.get(part.options, :volume_tolerance, 0),
-         true <- is_number(tol) and tol >= 0,
          {:ok, regions} <- Geometry.collect(Enum.reverse(part.entries), &evaluate_region/1),
          :ok <- validate_regions(regions),
          :ok <- intersections(regions, tol),
@@ -81,15 +82,12 @@ defmodule Smith.Part do
          {:ok, brep} <- OCEx.to_brep(shape) do
       result = %Result{name: name, shape: shape, volume_tolerance: tol, regions: regions}
       {:ok, %{result | revision: revision(result, brep)}}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   end
 
   defp evaluate_region({key, model, opts}) do
     with {:ok, name} <- name(key),
-         true <- Geometry.options(opts, [:material]),
+         :ok <- region_options(opts, name),
          {:ok, material} <- normalize_material(opts[:material]) do
       with %Model{} <- model,
            {:ok, result} <- Smith.evaluate(model),
@@ -99,10 +97,12 @@ defmodule Smith.Part do
         {:error, reason} -> {:error, {:region, name, reason}}
         _ -> {:error, {:region, name, :invalid_recipe}}
       end
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
+  end
+
+  defp region_options(opts, name) do
+    with {:error, error} <- Options.check(opts, [:material], [:material]),
+         do: {:error, %{error | operation: :region, part: name}}
   end
 
   # A compound preserves overlaps. A region represents the occupied volume

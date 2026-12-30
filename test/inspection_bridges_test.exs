@@ -298,7 +298,7 @@ defmodule Smith.InspectionBridgesTest do
           [directions: [{1, 0, 0}, {-2, 0, 0}]],
           [profile: :unknown]
         ] do
-      assert {:error, :invalid_options} = Inspection.bridges(bridge(), opts)
+      assert {:error, %Smith.Error{reason: :invalid_options}} = Inspection.bridges(bridge(), opts)
     end
 
     for opts <- [[max_samples: 1], [max_samples: 200, resolution: 1.0e-9]] do

@@ -84,7 +84,10 @@ defmodule Smith.DrawingTest do
       path = Path.join(dir, "drawing." <> extension)
       assert {:ok, ^path} = Drawing.write(drawing, path)
       original = File.read!(path)
-      assert {:error, :invalid_options} = Drawing.write(drawing, path, tolerance: -1)
+
+      assert {:error, %Smith.Error{reason: :invalid_options}} =
+               Drawing.write(drawing, path, tolerance: -1)
+
       assert File.read!(path) == original
     end
 
@@ -99,7 +102,7 @@ defmodule Smith.DrawingTest do
     assert {:error, :revision_mismatch} = Drawing.new(%{result | revision: "stale"})
 
     for opts <- [[on: :bad], [on: :xy, on: :yz], [tangents: 1], nil] do
-      assert {:error, :invalid_options} = Drawing.new(result, opts)
+      assert {:error, %Smith.Error{reason: :invalid_options}} = Drawing.new(result, opts)
     end
 
     assert {:error, :invalid_plane} = Drawing.new(result, on: Plane.new(normal: {0, 0, 0}))
@@ -114,10 +117,10 @@ defmodule Smith.DrawingTest do
           [hidden: true, hidden: false],
           nil
         ] do
-      assert {:error, :invalid_options} = Drawing.svg(drawing, opts)
+      assert {:error, %Smith.Error{reason: :invalid_options}} = Drawing.svg(drawing, opts)
     end
 
-    assert {:error, :invalid_options} = Drawing.dxf(drawing, padding: 1)
+    assert {:error, %Smith.Error{reason: :invalid_options}} = Drawing.dxf(drawing, padding: 1)
     assert {:error, :invalid_argument} = Drawing.svg(nil)
   end
 

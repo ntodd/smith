@@ -4,31 +4,49 @@ defmodule Smith.PrintPlacement do
   A build direction is expressed in the finished model's frame. Its positive
   axis points away from the bed. The corresponding rotation carries it to +Z.
   """
-  alias Smith.{Geometry, Plane}
+  alias Smith.{Geometry, Options, Plane}
   alias Smith.Assembly.Frame
   @type point :: OCEx.point3()
   @type t :: %{rotation: {point(), number()} | nil, offset: point(), on_bed: boolean()}
   @keys ~w(build_direction print_rotation print_offset on_bed)a
+  @rules [
+    :build_direction,
+    :print_rotation,
+    print_offset: &Geometry.point?/1,
+    on_bed: &is_boolean/1
+  ]
 
   @doc """
   Places a native shape as for `Smith.export/3`. Choose `:build_direction` or
   `:print_rotation`, and either `on_bed: true` or a manual `:print_offset`.
-  Placement is identity by default. Conflicts return `{:error, :invalid_options}`.
+  Placement is identity by default. Options that cannot be
+  combined return a `Smith.Error` naming the second one.
   """
   @spec resolve(OCEx.Shape.t(), keyword()) :: {:ok, OCEx.Shape.t(), t()} | {:error, term()}
-  def resolve(shape, opts) do
-    with true <- Geometry.options(opts, @keys),
-         bed when is_boolean(bed) <- Keyword.get(opts, :on_bed, false),
-         true <- not (bed and Keyword.has_key?(opts, :print_offset)),
-         true <- Geometry.point?(Keyword.get(opts, :print_offset, {0, 0, 0})),
-         {:ok, rotation} <- rotation(opts),
+  def resolve(shape, opts), do: shape |> settle(opts) |> Options.label(:print_placement)
+
+  @doc false
+  def settle(shape, opts) do
+    with {:ok, rotation, bed} <- settings(opts),
          {:ok, rotated} <- rotate(shape, rotation),
          {:ok, offset} <- offset(rotated, bed, opts),
          {:ok, printed} <- OCEx.translate(rotated, offset) do
       {:ok, printed, %{rotation: rotation, offset: offset, on_bed: bed}}
-    else
-      {:error, _} = error -> error
-      _ -> {:error, :invalid_options}
+    end
+  end
+
+  # The geometry-free part of `settle/2`, for options held until export.
+  @doc false
+  def check(opts), do: with({:ok, _, _} <- settings(opts), do: :ok)
+
+  defp settings(opts) do
+    with :ok <- Options.check(opts, @rules),
+         {:ok, rotation} <- rotation(opts) do
+      bed = Keyword.get(opts, :on_bed, false)
+
+      if bed and Keyword.has_key?(opts, :print_offset),
+        do: Options.conflict(:print_offset),
+        else: {:ok, rotation, bed}
     end
   end
 
@@ -78,11 +96,13 @@ defmodule Smith.PrintPlacement do
       {:error, {:ok, nil}} ->
         {:ok, nil}
 
-      {:error, {:ok, {axis, degrees}}} when is_number(degrees) ->
-        with {:ok, n} <- Geometry.unit(axis), do: {:ok, {n, degrees}}
+      {:error, {:ok, {axis, degrees}}} ->
+        with :ok <- Options.ensure(Options.number?(degrees), :print_rotation),
+             {:ok, n} <- Options.value(Geometry.unit(axis), :print_rotation),
+             do: {:ok, {n, degrees}}
 
       {{:ok, direction}, :error} ->
-        with {:ok, {x, y, z}} <- Geometry.unit(direction) do
+        with {:ok, {x, y, z}} <- Options.value(Geometry.unit(direction), :build_direction) do
           r = :math.sqrt(x * x + y * y)
 
           cond do
@@ -92,8 +112,11 @@ defmodule Smith.PrintPlacement do
           end
         end
 
+      {{:ok, _}, {:ok, _}} ->
+        Options.conflict(:print_rotation)
+
       _ ->
-        {:error, :invalid_options}
+        Options.invalid(:print_rotation)
     end
   end
 

@@ -20,7 +20,7 @@ defmodule Smith.Drawing do
   a drawing with \x60Smith.Kino.render(drawing)\x60. See the
   [drawing guide](drawings.html) for view orientation and file export.
   """
-  alias Smith.{Assembly, Plane, Result}
+  alias Smith.{Assembly, Options, Plane, Result}
   defstruct [:visible, :hidden, :plane, :source_revision, dimensions: []]
 
   @opaque t :: %__MODULE__{
@@ -67,13 +67,13 @@ defmodule Smith.Drawing do
   printable extras. To draw an exploded or display pose, pass the result
   of \x60Smith.Assembly.view/2\x60. Fetch a reference explicitly to draw it.
 
-  Unknown/duplicate options return \x60:invalid_options\x60, invalid frames
+  A wrong option returns a \x60Smith.Error\x60 that names it. Invalid frames
   return \x60:invalid_plane\x60, and stale input results return
   \x60:revision_mismatch\x60. Recipe and native geometry errors propagate.
   """
   @spec new(source(), keyword()) :: {:ok, t()} | {:error, term()}
   def new(source, opts \\ []) do
-    with :ok <- options(opts, :new),
+    with :ok <- options(opts, :new) |> Options.label(:drawing),
          plane = plane(Keyword.get(opts, :on, :xy)),
          {:ok, frame} <- Plane.frame(plane),
          {:ok, result} <- result(source),
@@ -112,7 +112,9 @@ defmodule Smith.Drawing do
   def dimension(drawing, measurement, opts \\ [])
 
   def dimension(%__MODULE__{} = drawing, measurement, opts) do
-    with {:ok, dimension} <- Smith.Drawing.Dimension.build(drawing, measurement, opts),
+    built = Smith.Drawing.Dimension.build(drawing, measurement, opts)
+
+    with {:ok, dimension} <- Options.label(built, :dimension),
          do: {:ok, %{drawing | dimensions: drawing.dimensions ++ [dimension]}}
   end
 
@@ -135,8 +137,8 @@ defmodule Smith.Drawing do
   Both deflections must exceed 1.0e-7. Sampling uses
   \x60OCEx.polylines/3\x60; tolerances control that algorithm and are not a
   certified global error bound for arbitrary splines. Empty layers return
-  empty lists. Invalid options return \x60:invalid_options\x60; native failures
-  propagate. Passing something other than a drawing returns \x60:invalid_argument\x60.
+  empty lists. A wrong option returns a \x60Smith.Error\x60 that names it; native
+  failures propagate. Passing something other than a drawing returns \x60:invalid_argument\x60.
   """
   @spec polylines(t(), keyword()) ::
           {:ok, %{visible: [[{float(), float()}]], hidden: [[{float(), float()}]]}}
@@ -144,10 +146,14 @@ defmodule Smith.Drawing do
   def polylines(drawing, opts \\ [])
 
   def polylines(%__MODULE__{} = drawing, opts) do
-    with :ok <- options(opts, :sample), do: sample(drawing, opts)
+    drawing |> curves(opts) |> Options.label(:polylines)
   end
 
   def polylines(_, _), do: {:error, :invalid_argument}
+
+  defp curves(drawing, opts) do
+    with :ok <- options(opts, :sample), do: sample(drawing, opts)
+  end
 
   @doc """
   Serializes a drawing to a standalone SVG binary.
@@ -173,7 +179,12 @@ defmodule Smith.Drawing do
   @spec svg(t(), keyword()) :: {:ok, String.t()} | {:error, term()}
   def svg(drawing, opts \\ [])
 
-  def svg(%__MODULE__{} = drawing, opts) do
+  def svg(%__MODULE__{} = drawing, opts),
+    do: drawing |> to_svg(opts) |> Options.label(:drawing_svg)
+
+  def svg(_, _), do: {:error, :invalid_argument}
+
+  defp to_svg(drawing, opts) do
     with :ok <- options(opts, :svg),
          {:ok, lines} <- sample(drawing, opts),
          {:ok, {xmin, ymin, xmax, ymax}} <-
@@ -212,8 +223,6 @@ defmodule Smith.Drawing do
     end
   end
 
-  def svg(_, _), do: {:error, :invalid_argument}
-
   @doc """
   Serializes a drawing to ASCII DXF (AutoCAD 2000 / AC1015).
 
@@ -233,10 +242,15 @@ defmodule Smith.Drawing do
   @spec dxf(t(), keyword()) :: {:ok, String.t()} | {:error, term()}
   def dxf(drawing, opts \\ [])
 
-  def dxf(%__MODULE__{dimensions: [_ | _]}, _opts), do: {:error, :unsupported_annotations}
+  def dxf(%__MODULE__{} = drawing, opts),
+    do: drawing |> to_dxf(opts) |> Options.label(:drawing_dxf)
 
-  def dxf(%__MODULE__{} = drawing, opts) do
-    with {:ok, lines} <- polylines(drawing, opts) do
+  def dxf(_, _), do: {:error, :invalid_argument}
+
+  defp to_dxf(%{dimensions: [_ | _]}, _opts), do: {:error, :unsupported_annotations}
+
+  defp to_dxf(drawing, opts) do
+    with {:ok, lines} <- curves(drawing, opts) do
       header = [
         0,
         "SECTION",
@@ -298,8 +312,6 @@ defmodule Smith.Drawing do
     end
   end
 
-  def dxf(_, _), do: {:error, :invalid_argument}
-
   @doc """
   Writes an SVG or DXF file, inferring the format from its extension.
 
@@ -317,12 +329,14 @@ defmodule Smith.Drawing do
   def write(%__MODULE__{} = drawing, path, opts) when is_binary(path) do
     serialized =
       case Path.extname(path) |> String.downcase() do
-        ".svg" -> svg(drawing, opts)
-        ".dxf" -> dxf(drawing, opts)
+        ".svg" -> to_svg(drawing, opts)
+        ".dxf" -> to_dxf(drawing, opts)
         _ -> {:error, :unsupported_format}
       end
 
-    with {:ok, data} <- serialized, :ok <- File.write(path, data), do: {:ok, path}
+    with {:ok, data} <- Options.label(serialized, :drawing_write),
+         :ok <- File.write(path, data),
+         do: {:ok, path}
   end
 
   def write(_, _, _), do: {:error, :invalid_argument}
@@ -349,38 +363,31 @@ defmodule Smith.Drawing do
   defp plane(:yz), do: Plane.yz()
   defp plane(%Plane{} = plane), do: plane
 
-  defp options(opts, mode) do
-    valid =
-      is_list(opts) and Keyword.keyword?(opts) and
-        length(opts) == length(Enum.uniq_by(opts, &elem(&1, 0))) and
-        Enum.all?(opts, fn
-          {:on, value} when mode == :new ->
-            value in [:xy, :xz, :yz] or is_struct(value, Plane)
+  defp options(opts, :new),
+    do:
+      Options.check(opts,
+        on: &(&1 in [:xy, :xz, :yz] or is_struct(&1, Plane)),
+        tangents: &is_boolean/1
+      )
 
-          {:tangents, value} when mode == :new ->
-            is_boolean(value)
+  defp options(opts, :sample), do: Options.check(opts, sampling())
 
-          {:hidden, value} when mode != :new ->
-            is_boolean(value)
-
-          {key, value} when key in [:tolerance, :angular_tolerance] and mode != :new ->
-            is_number(value) and value > 1.0e-7
-
-          {:padding, value} when mode == :svg ->
-            is_number(value) and value >= 0
-
-          {:stroke_width, value} when mode == :svg ->
-            is_number(value) and value > 0
-
-          {:title, value} when mode == :svg ->
-            xml_text?(value)
-
-          _ ->
-            false
-        end)
-
-    if valid, do: :ok, else: {:error, :invalid_options}
+  defp options(opts, :svg) do
+    Options.check(
+      opts,
+      sampling() ++
+        [
+          padding: &Options.nonnegative?/1,
+          stroke_width: &Options.positive?/1,
+          title: &xml_text?/1
+        ]
+    )
   end
+
+  defp sampling,
+    do: [hidden: &is_boolean/1, tolerance: &sample?/1, angular_tolerance: &sample?/1]
+
+  defp sample?(value), do: Options.number?(value) and value > 1.0e-7
 
   defp sample(drawing, opts) do
     tolerance = Keyword.get(opts, :tolerance, 0.03)

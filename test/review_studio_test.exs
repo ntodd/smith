@@ -56,7 +56,7 @@ defmodule Smith.ReviewStudioTest do
           [renderer: :raster],
           nil
         ] do
-      assert {:error, :invalid_options} =
+      assert {:error, %Smith.Error{reason: :invalid_options}} =
                Review.export(Smith.box(2, 2, 2), path: path, studio: options)
     end
 

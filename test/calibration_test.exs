@@ -133,8 +133,12 @@ defmodule Smith.CalibrationTest do
   test "invalid and stale measurements do not update profiles" do
     profile = PrintProfile.preset(:pla)
     coupon = Calibration.coupon(:bridge, profile: profile, range: [10])
-    assert {:error, :invalid_options} = Calibration.apply_sample(profile, coupon, 0)
-    assert {:error, :invalid_options} = Calibration.apply_sample(profile, coupon, 2)
+
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
+             Calibration.apply_sample(profile, coupon, 0)
+
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
+             Calibration.apply_sample(profile, coupon, 2)
 
     assert {:error, :revision_mismatch} =
              Calibration.apply_sample(%{profile | layer_height: 0.3}, coupon, 1)
@@ -155,7 +159,8 @@ defmodule Smith.CalibrationTest do
           {0, 1, 0.001},
           [1.0e300]
         ] do
-      assert {:error, :invalid_options} = Calibration.clearance_ladder(range: range)
+      assert {:error, %Smith.Error{reason: :invalid_options}} =
+               Calibration.clearance_ladder(range: range)
     end
 
     for {kind, value} <- [
@@ -169,14 +174,15 @@ defmodule Smith.CalibrationTest do
           bridge: 0,
           missing: 1
         ] do
-      assert {:error, :invalid_options} = Calibration.coupon(kind, range: [value])
+      assert {:error, %Smith.Error{reason: :invalid_options}} =
+               Calibration.coupon(kind, range: [value])
     end
 
     for opts <- [[profile: nil], [fit: :loose], [range: [1], range: [2]], [step: 1]] do
-      assert {:error, :invalid_options} = Calibration.clearance_ladder(opts)
+      assert {:error, %Smith.Error{reason: :invalid_options}} = Calibration.clearance_ladder(opts)
     end
 
-    assert {:error, :invalid_options} =
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
              Calibration.clearance_ladder(
                profile: PrintProfile.new(:bench, shaft_compensation: -4)
              )
@@ -243,7 +249,8 @@ defmodule Smith.CalibrationTest do
             {[6.0, 6.1, 6.0], [modeled: 6, sigma: 3]},
             {6.0, [modeled: 6]}
           ] do
-        assert {:error, :invalid_options} = Calibration.spread(readings, opts)
+        assert {:error, %Smith.Error{reason: :invalid_options}} =
+                 Calibration.spread(readings, opts)
       end
     end
 

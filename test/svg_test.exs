@@ -336,8 +336,10 @@ defmodule Smith.SVGTest do
     assert {:error, %{reason: :invalid_numeric_range}} = asset(nested)
     assert {:error, _} = asset(~s|<path d="M0 0A1e-300 1e-300 0 0 1 1 1"/>|)
     {:ok, a} = asset(~s|<rect width="1" height="1"/>|)
-    assert {:error, :invalid_options} = SVG.fit(SVG.new(a), {10, 10}, [1])
-    assert {:error, :invalid_options} = SVG.fit(SVG.new(a, :invalid), {10, 10})
+    assert {:error, %Smith.Error{reason: :invalid_options}} = SVG.fit(SVG.new(a), {10, 10}, [1])
+
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
+             SVG.fit(SVG.new(a, :invalid), {10, 10})
   end
 
   test "editor metadata is non-rendering, while alpha paints fail explicitly" do

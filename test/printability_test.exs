@@ -132,7 +132,8 @@ defmodule Smith.PrintabilityTest do
     assert is_nil(c.support_area_mm2)
 
     for names <- [[], [:unknown], [:top, {0, 0, 2}], [{0, 0, 0}]] do
-      assert {:error, :invalid_options} = Inspection.orientations(box, candidates: names)
+      assert {:error, %Smith.Error{reason: :invalid_options}} =
+               Inspection.orientations(box, candidates: names)
     end
   end
 

@@ -1,6 +1,6 @@
 defmodule Smith.Inspection.Thickness do
   @moduledoc false
-  alias Smith.{Geometry, Measure}
+  alias Smith.{Geometry, Measure, Options}
   alias Smith.Inspection.RayTree
   import Smith.Plane, only: [add: 2, sub: 2, dot: 2, scale: 2]
 
@@ -8,10 +8,9 @@ defmodule Smith.Inspection.Thickness do
   @epsilon 1.0e-7
   @limit 100_000
   @mode_keys [:mode, :direction, :normal]
-  @area_keys [:within, :minimum, :resolution, :tolerance, :max_samples | @mode_keys]
 
   def at(source, opts) do
-    with true <- Geometry.options(opts, [:point | @mode_keys]) and point?(opts[:point]),
+    with :ok <- Options.check(opts, [{:point, &point?/1} | @mode_keys], [:point]),
          {:ok, mode} <- mode(opts),
          {:ok, result} <- Geometry.result(source) do
       point = opts[:point]
@@ -38,9 +37,6 @@ defmodule Smith.Inspection.Thickness do
              source_revision: result.revision
            }}
       end
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   rescue
     ArithmeticError -> {:error, :numerical_failure}
@@ -49,16 +45,20 @@ defmodule Smith.Inspection.Thickness do
   end
 
   def inspect_source(source, opts) do
-    with true <- Geometry.options(opts, @area_keys),
+    rules =
+      [
+        within: &bounds?/1,
+        minimum: &Options.positive?/1,
+        resolution: &Options.positive?/1,
+        tolerance: &Options.nonnegative?/1,
+        max_samples: &(&1 in 1..@limit)
+      ] ++ @mode_keys
+
+    with :ok <- Options.check(opts, rules, [:minimum]),
          {:ok, mode} <- mode(opts),
          resolution = Keyword.get(opts, :resolution, 0.5),
          tolerance = Keyword.get(opts, :tolerance, 1.0e-6),
          limit = Keyword.get(opts, :max_samples, @limit),
-         true <-
-           positive?(resolution) and positive?(opts[:minimum]) and finite?(tolerance) and
-             tolerance >= 0,
-         true <- limit in 1..@limit,
-         true <- not Keyword.has_key?(opts, :within) or bounds?(opts[:within]),
          {:ok, result} <- Geometry.result(source),
          {:ok, bounds} <- OCEx.bounds(result.shape) do
       region = Keyword.get(opts, :within, bounds)
@@ -115,9 +115,6 @@ defmodule Smith.Inspection.Thickness do
          sampling: summary.sampling,
          errors: errors
        })}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   rescue
     ArithmeticError -> {:error, :numerical_failure}
@@ -130,27 +127,42 @@ defmodule Smith.Inspection.Thickness do
     normal? = Keyword.has_key?(opts, :normal)
     default = if direction?, do: :directional, else: :normal
 
-    case {Keyword.get(opts, :mode, default), direction?, normal?} do
-      {:directional, true, false} ->
-        with {:ok, d} <- Geometry.unit(opts[:direction]),
+    case Keyword.get(opts, :mode, default) do
+      :directional when normal? ->
+        Options.conflict(:normal)
+
+      :directional when direction? ->
+        with {:ok, d} <- Options.value(Geometry.unit(opts[:direction]), :direction),
              do: {:ok, %{mode: :directional, direction: d, normal: nil}}
 
-      {:section, false, true} ->
-        with {:ok, n} <- Geometry.unit(opts[:normal]),
+      :directional ->
+        Options.missing(:direction)
+
+      :section when direction? ->
+        Options.conflict(:direction)
+
+      :section when normal? ->
+        with {:ok, n} <- Options.value(Geometry.unit(opts[:normal]), :normal),
              do: {:ok, %{mode: :section, direction: nil, normal: n}}
 
-      {:normal, false, false} ->
+      :section ->
+        Options.missing(:normal)
+
+      :normal when direction? ->
+        Options.conflict(:direction)
+
+      :normal when normal? ->
+        Options.conflict(:normal)
+
+      :normal ->
         {:ok, %{mode: :normal, direction: nil, normal: nil}}
 
       _ ->
-        {:error, :invalid_options}
+        Options.invalid(:mode)
     end
   end
 
-  defp finite?(n), do: is_number(n) and abs(n) <= 1.7976931348623157e308
-  defp positive?(n), do: finite?(n) and n > 0
-  defp point?({x, y, z}), do: finite?(x) and finite?(y) and finite?(z)
-  defp point?(_), do: false
+  defp point?(point), do: Options.point?(point)
 
   defp bounds?({a, b}),
     do: point?(a) and point?(b) and Enum.all?(0..2, &(elem(a, &1) < elem(b, &1)))

@@ -18,7 +18,7 @@ defmodule Smith.Export do
   Assembly exports go through `Smith.export/3`. This module's writers
   accept individual `Smith.Result` and `Smith.Part.Result` values.
   """
-  alias Smith.{Mesh, Result, Part, Geometry, PrintPlacement}
+  alias Smith.{Geometry, Mesh, Options, Part, PrintPlacement, Result}
   @type source :: Result.t() | Part.Result.t()
 
   @doc """
@@ -80,16 +80,16 @@ defmodule Smith.Export do
   dimensional comparison. 3MF is serialized from the checked mesh; it is
   not read back independently by this exporter.
 
-  Failures return `{:error, reason}`, including `:revision_mismatch`,
-  `:invalid_options`, `:invalid_metadata`, mesh/STEP check errors, and
-  file-system errors. Failed exports may leave new files, but preserve the
+  A wrong option returns a `Smith.Error` that names it. Other failures return
+  `{:error, reason}`, including `:revision_mismatch`, `:invalid_metadata`,
+  mesh/STEP check errors, and file-system errors. Failed exports may leave new files, but preserve the
   previous manifest and earlier export directories. Run writers to one
   root sequentially.
   """
   @spec write(source(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def write(result, root, opts)
       when is_binary(root) and (is_struct(result, Result) or is_struct(result, Part.Result)) do
-    with {:ok, record} <- write_files(result, root, opts),
+    with {:ok, record} <- write_files(result, root, opts) |> Options.label(:export),
          {:ok, :ok} <- publish(record, root),
          do: {:ok, record}
   end
@@ -104,7 +104,7 @@ defmodule Smith.Export do
   Names must be distinct.
   Returns `{:ok, records}` in input order.
 
-  Invalid batch options return `:invalid_options`. A part write failure
+  Options without a distinct `:name` return a `Smith.Error` naming it. A part write failure
   returns `{:error, {:export_failed, name, reason}}`. Nothing is published
   until every bundle passes, although completed unpublished files may
   remain. This groups exports without creating a named assembly or ZIP.
@@ -125,7 +125,7 @@ defmodule Smith.Export do
 
   defp write_entries(entries, root) do
     Enum.reduce_while(entries, {:ok, []}, fn {result, opts}, {:ok, records} ->
-      case write_files(result, root, opts) do
+      case write_files(result, root, opts) |> Options.label(:export) do
         {:ok, record} -> {:cont, {:ok, [record | records]}}
         {:error, reason} -> {:halt, {:error, {:export_failed, opts[:name], reason}}}
       end
@@ -142,7 +142,7 @@ defmodule Smith.Export do
          :ok <- validate(result, brep),
          {:ok, metadata} <- metadata(Keyword.get(opts, :metadata, %{})),
          {:ok, printable, placement} <-
-           PrintPlacement.resolve(result.shape, PrintPlacement.options(opts)),
+           PrintPlacement.settle(result.shape, PrintPlacement.options(opts)),
          {:ok, print} <-
            mesh(
              printable,
@@ -446,18 +446,32 @@ defmodule Smith.Export do
   end
 
   defp batch_options(entries) do
-    valid =
-      entries != [] and
-        Enum.all?(entries, fn
-          {r, opts} when is_struct(r, Result) or is_struct(r, Part.Result) -> options(opts) == :ok
-          _ -> false
-        end)
-
-    ensure(
-      valid and unique?(Enum.map(entries, fn {_, opts} -> opts[:name] end)),
-      :invalid_options
-    )
+    if entries != [] and Options.list?(entries),
+      do: bundle_options(entries),
+      else: Options.label(Options.malformed(), :export)
   end
+
+  defp bundle_options(entries) do
+    Enum.reduce_while(entries, {:ok, []}, fn
+      {r, opts}, {:ok, names} when is_struct(r, Result) or is_struct(r, Part.Result) ->
+        with :ok <- options(opts),
+             :ok <- Options.ensure(opts[:name] not in names, :name) do
+          {:cont, {:ok, [opts[:name] | names]}}
+        else
+          {:error, error} -> {:halt, {:error, %{error | part: bundle(opts)}}}
+        end
+
+      _, _ ->
+        {:halt, Options.malformed()}
+    end)
+    |> case do
+      {:ok, _} -> :ok
+      error -> Options.label(error, :export)
+    end
+  end
+
+  defp bundle(opts),
+    do: if(Keyword.keyword?(opts) and is_binary(opts[:name]), do: opts[:name])
 
   defp unique?(values), do: length(values) == length(Enum.uniq(values))
 
@@ -501,7 +515,7 @@ defmodule Smith.Export do
   @doc false
   def valid_formats?(formats),
     do:
-      is_list(formats) and formats != [] and unique?(formats) and
+      Options.list?(formats) and formats != [] and unique?(formats) and
         Enum.all?(formats, &(&1 in [:step, :stl, :three_mf]))
 
   defp check_step(path, original, volume, tolerance) do
@@ -519,38 +533,28 @@ defmodule Smith.Export do
     end
   end
 
-  defp options(opts) when is_list(opts) do
-    allowed = [
-      :name,
-      :formats,
-      :tolerance,
-      :angular_tolerance,
-      :step_tolerance,
-      :on_bed,
+  defp options(opts) do
+    positive? = &Options.positive?/1
+
+    rules = [
+      :metadata,
       :build_direction,
       :print_rotation,
       :print_offset,
-      :display_offset,
-      :display_orientation,
-      :metadata
+      display_offset: &Geometry.point?/1,
+      name: &(is_binary(&1) and Regex.match?(~r/\A[a-zA-Z0-9][a-zA-Z0-9_-]*\z/, &1)),
+      formats: &valid_formats?/1,
+      tolerance: positive?,
+      angular_tolerance: positive?,
+      step_tolerance: &(positive?.(&1) and &1 <= 1.0e-5),
+      on_bed: &is_boolean/1,
+      display_orientation: &(&1 in [:print, :installed])
     ]
 
-    if Keyword.keyword?(opts) and
-         length(Keyword.keys(opts)) == length(Enum.uniq(Keyword.keys(opts))) and
-         Enum.all?(Keyword.keys(opts), &(&1 in allowed)) and
-         valid_formats?(Keyword.get(opts, :formats, [:step, :stl, :three_mf])) and
-         Keyword.get(opts, :display_orientation, :print) in [:print, :installed] and
-         Keyword.get(opts, :on_bed, false) in [true, false] and
-         not (opts[:on_bed] == true and Keyword.has_key?(opts, :print_offset)) and
-         is_number(Keyword.get(opts, :step_tolerance, 1.0e-6)) and
-         Keyword.get(opts, :step_tolerance, 1.0e-6) > 0 and
-         Keyword.get(opts, :step_tolerance, 1.0e-6) <= 1.0e-5 and
-         is_binary(opts[:name]) and Regex.match?(~r/\A[a-zA-Z0-9][a-zA-Z0-9_-]*\z/, opts[:name]),
-       do: :ok,
-       else: {:error, :invalid_options}
+    with :ok <- Options.check(opts, rules, [:name]),
+         do: opts |> PrintPlacement.options() |> PrintPlacement.check()
   end
 
-  defp options(_), do: {:error, :invalid_options}
   defp ensure(true, _), do: :ok
   defp ensure(false, reason), do: {:error, reason}
 

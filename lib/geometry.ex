@@ -47,8 +47,7 @@ defmodule Smith.Geometry do
   def scale(a, n), do: a |> Tuple.to_list() |> Enum.map(&(&1 * n)) |> List.to_tuple()
   def dot(a, b), do: Enum.zip_with(Tuple.to_list(a), Tuple.to_list(b), &(&1 * &2)) |> Enum.sum()
   def norm(a), do: :math.sqrt(dot(a, a))
-  def point?({a, b, c}), do: is_number(a) and is_number(b) and is_number(c)
-  def point?(_), do: false
+  def point?(point), do: Smith.Options.point?(point)
 
   def unit({x, y, z}) when is_number(x) and is_number(y) and is_number(z) do
     size = max(abs(x), max(abs(y), abs(z)))

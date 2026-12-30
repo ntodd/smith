@@ -14,7 +14,7 @@ defmodule Smith.Text do
   HarfBuzz shapes one horizontal script/direction run; paragraphs, automatic bidi
   itemization, line wrapping, color fonts and variable-font axes are not exposed.
   """
-  alias Smith.{Font, Geometry, Plane}
+  alias Smith.{Font, Geometry, Options, Plane}
   defstruct [:string, options: []]
   @type t :: %__MODULE__{string: String.t(), options: keyword()}
   @type layout :: %{result: Smith.Result.t(), report: map()}
@@ -50,18 +50,24 @@ defmodule Smith.Text do
   No native handles or font bytes are included in the report.
   """
   @spec layout(t()) :: {:ok, layout()} | {:error, term()}
-  def layout(%__MODULE__{string: string, options: opts}) do
-    with true <-
-           Geometry.options(opts, [
-             :font,
-             :size,
-             :on,
-             :at,
-             :align,
-             :tracking,
-             :direction,
-             :language
-           ]),
+  def layout(text), do: text |> arrange() |> Options.label(:text_layout)
+
+  defp arrange(%__MODULE__{string: string, options: opts}) do
+    with :ok <-
+           Options.check(
+             opts,
+             [
+               :font,
+               :on,
+               :align,
+               size: &Options.positive?/1,
+               at: &point?/1,
+               tracking: &Options.number?/1,
+               direction: &(&1 in [:auto, :ltr, :rtl]),
+               language: &is_binary/1
+             ],
+             [:font, :size]
+           ),
          font = Keyword.get(opts, :font),
          :ok <- Font.validate(font),
          {:ok, frame} <- Plane.frame(Keyword.get(opts, :on, Plane.xy())),
@@ -111,13 +117,10 @@ defmodule Smith.Text do
         })
 
       {:ok, %{result: result, report: report}}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   end
 
-  def layout(_), do: {:error, :invalid_text}
+  defp arrange(_), do: {:error, :invalid_text}
 
   @doc """
   Uniformly sizes text to a `{width, height}` ink envelope, retaining placement.
@@ -130,13 +133,21 @@ defmodule Smith.Text do
   This fits dimensions only; use `validate/2` to verify the actual placement.
   """
   @spec fit(t(), {number(), number()}, keyword()) :: {:ok, t()} | {:error, term()}
-  def fit(text, envelope, opts \\ []) do
-    with true <- Geometry.options(opts, [:margin, :min_size, :grow]),
+  def fit(text, envelope, opts \\ []),
+    do: text |> shrink(envelope, opts) |> Options.label(:text_fit)
+
+  defp shrink(text, envelope, opts) do
+    rules = [
+      margin: &Options.nonnegative?/1,
+      min_size: &Options.nonnegative?/1,
+      grow: &is_boolean/1
+    ]
+
+    with :ok <- Options.check(opts, rules),
          {:ok, {width, height, margin}} <- envelope(envelope, Keyword.get(opts, :margin, 0)),
          minimum = Keyword.get(opts, :min_size, 0),
          grow = Keyword.get(opts, :grow, false),
-         true <- is_number(minimum) and minimum >= 0 and is_boolean(grow),
-         {:ok, layout} <- layout(text) do
+         {:ok, layout} <- arrange(text) do
       factor =
         min(
           (width - 2 * margin) / layout.report.width,
@@ -157,16 +168,13 @@ defmodule Smith.Text do
               |> Keyword.put(:tracking, layout.report.tracking * factor)
         }
 
-        with {:ok, check} <- layout(fitted) do
+        with {:ok, check} <- arrange(fitted) do
           if check.report.width <= width - 2 * margin + 1.0e-6 and
                check.report.height <= height - 2 * margin + 1.0e-6,
              do: {:ok, fitted},
              else: {:error, :text_does_not_fit}
         end
       end
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   end
 
@@ -182,15 +190,22 @@ defmodule Smith.Text do
   preview and verify the final fused/cut solid with `Smith.Inspection`.
   """
   @spec validate(t(), keyword()) :: {:ok, layout()} | {:error, term()}
-  def validate(text, opts) do
-    with true <- Geometry.options(opts, [:within, :margin, :min_height, :tolerance]),
-         {{x0, y0}, {x1, y1}} <- Keyword.get(opts, :within),
-         true <- Enum.all?([x0, y0, x1, y1], &is_number/1),
+  def validate(text, opts), do: text |> check(opts) |> Options.label(:text_validate)
+
+  defp check(text, opts) do
+    rules = [
+      within: &region?/1,
+      margin: &Options.nonnegative?/1,
+      min_height: &Options.nonnegative?/1,
+      tolerance: &Options.nonnegative?/1
+    ]
+
+    with :ok <- Options.check(opts, rules, [:within]),
+         {{x0, y0}, {x1, y1}} = opts[:within],
          {:ok, {_, _, margin}} <- envelope({x1 - x0, y1 - y0}, Keyword.get(opts, :margin, 0)),
          minimum = Keyword.get(opts, :min_height, 0),
          tolerance = Keyword.get(opts, :tolerance, 1.0e-6),
-         true <- is_number(minimum) and minimum >= 0 and is_number(tolerance) and tolerance >= 0,
-         {:ok, layout} <- layout(text) do
+         {:ok, layout} <- arrange(text) do
       {{a, b}, {c, d}} = layout.report.ink_bounds
 
       fits =
@@ -221,11 +236,13 @@ defmodule Smith.Text do
          layout
          | report: Map.merge(layout.report, %{status: status(fits and readable), checks: checks})
        }}
-    else
-      {:error, _} = error -> error
-      _ -> {:error, :invalid_options}
     end
   end
+
+  defp region?({{x0, y0}, {x1, y1}}),
+    do: Enum.all?([x0, y0, x1, y1], &Options.number?/1) and x1 > x0 and y1 > y0
+
+  defp region?(_), do: false
 
   @doc """
   Writes a layout's measured JSON report, PNG preview and outline SVG together.
@@ -252,7 +269,7 @@ defmodule Smith.Text do
         opts
       )
       when is_binary(root) and is_binary(title) and is_binary(revision) do
-    with true <- Geometry.options(opts, [:width, :height]),
+    with :ok <- Options.check(opts, [:width, :height]),
          {:ok, result} <- Geometry.result(result),
          :ok <- matching_revision(result.revision, revision),
          plane = Plane.new(origin: origin, normal: normal, x_direction: direction),
@@ -266,7 +283,7 @@ defmodule Smith.Text do
          png = Path.join(directory, "text.png"),
          svg = Path.join(directory, "text.svg"),
          {:ok, _} <-
-           Smith.Render.write(result, png,
+           Smith.Render.save(result, png,
              view: plane,
              width: Keyword.get(opts, :width, 960),
              height: Keyword.get(opts, :height, 320)
@@ -282,10 +299,8 @@ defmodule Smith.Text do
          path = Path.join(directory, "report.json"),
          :ok <- File.write(path, json) do
       {:ok, %{directory: directory, report: path, png: png, svg: svg}}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
+    |> Options.label(:text_write)
   end
 
   def write(_, _, _), do: {:error, :invalid_argument}
@@ -295,7 +310,7 @@ defmodule Smith.Text do
 
   @doc false
   def evaluate(text) do
-    with {:ok, layout} <- layout(text), do: {:ok, layout.result.shape}
+    with {:ok, layout} <- arrange(text), do: {:ok, layout.result.shape}
   end
 
   @doc false
@@ -316,13 +331,21 @@ defmodule Smith.Text do
               width > 2 * margin and height > 2 * margin,
        do: {:ok, {width, height, margin}}
 
-  defp envelope(_, _), do: {:error, :invalid_options}
+  defp envelope({width, height}, _)
+       when is_number(width) and is_number(height) and width > 0 and height > 0,
+       do: Options.invalid(:margin)
+
+  defp envelope(_, _), do: Options.malformed()
+
+  defp point?({x, y}), do: Options.number?(x) and Options.number?(y)
+  defp point?(_), do: false
 
   defp placement({{x0, y0, _}, {x1, y1, _}}, opts) do
-    with {x, y} <- Keyword.get(opts, :at, {0, 0}),
-         {horizontal, vertical} <- Keyword.get(opts, :align, {:min, :baseline}),
+    {x, y} = Keyword.get(opts, :at, {0, 0})
+
+    with {horizontal, vertical} <- Keyword.get(opts, :align, {:min, :baseline}),
          true <-
-           is_number(x) and is_number(y) and horizontal in [:min, :center, :max, :origin] and
+           horizontal in [:min, :center, :max, :origin] and
              vertical in [:min, :center, :max, :baseline] do
       {:ok, {x - anchor(horizontal, x0, x1), y - anchor(vertical, y0, y1), 0}}
     else

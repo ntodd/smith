@@ -17,6 +17,7 @@ defmodule Smith.Kino do
   display or exploded snapshot before rendering. See the [Livebook guide](livebook.html)
   for stage-by-stage examples and notebook setup.
   """
+  alias Smith.Options
 
   @doc """
   Creates an interactive preview and returns the Kino directly.
@@ -121,24 +122,18 @@ defmodule Smith.Kino do
   def render(model, opts \\ []) do
     case preview(model, opts) do
       {:ok, kino} -> kino
-      {:error, reason} -> raise "cannot render Smith preview: #{inspect(reason)}"
+      {:error, reason} -> raise "cannot render Smith preview: #{explain(reason)}"
     end
   end
+
+  defp explain(%Smith.Error{} = error), do: Smith.Error.message(error)
+  defp explain(reason), do: inspect(reason)
 
   defp preview({:ok, %Smith.Drawing{} = drawing}, opts), do: preview(drawing, opts)
 
   defp preview(%Smith.Drawing{} = drawing, opts) do
     with :ok <- available(),
-         true <-
-           Smith.Geometry.options(opts, [
-             :label,
-             :hidden,
-             :tolerance,
-             :angular_tolerance,
-             :padding,
-             :stroke_width,
-             :title
-           ]) and is_binary(Keyword.get(opts, :label, "Smith drawing")),
+         :ok <- drawing_options(opts),
          {:ok, svg} <- Smith.Drawing.svg(drawing, Keyword.delete(opts, :label)) do
       apply(Smith.Kino.Renderer, :new, [
         %{
@@ -147,9 +142,6 @@ defmodule Smith.Kino do
           revision: drawing.source_revision
         }
       ])
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   end
 
@@ -184,34 +176,34 @@ defmodule Smith.Kino do
   defp result(%Smith.Assembly.Result{} = result), do: {:ok, result}
   defp result(model), do: Smith.evaluate(model)
 
-  defp options(opts) when is_list(opts) do
-    valid? =
-      Keyword.keyword?(opts) and
-        length(Keyword.keys(opts)) == length(Enum.uniq(Keyword.keys(opts))) and
-        Enum.all?(opts, fn
-          {:label, value} ->
-            is_binary(value)
-
-          {:view, value} ->
-            value in [:isometric, :top, :bottom, :front, :back, :left, :right]
-
-          {:edges, value} ->
-            is_boolean(value)
-
-          {:clip, {%Smith.Plane{} = plane, keep}} ->
-            keep in [:positive, :negative] and match?({:ok, _}, Smith.Plane.frame(plane))
-
-          {key, value} when key in [:tolerance, :angular_tolerance] ->
-            is_number(value) and value > 0
-
-          _ ->
-            false
-        end)
-
-    if valid?, do: :ok, else: {:error, :invalid_options}
+  # `Smith.Drawing.svg/2` checks the values it reads.
+  defp drawing_options(opts) do
+    Options.check(opts, [
+      :hidden,
+      :tolerance,
+      :angular_tolerance,
+      :padding,
+      :stroke_width,
+      :title,
+      label: &is_binary/1
+    ])
   end
 
-  defp options(_), do: {:error, :invalid_options}
+  defp options(opts) do
+    Options.check(opts,
+      label: &is_binary/1,
+      view: &(&1 in [:isometric, :top, :bottom, :front, :back, :left, :right]),
+      edges: &is_boolean/1,
+      clip: &clip?/1,
+      tolerance: &Options.positive?/1,
+      angular_tolerance: &Options.positive?/1
+    )
+  end
+
+  defp clip?({%Smith.Plane{} = plane, keep}),
+    do: keep in [:positive, :negative] and match?({:ok, _}, Smith.Plane.frame(plane))
+
+  defp clip?(_), do: false
 end
 
 if Code.ensure_loaded?(Kino.JS) do

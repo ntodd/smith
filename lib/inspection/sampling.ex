@@ -1,6 +1,6 @@
 defmodule Smith.Inspection.Sampling do
   @moduledoc false
-  alias Smith.{Geometry, Mesh}
+  alias Smith.{Geometry, Mesh, Options}
   alias Smith.Inspection.{Corners, RayTree, Scope}
   import Smith.Plane, only: [add: 2, sub: 2, dot: 2, scale: 2]
 
@@ -11,7 +11,7 @@ defmodule Smith.Inspection.Sampling do
   @cap :math.sin(5 * :math.pi() / 180)
 
   # Elixir integers can exceed the range of the double-precision mesh arithmetic.
-  defp amount?(n), do: is_number(n) and n >= 0 and n <= 1.7976931348623157e308
+  defp amount?(n), do: Options.nonnegative?(n)
 
   def measure(result, kind, opts, scope \\ nil) do
     with {:ok, config} <- options(kind, opts),
@@ -126,58 +126,66 @@ defmodule Smith.Inspection.Sampling do
     do: %{acc | errors: [Map.put(info, :reason, reason) | acc.errors]}
 
   defp options(kind, opts) do
-    keys =
+    width = [minimum: &(amount?(&1) and &1 > 0), subdivisions: &(&1 in 1..16)]
+
+    {rules, required} =
       case kind do
-        :wall_thickness -> [:minimum, :subdivisions]
-        :feature_width -> [:minimum, :subdivisions, :normal]
-        :overhang -> [:maximum, :build_direction, :reference_point, :contact_tolerance]
+        :wall_thickness ->
+          {width, [:minimum]}
+
+        :feature_width ->
+          {[{:normal, &direction?/1} | width], [:minimum, :normal]}
+
+        :overhang ->
+          {[
+             maximum: &(Options.number?(&1) and &1 >= 0 and &1 <= 90),
+             build_direction: &direction?/1,
+             reference_point: &Geometry.point?/1,
+             contact_tolerance: &amount?/1
+           ], [:maximum, :build_direction]}
       end
 
-    with true <- Geometry.options(opts, [:deflection, :tolerance | keys]),
-         true <- amount?(opts[:tolerance]),
-         deflection = Keyword.get(opts, :deflection, 0.05),
-         true <- amount?(deflection) and deflection >= 0.001,
-         n = Keyword.get(opts, :subdivisions, 1),
-         true <- n in 1..16,
-         {:ok, metadata} <- settings(kind, opts) do
-      {:ok, %{kind: kind, deflection: deflection, subdivisions: n, metadata: metadata}}
-    else
-      _ -> {:error, :invalid_options}
-    end
-  end
+    rules = rules ++ [tolerance: &amount?/1, deflection: &(amount?(&1) and &1 >= 0.001)]
 
-  defp settings(:overhang, opts) do
-    with true <- is_number(opts[:maximum]) and opts[:maximum] >= 0 and opts[:maximum] <= 90,
-         {:ok, up} <- direction(opts[:build_direction]),
-         true <-
-           (not Keyword.has_key?(opts, :reference_point) and
-              not Keyword.has_key?(opts, :contact_tolerance)) or
-             (Geometry.point?(opts[:reference_point]) and amount?(opts[:contact_tolerance])) do
+    with :ok <- Options.check(opts, rules, required ++ [:tolerance]),
+         {:ok, metadata} <- settings(kind, opts) do
       {:ok,
        %{
-         unit: :degrees,
-         build_direction: up,
-         reference_point: opts[:reference_point],
-         contact_tolerance: opts[:contact_tolerance]
+         kind: kind,
+         deflection: Keyword.get(opts, :deflection, 0.05),
+         subdivisions: Keyword.get(opts, :subdivisions, 1),
+         metadata: metadata
        }}
     end
   end
 
-  defp settings(kind, opts) do
-    with true <- amount?(opts[:minimum]) and opts[:minimum] > 0 do
-      if kind == :feature_width do
-        with {:ok, n} <- direction(opts[:normal]), do: {:ok, %{unit: :mm, normal: n}}
-      else
-        {:ok, %{unit: :mm}}
-      end
+  defp settings(:overhang, opts) do
+    # The bed contact needs both its position and how close counts as touching.
+    case {Keyword.has_key?(opts, :reference_point), Keyword.has_key?(opts, :contact_tolerance)} do
+      {true, false} ->
+        Options.missing(:contact_tolerance)
+
+      {false, true} ->
+        Options.missing(:reference_point)
+
+      _ ->
+        {:ok,
+         %{
+           unit: :degrees,
+           build_direction: direction(opts[:build_direction]),
+           reference_point: opts[:reference_point],
+           contact_tolerance: opts[:contact_tolerance]
+         }}
     end
   end
 
-  defp direction(v) do
-    with true <- Geometry.point?(v), length = norm(v), true <- length > 1.0e-12 do
-      {:ok, scale(v, 1 / length)}
-    end
-  end
+  defp settings(:feature_width, opts),
+    do: {:ok, %{unit: :mm, normal: direction(opts[:normal])}}
+
+  defp settings(:wall_thickness, _), do: {:ok, %{unit: :mm}}
+
+  defp direction?(v), do: Geometry.point?(v) and norm(v) > 1.0e-12
+  defp direction(v), do: scale(v, 1 / norm(v))
 
   # An inlay can disappear in the union, so check each region's own solids.
   defp targets(%Smith.Part.Result{regions: regions}, :feature_width, scope) do

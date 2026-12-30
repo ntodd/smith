@@ -55,7 +55,7 @@ defmodule Smith.Calibration do
   each other, print the same feature several times and give the readings to
   `spread/2`. `Smith.Tolerance` can then check a design against that variation.
   """
-  alias Smith.{Geometry, PrintProfile}
+  alias Smith.{Geometry, Options, PrintProfile}
 
   @series %{
     sliding_fit: {:sliding_clearance, 0, 2, {0.05, 0.5, 0.05}},
@@ -104,15 +104,12 @@ defmodule Smith.Calibration do
   """
   @spec clearance_ladder(keyword()) :: t() | PrintProfile.error()
   def clearance_ladder(opts \\ []) do
-    if Geometry.options(opts, [:fit, :profile, :range]) do
-      case Keyword.get(opts, :fit, :sliding) do
-        :sliding -> build(:sliding_fit, opts)
-        :press -> build(:press_fit, opts)
-        _ -> {:error, :invalid_options}
-      end
-    else
-      {:error, :invalid_options}
+    kinds = %{sliding: :sliding_fit, press: :press_fit}
+
+    with :ok <- Options.check(opts, [:profile, :range, fit: &is_map_key(kinds, &1)]) do
+      build(kinds[Keyword.get(opts, :fit, :sliding)], opts)
     end
+    |> Options.label(:clearance_ladder)
   end
 
   @doc """
@@ -125,16 +122,19 @@ defmodule Smith.Calibration do
   Fits and radius corrections allow up to 2 mm magnitude; corrected radii
   must be 1–5 mm. Letter strokes must be positive and below 2 mm, spans
   positive and at most 1000 mm, gaps nonnegative and below 6 mm, and foot
-  insets 0–2 mm. Invalid options or geometry return `{:error, :invalid_options}`.
+  insets 0–2 mm. Values outside those limits
+  return a `Smith.Error` naming `:range`.
 
       Smith.Calibration.coupon(:bridge, range: 5..25//5)
       Smith.Calibration.coupon(:support_gap, range: {0.1, 0.4, 0.1})
   """
   @spec coupon(kind(), keyword()) :: t() | PrintProfile.error()
   def coupon(kind, opts \\ []) do
-    if is_map_key(@series, kind) and Geometry.options(opts, [:profile, :range]),
-      do: build(kind, opts),
-      else: {:error, :invalid_options}
+    with :ok <- if(is_map_key(@series, kind), do: :ok, else: Options.malformed()),
+         :ok <- Options.check(opts, [:profile, :range]) do
+      build(kind, opts)
+    end
+    |> Options.label(:coupon)
   end
 
   @doc """
@@ -153,11 +153,13 @@ defmodule Smith.Calibration do
       PrintProfile.override(profile, [{field, value}])
     else
       false -> {:error, :revision_mismatch}
-      nil -> {:error, :invalid_options}
+      nil -> no_sample()
     end
   end
 
-  def apply_sample(_, _, _), do: {:error, :invalid_options}
+  def apply_sample(_, _, _), do: no_sample()
+
+  defp no_sample, do: Options.label(Options.malformed(), :apply_sample)
 
   @doc """
   Estimates a radius correction and the remaining variation from repeated prints.
@@ -193,7 +195,7 @@ defmodule Smith.Calibration do
   feature, size and axis, and 1 part in 20 can still fall outside.
 
   Fewer than three readings, nonpositive values or unknown options return
-  `{:error, :invalid_options}`.
+  a `Smith.Error` with reason `:invalid_options`.
   """
   @spec spread([number()], keyword()) ::
           {:ok,
@@ -205,12 +207,14 @@ defmodule Smith.Calibration do
              samples: pos_integer(),
              factor: float()
            }}
-          | {:error, :invalid_options}
+          | {:error, Smith.Error.t()}
   def spread([_, _, _ | _] = readings, opts) do
-    with true <- Geometry.options(opts, [:modeled, :resolution]),
-         modeled = opts[:modeled],
-         resolution = Keyword.get(opts, :resolution, 0.01),
-         true <- Enum.all?([modeled, resolution | readings], &(is_number(&1) and &1 > 0)) do
+    rules = [modeled: &Options.positive?/1, resolution: &Options.positive?/1]
+
+    with :ok <- Options.check(opts, rules, [:modeled]) |> Options.label(:spread),
+         true <- Enum.all?(readings, &Options.positive?/1) do
+      modeled = opts[:modeled]
+      resolution = Keyword.get(opts, :resolution, 0.01)
       n = length(readings)
       mean = Enum.sum(readings) / n
       squares = readings |> Enum.map(&((&1 - mean) ** 2)) |> Enum.sum()
@@ -228,17 +232,21 @@ defmodule Smith.Calibration do
          factor: factor
        }}
     else
-      _ -> {:error, :invalid_options}
+      false -> too_few()
+      error -> error
     end
   end
 
-  def spread(_, _), do: {:error, :invalid_options}
+  def spread(_, _), do: too_few()
+
+  # The readings are an argument, so no option is at fault.
+  defp too_few, do: Options.label(Options.malformed(), :spread)
 
   defp build(kind, opts) do
     profile = Keyword.get_lazy(opts, :profile, fn -> PrintProfile.preset(:pla) end)
     {_, low, high, default} = Map.fetch!(@series, kind)
 
-    with :ok <- PrintProfile.validate(profile),
+    with :ok <- PrintProfile.check(profile),
          range = Keyword.get_lazy(opts, :range, fn -> default_range(default, profile) end),
          [_ | _] = values <- expand(range),
          true <- Enum.all?(values, &(&1 >= low and &1 <= high)),
@@ -262,7 +270,8 @@ defmodule Smith.Calibration do
       %{coupon | revision: revision(coupon)}
     else
       {:error, _} = error -> error
-      _ -> {:error, :invalid_options}
+      # Default ranges suit every ordinary profile, so blame an unusual one.
+      _ -> Options.invalid(if(Keyword.has_key?(opts, :range), do: :range, else: :profile))
     end
   end
 

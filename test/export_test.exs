@@ -61,12 +61,16 @@ defmodule Smith.ExportTest do
     assert {:error, :revision_mismatch} =
              Smith.Export.write(%{result | revision: "stale"}, root, name: "bad")
 
-    assert {:error, :invalid_options} = Smith.Export.write(result, root, name: "../bad")
-    assert {:error, :invalid_options} = Smith.Export.write(result, root, name: "bad", typo: true)
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
+             Smith.Export.write(result, root, name: "../bad")
+
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
+             Smith.Export.write(result, root, name: "bad", typo: true)
+
     assert {:error, _} = Smith.Export.write(result, root, name: "bad", tolerance: -1)
     assert {:error, _} = Smith.Export.write(result, path, name: "bad")
 
-    assert {:error, :invalid_options} =
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
              Smith.Export.write(result, root, name: "bad", step_tolerance: 0)
 
     assert File.read!(path) == before
@@ -118,7 +122,7 @@ defmodule Smith.ExportTest do
     print = record.stl |> File.read!() |> Smith.Mesh.from_stl()
     assert Enum.min(Enum.map(print.vertices, &elem(&1, 2))) == 0.0
 
-    assert {:error, :invalid_options} =
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
              Smith.Export.write(result, root, name: "bad", display_orientation: :unknown)
   end
 
@@ -159,9 +163,11 @@ defmodule Smith.ExportTest do
     assert {:ok, restored} = OCEx.read_step(record.step)
     assert OCEx.bounds(restored) == OCEx.bounds(result.shape)
     assert Enum.min(Enum.map(record.mesh.vertices, &elem(&1, 2))) == 30.0
-    assert {:error, :invalid_options} = Smith.export(result, root, name: "bad", on_bed: :yes)
 
-    assert {:error, :invalid_options} =
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
+             Smith.export(result, root, name: "bad", on_bed: :yes)
+
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
              Smith.export(result, root, name: "bad", on_bed: true, print_offset: {0, 0, 1})
   end
 
@@ -211,7 +217,8 @@ defmodule Smith.ExportTest do
           [{result, :bad}],
           [{result, [name: "same"]}, {result, [name: "same"]}]
         ] do
-      assert {:error, :invalid_options} = Smith.Export.write_many(invalid, root)
+      assert {:error, %Smith.Error{reason: :invalid_options}} =
+               Smith.Export.write_many(invalid, root)
     end
 
     assert File.read!(Path.join(root, "current.json")) == manifest

@@ -54,7 +54,7 @@ defmodule Smith.SupportTest do
     assert {:ok, {_, {_, _, top}}} = OCEx.bounds(shape)
     assert_in_delta top, 1.2, 1.0e-6
 
-    assert {:error, :invalid_options} =
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
              Support.rib(from: {0, 0, 1.0}, to: {0, 0, 1.399}, width: 2, contact_gap: 0.2)
   end
 

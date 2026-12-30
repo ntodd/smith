@@ -297,10 +297,11 @@ defmodule Smith.ToleranceTest do
           {@rail, ok ++ [samples: 100]},
           {:rail, ok}
         ] do
-      assert {:error, :invalid_options} = Tolerance.analyze(inputs, fun, opts)
+      assert {:error, %Smith.Error{reason: :invalid_options}} =
+               Tolerance.analyze(inputs, fun, opts)
     end
 
-    assert {:error, :invalid_options} = Tolerance.analyze(@rail, :fun, ok)
+    assert {:error, %Smith.Error{reason: :invalid_options}} = Tolerance.analyze(@rail, :fun, ok)
   end
 
   test "the budget covers every evaluation and is checked first" do

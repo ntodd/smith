@@ -12,7 +12,7 @@ defmodule Smith.Measure do
   results have their revision checked. Native geometry errors propagate.
   See [inspection and validation](inspection.html) for reports and drawings.
   """
-  alias Smith.{Geometry, Selector}
+  alias Smith.{Geometry, Options, Selector}
   defstruct [:kind, :value, :unit, :points, :axis, :normal, :source_revision]
   @type source :: Smith.Drawing.source() | OCEx.Shape.t()
   @type anchor :: {:circle_center | :edge_start | :edge_end | :face_center, Selector.input()}
@@ -35,7 +35,8 @@ defmodule Smith.Measure do
   can be reused in drawings and `Smith.Inspection.run/2`.
   """
   @spec thickness_at(source(), keyword()) :: {:ok, t()} | {:error, term()}
-  def thickness_at(source, opts), do: Smith.Inspection.Thickness.at(source, opts)
+  def thickness_at(source, opts),
+    do: source |> Smith.Inspection.Thickness.at(opts) |> Options.label(:thickness_at)
 
   @doc """
   Measures world-axis extent (`:x`, `:y`, or `:z`) from native bounds.
@@ -71,15 +72,17 @@ defmodule Smith.Measure do
   centers also work for circular arcs; they are not arc centroids.
 
   `axis: :aligned` (default) measures Euclidean distance; `:x`, `:y`, or `:z`
-  measures the absolute world-axis component. Unknown or duplicate options
-  return `:invalid_options`. Unsupported anchor geometry returns
+  measures the absolute world-axis component. A wrong option returns
+  a `Smith.Error` that names it. Unsupported anchor geometry returns
   `:wrong_geometry_type`. Arbitrary input coordinates are not measured features.
   """
   @spec distance(source(), anchor(), anchor(), keyword()) :: {:ok, t()} | {:error, term()}
-  def distance(source, from, to, opts \\ []) do
-    axis = if is_list(opts) and Keyword.keyword?(opts), do: Keyword.get(opts, :axis, :aligned)
+  def distance(source, from, to, opts \\ []),
+    do: source |> separation(from, to, opts) |> Options.label(:distance)
 
-    with true <- Geometry.options(opts, [:axis]) and axis in [:aligned, :x, :y, :z],
+  defp separation(source, from, to, opts) do
+    with :ok <- Options.check(opts, axis: &(&1 in [:aligned, :x, :y, :z])),
+         axis = Keyword.get(opts, :axis, :aligned),
          {:ok, result} <- Geometry.result(source),
          {:ok, a} <- anchor(result, from),
          {:ok, b} <- anchor(result, to) do
@@ -89,19 +92,18 @@ defmodule Smith.Measure do
         if axis == :aligned, do: Geometry.norm(delta), else: abs(elem(delta, axis_index(axis)))
 
       finish(result, :linear, value, [a, b], axis)
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   end
 
   @doc "Measures a selected circular edge's radius in mm, retaining its center, radial point, and axis."
   @spec radius(source(), Selector.input()) :: {:ok, t()} | {:error, term()}
-  def radius(source, selector), do: circular(source, selector, :radius)
+  def radius(source, selector),
+    do: source |> circular(selector, :radius) |> Options.label(:radius)
 
   @doc "Measures a selected circular edge's diameter in mm, including opposite radial anchors and its axis."
   @spec diameter(source(), Selector.input()) :: {:ok, t()} | {:error, term()}
-  def diameter(source, selector), do: circular(source, selector, :diameter)
+  def diameter(source, selector),
+    do: source |> circular(selector, :diameter) |> Options.label(:diameter)
 
   @doc """
   Measures the angle between two straight edges, in degrees from 0 through 180.
@@ -112,7 +114,10 @@ defmodule Smith.Measure do
   the annotation uses their directions at the first edge's starting point.
   """
   @spec angle(source(), Selector.input(), Selector.input()) :: {:ok, t()} | {:error, term()}
-  def angle(source, first, second) do
+  def angle(source, first, second),
+    do: source |> between(first, second) |> Options.label(:angle)
+
+  defp between(source, first, second) do
     with {:ok, result} <- Geometry.result(source),
          {:ok, a} <- edge(result, first),
          {:ok, b} <- edge(result, second),

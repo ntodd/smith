@@ -340,7 +340,8 @@ defmodule Smith.SVGInlayTest do
 
   test "rejects a single material or enumerable struct supplied instead of a paint map" do
     for palette <- [@blue, MapSet.new([{"blue", @blue}])] do
-      assert {:error, :invalid_options} = apply_art(block(), art(dot()), materials: palette)
+      assert {:error, %Smith.Error{reason: :invalid_options}} =
+               apply_art(block(), art(dot()), materials: palette)
     end
   end
 
@@ -353,7 +354,8 @@ defmodule Smith.SVGInlayTest do
           [foo: 1],
           [volume_tolerance: -1]
         ] do
-      assert {:error, :invalid_options} = apply_art(block(), art(dot()), opts)
+      assert {:error, %Smith.Error{reason: :invalid_options}} =
+               apply_art(block(), art(dot()), opts)
     end
 
     assert {:error, :invalid_material} = apply_art(block(), art(dot()), base_material: nil)

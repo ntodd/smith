@@ -1,24 +1,18 @@
 defmodule Smith.Inspection.Sequence do
   @moduledoc false
-  alias Smith.{Assembly, Geometry, Motion, Plane}
+  alias Smith.{Assembly, Geometry, Motion, Options, Plane}
   alias Smith.Assembly.{Frame, Kinematics}
   alias Smith.Inspection.{Clearance, Travel, TravelPath}
 
-  @options [
-    :minimum,
-    :tolerance,
-    :volume_tolerance,
-    :resolution,
-    :max_evaluations,
-    :contact,
-    :ignore
-  ]
   @events [:first_violation, :first_interference, :closest]
 
   def run(source, motion, opts) do
-    with true <- Geometry.options(opts, @options),
+    # Every pair is certified, so there is no `:method` to choose.
+    rules = [:contact, :ignore | Keyword.delete(Travel.rules(), :method)]
+
+    with :ok <- Options.check(opts, rules, [:tolerance, :resolution]),
          {:ok, %Assembly.Result{} = assembly} <- Geometry.inspection_result(source),
-         {:ok, settings} <- settings(opts),
+         settings = opts |> Travel.settings() |> Map.delete(:method),
          {:ok, base} <- Kinematics.build(assembly),
          {:ok, coordinates, phases} <- Motion.resolve(motion, base),
          kinematics = Kinematics.drive(base, MapSet.new(coordinates, & &1.joint)),
@@ -37,18 +31,11 @@ defmodule Smith.Inspection.Sequence do
         {:ok, report(assembly, coordinates, phases, pairs, evaluations, context)}
       end
     else
-      false -> {:error, :invalid_options}
       {:ok, _} -> {:error, :invalid_assembly}
       error -> error
     end
   rescue
     ArithmeticError -> {:error, :numerical_failure}
-  end
-
-  # The resolution is a distance here, so it needs no unit from a joint.
-  defp settings(opts) do
-    with {:ok, settings} <- opts |> Keyword.drop([:contact, :ignore]) |> Travel.settings(),
-         do: {:ok, Map.delete(settings, :method)}
   end
 
   # Loose edges have no volume, and overlapping members must count once.
@@ -576,7 +563,7 @@ defmodule Smith.Inspection.Sequence do
   end
 
   def pose(%{kind: :sequence, source: %Assembly.Result{} = source} = report, opts) do
-    with true <- Geometry.options(opts, [:phase, :at]),
+    with :ok <- Options.check(opts, [:phase, :at], [:at]),
          {:ok, phase, at} <- position(report, opts[:phase], opts[:at]),
          :ok <- same(source, report),
          {:ok, source} <- Geometry.inspection_result(source),
@@ -595,9 +582,6 @@ defmodule Smith.Inspection.Sequence do
                     do: {:ok, {name, placed}}
              end),
            do: {:ok, %{phase: phase.index, at: at, pose: pose, models: Map.new(models)}}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   rescue
     ArithmeticError -> {:error, :numerical_failure}
@@ -616,13 +600,16 @@ defmodule Smith.Inspection.Sequence do
     end
   end
 
-  defp position(report, index, at)
-       when is_integer(index) and is_number(at) and at >= 0 and at <= 1 do
+  defp position(_, nil, _), do: Options.missing(:phase)
+  defp position(_, _, event) when event in @events, do: Options.conflict(:phase)
+
+  # A report may have been edited since, so check a named event too.
+  defp position(report, index, at) when is_number(at) and at >= 0 and at <= 1 do
     case Enum.find(report.phases, &(&1.index == index)) do
-      nil -> {:error, :invalid_options}
+      nil -> Options.invalid(:phase)
       phase -> {:ok, phase, at}
     end
   end
 
-  defp position(_, _, _), do: {:error, :invalid_options}
+  defp position(_, _, _), do: Options.invalid(:at)
 end

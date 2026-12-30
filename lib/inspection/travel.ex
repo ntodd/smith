@@ -1,18 +1,9 @@
 defmodule Smith.Inspection.Travel do
   @moduledoc false
-  alias Smith.Geometry
+  alias Smith.{Geometry, Options}
   alias Smith.Inspection.{Motion, TravelPath}
 
   @motion [:direction, :distance, :axis, :origin, :angle]
-  @settings [
-    :against,
-    :minimum,
-    :tolerance,
-    :resolution,
-    :method,
-    :max_evaluations,
-    :volume_tolerance
-  ]
   @events [
     :first_contact,
     :first_interference,
@@ -23,14 +14,23 @@ defmodule Smith.Inspection.Travel do
 
   def inspect_source(source, opts) do
     cond do
-      not Keyword.keyword?(opts) -> {:error, :invalid_options}
+      not Keyword.keyword?(opts) -> Options.malformed()
       Keyword.has_key?(opts, :joint) -> joint(source, opts)
       true -> run(source, opts)
     end
   end
 
   defp joint(source, opts) do
-    with true <- Geometry.options(opts, [:joint, :offset, :angle | @settings]),
+    range = &match?({a, b} when is_number(a) and is_number(b) and a != b, &1)
+    rules = [:joint, :against, :direction, :distance, :axis, :origin] ++ rules()
+
+    with :ok <-
+           Options.check(opts, [angle: range, offset: range] ++ rules, [
+             :against,
+             :tolerance,
+             :resolution
+           ]),
+         nil <- Enum.find([:direction, :distance, :axis, :origin], &Keyword.has_key?(opts, &1)),
          {:ok, %Smith.Assembly.Result{} = assembly} <- Geometry.inspection_result(source),
          {joint, settings} <- Keyword.split(opts, [:joint, :against, :angle, :offset]),
          {:ok, moving, obstacles, motion, metadata} <-
@@ -38,15 +38,20 @@ defmodule Smith.Inspection.Travel do
          {:ok, travel} <- run(moving, [against: obstacles] ++ motion ++ settings) do
       {:ok, Map.merge(travel, %{joint: metadata, source_revision: assembly.revision})}
     else
-      false -> {:error, :invalid_options}
       {:ok, _} -> {:error, :invalid_assembly}
-      error -> error
+      {:error, _} = error -> error
+      # The joint already fixes the path.
+      key -> Options.conflict(key)
     end
   end
 
   defp run(source, opts) do
-    with true <- Geometry.options(opts, @motion ++ @settings),
-         {:ok, settings} <- settings(opts),
+    rules = [:against | Motion.rules()] ++ rules()
+
+    with :ok <- Options.names(opts, rules),
+         {:ok, path} <- Motion.required(opts),
+         :ok <- Options.check(opts, rules, path ++ [:against, :tolerance, :resolution]),
+         settings = settings(opts),
          {:ok, obstacles} <- obstacles(opts[:against]),
          {:ok, {revision, moving}} <- result(source),
          {:ok, motion} <- Motion.new(moving.shape, Keyword.take(opts, @motion)),
@@ -79,37 +84,32 @@ defmodule Smith.Inspection.Travel do
          tolerance: settings.tolerance,
          volume_tolerance: settings.volume_tolerance
        })}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   rescue
     ArithmeticError -> {:error, :numerical_failure}
   end
 
-  def settings(opts) do
-    minimum = Keyword.get(opts, :minimum, 0)
-    tolerance = opts[:tolerance]
-    resolution = opts[:resolution]
-    method = Keyword.get(opts, :method, :adaptive)
-    budget = Keyword.get(opts, :max_evaluations, 10_000)
-    vt = Keyword.get(opts, :volume_tolerance, 1.0e-7)
+  # Shared with sequences, which have no `:method`.
+  def rules do
+    [
+      minimum: &Options.nonnegative?/1,
+      tolerance: &Options.nonnegative?/1,
+      volume_tolerance: &Options.nonnegative?/1,
+      resolution: &Options.positive?/1,
+      method: &(&1 in [:adaptive, :sampled]),
+      max_evaluations: &(&1 in 1..100_000)
+    ]
+  end
 
-    if Enum.all?([minimum, tolerance, vt], &(is_number(&1) and &1 >= 0)) and
-         is_number(resolution) and resolution > 0 and method in [:adaptive, :sampled] and
-         is_integer(budget) and budget in 1..100_000 do
-      {:ok,
-       %{
-         method: method,
-         minimum: minimum,
-         tolerance: tolerance,
-         resolution: resolution,
-         volume_tolerance: vt,
-         max_evaluations: budget
-       }}
-    else
-      {:error, :invalid_options}
-    end
+  def settings(opts) do
+    %{
+      method: Keyword.get(opts, :method, :adaptive),
+      minimum: Keyword.get(opts, :minimum, 0),
+      tolerance: opts[:tolerance],
+      resolution: opts[:resolution],
+      volume_tolerance: Keyword.get(opts, :volume_tolerance, 1.0e-7),
+      max_evaluations: Keyword.get(opts, :max_evaluations, 10_000)
+    }
   end
 
   defp obstacles([_ | _] = list), do: indexed(list, 1, %{})
@@ -126,14 +126,14 @@ defmodule Smith.Inspection.Travel do
     end
   end
 
-  defp obstacles(_), do: {:error, :invalid_options}
+  defp obstacles(_), do: Options.invalid(:against)
 
   defp indexed([], _, map), do: obstacles(map)
 
   defp indexed([value | rest], i, map),
     do: indexed(rest, i + 1, Map.put(map, Integer.to_string(i), value))
 
-  defp indexed(_, _, _), do: {:error, :invalid_options}
+  defp indexed(_, _, _), do: Options.invalid(:against)
 
   def result(source) do
     with {:ok, r} <- Geometry.result(source),
@@ -301,10 +301,11 @@ defmodule Smith.Inspection.Travel do
   end
 
   def pose(%{sources: %{moving: moving, obstacles: obstacles}, motion: motion} = travel, opts) do
-    with true <- Geometry.options(opts, [:at, :against]),
+    with :ok <- Options.check(opts, [:against, :at], [:at]),
          {:ok, name} <- replay_name(travel, opts[:against]),
          {:ok, at, name} <- coordinate(travel, name, opts[:at]),
-         true <- at >= 0 and at <= motion.length,
+         # A report may have been edited since, so check a named event too.
+         :ok <- Options.ensure(is_number(at) and at >= 0 and at <= motion.length, :at),
          {:ok, moving} <- snapshot(moving, travel.geometry_revision),
          {:ok, fixed} <- fixed_snapshot(obstacles[name], travel.obstacles[name]),
          {:ok, shape} <- Motion.place(moving.shape, motion, at),
@@ -312,9 +313,6 @@ defmodule Smith.Inspection.Travel do
          {:ok, common} <- OCEx.common(shape, fixed.shape),
          {:ok, intersection} <- Geometry.snapshot(common) do
       {:ok, %{moving: placed, obstacle: fixed, intersection: intersection, against: name, at: at}}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   end
 
@@ -365,5 +363,5 @@ defmodule Smith.Inspection.Travel do
     end
   end
 
-  defp coordinate(_, _, _), do: {:error, :invalid_options}
+  defp coordinate(_, _, _), do: Options.invalid(:at)
 end

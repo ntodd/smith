@@ -97,7 +97,7 @@ defmodule Smith.AssemblyViewTest do
     assert {:ok, assembly} =
              Smith.evaluate(Assembly.new(:one) |> Assembly.part(:body, Smith.box(1, 1, 1)))
 
-    assert {:error, :invalid_options} = Assembly.view(assembly, :print)
+    assert {:error, %Smith.Error{reason: :invalid_options}} = Assembly.view(assembly, :print)
     assert {:error, :invalid_argument} = Assembly.view(Assembly.new(:one), :display)
   end
 end

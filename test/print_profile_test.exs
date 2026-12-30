@@ -43,7 +43,8 @@ defmodule Smith.PrintProfileTest do
     end
 
     for bad <- [-0.1, "0.1", :unknown] do
-      assert {:error, :invalid_options} = PrintProfile.override(pla, hole_variation: bad)
+      assert {:error, %Smith.Error{reason: :invalid_options}} =
+               PrintProfile.override(pla, hole_variation: bad)
     end
   end
 
@@ -63,7 +64,7 @@ defmodule Smith.PrintProfileTest do
           [contact_gap: 0.1, contact_gap: 0.2],
           [material: ""]
         ] do
-      assert {:error, :invalid_options} = PrintProfile.new(:workshop, opts)
+      assert {:error, %Smith.Error{reason: :invalid_options}} = PrintProfile.new(:workshop, opts)
     end
   end
 
@@ -93,7 +94,8 @@ defmodule Smith.PrintProfileTest do
           [build_direction: {0, 0, 0}],
           [print_rotation: {{1, 0, 0}, 90}, build_direction: {0, 1, 0}]
         ] do
-      assert {:error, :invalid_options} = Smith.export(part, root, [name: "bad"] ++ opts)
+      assert {:error, %Smith.Error{reason: :invalid_options}} =
+               Smith.export(part, root, [name: "bad"] ++ opts)
     end
   end
 

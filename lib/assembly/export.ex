@@ -18,7 +18,7 @@ defmodule Smith.Assembly.Export do
   See `write/3` for options and report fields, and the
   [assembly guide](assemblies.html) for a complete example.
   """
-  alias Smith.{Assembly, Export}
+  alias Smith.{Assembly, Export, Options}
 
   @doc """
   Writes an assembly bundle and publishes its checked records to `current.json`.
@@ -91,9 +91,8 @@ defmodule Smith.Assembly.Export do
   instances or materials. 3MF contains geometry, not slicer settings.
 
   Passing an unevaluated assembly, a part result, or a non-string root returns
-  `{:error, :invalid_argument}`. Other errors include `:invalid_options`,
-  `:invalid_metadata`, revision and
-  geometry errors, file-system errors, and
+  `{:error, :invalid_argument}`. A wrong option returns a `Smith.Error` that
+  names it. Other errors include `:invalid_metadata`, revision and geometry errors, file-system errors, and
   `{:export_failed, part_name, reason}` for a failed part bundle.
   New files may remain after failure; the previous manifest is preserved.
   Successful replacement removes retired parts from the current assembly
@@ -116,51 +115,40 @@ defmodule Smith.Assembly.Export do
   def write(_, _, _), do: {:error, :invalid_argument}
 
   defp options(result, opts) do
-    allowed = [
-      :name,
-      :formats,
-      :tolerance,
-      :angular_tolerance,
-      :step_tolerance,
+    rules = [
       :metadata,
-      :part_metadata
+      :part_metadata,
+      name: &(is_binary(&1) and Assembly.valid_name?(&1)),
+      formats: &Export.valid_formats?/1,
+      tolerance: &Options.positive?/1,
+      angular_tolerance: &Options.positive?/1,
+      step_tolerance: &(Options.positive?(&1) and &1 <= 1.0e-5)
     ]
 
-    valid =
-      is_list(opts) and Keyword.keyword?(opts) and
-        length(Keyword.keys(opts)) == length(Enum.uniq(Keyword.keys(opts))) and
-        Enum.all?(Keyword.keys(opts), &(&1 in allowed)) and
-        is_binary(opts[:name]) and Assembly.valid_name?(opts[:name]) and
-        Export.valid_formats?(Keyword.get(opts, :formats, [:step, :stl, :three_mf])) and
-        positive?(Keyword.get(opts, :tolerance, 0.03)) and
-        positive?(Keyword.get(opts, :angular_tolerance, 0.5)) and
-        positive?(Keyword.get(opts, :step_tolerance, 1.0e-6)) and
-        Keyword.get(opts, :step_tolerance, 1.0e-6) <= 1.0e-5
+    with :ok <- Options.check(opts, rules, [:name]) |> Options.label(:export),
+         do: check_metadata(result, opts)
+  end
 
-    if valid do
-      metadata = Keyword.get(opts, :metadata, %{})
-      per_part = Keyword.get(opts, :part_metadata, %{})
-      {:ok, leaves} = Assembly.members(result)
-      keys = for entry <- leaves, entry.kind == :part, do: entry.key
+  defp check_metadata(result, opts) do
+    metadata = Keyword.get(opts, :metadata, %{})
+    per_part = Keyword.get(opts, :part_metadata, %{})
+    {:ok, leaves} = Assembly.members(result)
+    keys = for entry <- leaves, entry.kind == :part, do: entry.key
 
-      if is_map(metadata) and is_map(per_part) and
-           Enum.all?(per_part, fn {name, value} ->
-             Assembly.path_key(name) in keys and is_map(value)
-           end) and
-           length(Enum.map(per_part, fn {name, _} -> Assembly.path_key(name) end) |> Enum.uniq()) ==
-             map_size(per_part) do
-        _ =
-          encode(
-            {metadata,
-             Map.new(per_part, fn {name, value} -> {Assembly.path_key(name), value} end)}
-          )
+    if is_map(metadata) and is_map(per_part) and
+         Enum.all?(per_part, fn {name, value} ->
+           Assembly.path_key(name) in keys and is_map(value)
+         end) and
+         length(Enum.map(per_part, fn {name, _} -> Assembly.path_key(name) end) |> Enum.uniq()) ==
+           map_size(per_part) do
+      _ =
+        encode(
+          {metadata, Map.new(per_part, fn {name, value} -> {Assembly.path_key(name), value} end)}
+        )
 
-        :ok
-      else
-        {:error, :invalid_metadata}
-      end
+      :ok
     else
-      {:error, :invalid_options}
+      {:error, :invalid_metadata}
     end
   rescue
     _ -> {:error, :invalid_metadata}
@@ -321,7 +309,6 @@ defmodule Smith.Assembly.Export do
     end)
   end
 
-  defp positive?(n), do: is_number(n) and n > 0
   defp encode(value), do: value |> json() |> JSON.encode!()
   defp json(value) when is_tuple(value), do: value |> Tuple.to_list() |> json()
   defp json(value) when is_list(value), do: Enum.map(value, &json/1)

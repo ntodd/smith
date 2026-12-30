@@ -9,12 +9,40 @@ case Smith.box(20, 10, 4)
      |> Smith.fillet(edges: {:parallel, :z}, radius: 100)
      |> Smith.evaluate() do
   {:ok, result} -> IO.inspect(result.revision)
-  {:error, %Smith.Error{} = error} -> IO.inspect(error)
-  {:error, reason} -> IO.inspect(reason)
+  {:error, reason} -> IO.puts(Smith.Error.message(reason))
 end
 ```
 
-`Smith.Error` contains `step` (one-based construction index), `operation`, `reason`, and optional assembly `part`. Nested tool failures retain their nested error. Assembly option/name errors use `operation: :assembly` and may have no step. Joint definition and connection failures use `:joint` or `:connect`, with the affected name/path in `part`. Invalid top-level recipe terms return `:invalid_recipe`; an empty model returns `:empty_model`.
+`Smith.Error` contains `step` (one-based construction index), `operation`, `reason`, `option`, and optional `part`. Nested tool failures retain their nested error. Assembly option/name errors use `operation: :assembly` and may have no step. Joint definition and connection failures use `:joint` or `:connect`, with the affected name/path in `part`. Invalid top-level recipe terms return `:invalid_recipe`; an empty model returns `:empty_model`.
+
+### Wrong options
+
+Every function that reads options checks them before it touches geometry. A bad
+one returns the same shape everywhere, with `option` saying which and why:
+
+```elixir
+{:error, error} = Smith.Measure.thickness_at(Smith.box(4, 4, 4), pont: {0, 2, 2})
+
+error.reason    # :invalid_options
+error.operation # :thickness_at
+error.option    # {:unknown, :pont}
+Smith.Error.message(error)
+# "thickness_at: unknown option :pont"
+```
+
+| `option` | Meaning |
+| --- | --- |
+| `{:missing, key}` | A required option was not given. |
+| `{:unknown, key}` | The function has no such option, or not for this kind of request. |
+| `{:duplicate, key}` | The option appears more than once. |
+| `{:invalid, key}` | The value has the wrong type or range. |
+| `{:conflict, key}` | The option cannot be combined with another one given. |
+| `nil` | The options are not a keyword list, or no single option is at fault. |
+
+Only the first problem is reported, in the order repeated, unknown, missing,
+invalid. A recipe step also carries its `step`, and an assembly option its
+`part`. A check inside `Smith.Inspection.run/2` stays in the report instead: the
+entry has `reason: :invalid_options` and the same `option`.
 
 Common reasons include `:invalid_options`, `:selection_count_mismatch`, `:ambiguous_top_face`, `:hole_misses_body`, `:invalid_plane`, `:non_coplanar_sketches`, `:empty_sketch`, `:disconnected_sketch`, `:loft_profile_has_holes`, `:sweep_profile_has_holes`, `:misaligned_profile`, `:empty_selection`, `:disconnected_path`, `:closed_path`, `:invalid_thickness`, and native `:operation_failed` or `:invalid_shape`. These categories locate the failed feature; they are not exhaustive explanations of every OCCT algorithm failure.
 

@@ -39,15 +39,21 @@ defmodule Smith.Case.Message do
   end
 
   def reason(%Smith.Error{} = error) do
+    nested? = is_struct(error.reason, Smith.Error)
+
     rows([
-      {"reason", inspect(error.reason)},
-      {"operation", inspect(error.operation)},
+      {"reason", if(nested?, do: Smith.Error.message(error.reason), else: inspect(error.reason))},
+      {"option", option(error)},
+      {"operation", error.operation && inspect(error.operation)},
       {"step", error.step},
       {"part", error.part && name(error.part)}
     ])
   end
 
   def reason(reason), do: rows([{"reason", inspect(reason)}, {"next", request(reason)}])
+
+  defp option(%{option: {kind, key}}), do: "#{inspect(key)} is #{kind}"
+  defp option(_), do: nil
 
   defp request(:unmeasured_variation),
     do: "measure it with Smith.Calibration.spread/2, or state a tolerance"
@@ -149,6 +155,7 @@ defmodule Smith.Case.Message do
 
     rows([
       {"reason", check[:reason] && inspect(check.reason)},
+      {"option", option(check)},
       {"measured",
        if(is_number(check[:measured]), do: quantity(check.measured, unit) <> sampled(check))},
       {"required", if(is_number(check[:expected]), do: limit(check))},

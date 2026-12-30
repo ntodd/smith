@@ -9,7 +9,7 @@ defmodule Smith.Render do
   Material parts use their region colors and include the assignments in PNG metadata.
   Independent opaque layers support colored stage differences.
   """
-  alias Smith.{Geometry, Plane, Measure}
+  alias Smith.{Geometry, Measure, Options, Plane}
   @type view :: :isometric | :top | :bottom | :front | :back | :left | :right | Plane.t()
   @type color :: {0..255, 0..255, 0..255}
   @type source :: Measure.source() | [{Measure.source(), color()}]
@@ -45,11 +45,14 @@ defmodule Smith.Render do
   Scenes exceeding the studio layer or mesh limits return `:invalid_scene`.
   Empty layers retain their revisions without contributing surfaces.
   PNG metadata records source revisions and view. Empty geometry returns
-  `:empty_shape`. Invalid options return `:invalid_options`; geometry failures
-  propagate. Rendering runs synchronously in the calling process.
+  `:empty_shape`. A wrong option returns a `Smith.Error` that names it; geometry
+  failures propagate. Rendering runs synchronously in the calling process.
   """
   @spec png(source(), keyword()) :: {:ok, binary()} | {:error, term()}
-  def png(source, opts \\ []) do
+  def png(source, opts \\ []), do: source |> image(opts) |> Options.label(:render)
+
+  @doc false
+  def image(source, opts) do
     with {:ok, scene} <- prepare(source, opts),
          {:ok, rows} <- pixels(scene) do
       {:ok, encode(scene, rows)}
@@ -237,8 +240,12 @@ defmodule Smith.Render do
 
   @doc "Writes a PNG after successful rendering. The parent directory must exist; returns `{:ok, path}` or a tagged error."
   @spec write(source(), String.t(), keyword()) :: {:ok, String.t()} | {:error, term()}
-  def write(source, path, opts \\ []) do
-    with {:ok, png} <- png(source, opts), :ok <- File.write(path, png), do: {:ok, path}
+  def write(source, path, opts \\ []),
+    do: source |> save(path, opts) |> Options.label(:render)
+
+  @doc false
+  def save(source, path, opts) do
+    with {:ok, png} <- image(source, opts), :ok <- File.write(path, png), do: {:ok, path}
   end
 
   @doc false
@@ -268,47 +275,55 @@ defmodule Smith.Render do
       clip: nil
     }
 
-    if Geometry.options(opts, Map.keys(defaults)) do
+    with :ok <- Options.check(opts, rules()) do
       c = Map.merge(defaults, Map.new(opts))
 
-      if is_integer(c.width) and c.width in 32..2048 and is_integer(c.height) and
-           c.height in 32..2048 and c.width * c.height <= 2_097_152 and
-           color?(c.color) and view_plane(c.view) != nil and is_boolean(c.edges) and
-           is_number(c.tolerance) and c.tolerance > 1.0e-7 and
-           is_number(c.angular_tolerance) and c.angular_tolerance > 1.0e-7,
-         do: renderer(c, opts),
-         else: {:error, :invalid_options}
-    else
-      {:error, :invalid_options}
+      with :ok <-
+             if(c.width * c.height <= 2_097_152,
+               do: :ok,
+               else: Options.conflict(:height)
+             ),
+           do: renderer(c, opts)
     end
   end
 
+  defp rules do
+    [
+      renderer: &(&1 in [:raster, :raytrace]),
+      quality: &(&1 in [:draft, :final]),
+      threads: &(&1 in 1..8),
+      timeout: &(&1 in 1..120_000),
+      view: &(view_plane(&1) != nil),
+      width: &(&1 in 32..2048),
+      height: &(&1 in 32..2048),
+      color: &color?/1,
+      tolerance: &deflection?/1,
+      angular_tolerance: &deflection?/1,
+      edges: &is_boolean/1,
+      clip: &clip?/1
+    ]
+  end
+
+  defp deflection?(value), do: Options.number?(value) and value > 1.0e-7
+  defp clip?(nil), do: true
+  defp clip?({%Plane{}, keep}), do: keep in [:positive, :negative]
+  defp clip?(_), do: false
+
   defp renderer(%{renderer: :raster} = c, opts) do
-    if Enum.any?([:quality, :threads, :timeout], &Keyword.has_key?(opts, &1)),
-      do: {:error, :invalid_options},
-      else: {:ok, c}
+    case Enum.find([:quality, :threads, :timeout], &Keyword.has_key?(opts, &1)) do
+      nil -> {:ok, c}
+      key -> Options.conflict(key)
+    end
   end
 
   defp renderer(%{renderer: :raytrace} = c, _) do
     cond do
-      c.edges ->
-        {:error, :unsupported_edges}
-
-      c.clip != nil ->
-        {:error, :unsupported_clip}
-
-      c.quality not in [:draft, :final] or c.threads not in 1..8 or c.timeout not in 1..120_000 ->
-        {:error, :invalid_options}
-
-      c.quality == :final and c.width * c.height > 1_048_576 ->
-        {:error, :invalid_options}
-
-      true ->
-        {:ok, c}
+      c.edges -> {:error, :unsupported_edges}
+      c.clip != nil -> {:error, :unsupported_clip}
+      c.quality == :final and c.width * c.height > 1_048_576 -> Options.conflict(:quality)
+      true -> {:ok, c}
     end
   end
-
-  defp renderer(_, _), do: {:error, :invalid_options}
 
   defp color?({r, g, b}), do: Enum.all?([r, g, b], &(is_integer(&1) and &1 in 0..255))
   defp color?(_), do: false
@@ -366,7 +381,6 @@ defmodule Smith.Render do
          do: {:ok, {frame, if(keep == :positive, do: 1, else: -1)}}
   end
 
-  defp clip_frame(_), do: {:error, :invalid_options}
   defp clip_distance(_, nil), do: 1.0
 
   defp clip_distance(point, {frame, sign}),

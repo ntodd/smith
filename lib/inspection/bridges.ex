@@ -1,24 +1,24 @@
 defmodule Smith.Inspection.Bridges do
   @moduledoc false
-  alias Smith.{Geometry, Mesh, Plane, PrintPlacement, PrintProfile}
+  alias Smith.{Geometry, Mesh, Options, Plane, PrintPlacement, PrintProfile}
   alias Smith.Inspection.{LayerCoverage, RayTree}
 
-  @keys ~w(profile resolution max_samples directions build_direction print_rotation print_offset on_bed)a
+  @keys ~w(profile directions build_direction print_rotation print_offset on_bed)a
   @eps 1.0e-7
   @angular 0.2
   @max_float 1.7976931348623157e308
 
   def inspect_source(source, opts) do
-    with true <- Geometry.options(opts, @keys),
+    rules = [resolution: &Options.positive?/1, max_samples: &(&1 in 1..1_000_000)] ++ @keys
+
+    with :ok <- Options.check(opts, rules),
          profile = Keyword.get_lazy(opts, :profile, fn -> PrintProfile.preset(:pla) end),
-         :ok <- PrintProfile.validate(profile),
+         :ok <- PrintProfile.check(profile),
          resolution = Keyword.get(opts, :resolution, profile.extrusion_width),
-         true <- is_number(resolution) and resolution > 0 and resolution <= @max_float,
          limit = Keyword.get(opts, :max_samples, 100_000),
-         true <- limit in 1..1_000_000,
          {:ok, result} <- Geometry.result(source),
          {:ok, shape, placement} <-
-           PrintPlacement.resolve(result.shape, PrintPlacement.inspection_options(opts)),
+           PrintPlacement.settle(result.shape, PrintPlacement.inspection_options(opts)),
          {:ok, axes} <- directions(Keyword.fetch(opts, :directions), placement),
          {:ok, solids} <- OCEx.solids(shape),
          true <- solids != [] || {:error, :wrong_shape_type} do
@@ -42,9 +42,6 @@ defmodule Smith.Inspection.Bridges do
 
       result = inspect_solids(solids, profile, axes, report)
       {:ok, Map.put(result, :analysis_revision, revision(result))}
-    else
-      false -> {:error, :invalid_options}
-      {:error, _} = error -> error
     end
   rescue
     ArithmeticError -> {:error, :invalid_options}
@@ -71,12 +68,12 @@ defmodule Smith.Inspection.Bridges do
            false <- LayerCoverage.parallel?(axes, axis) do
         {:cont, {:ok, [axis | axes]}}
       else
-        _ -> {:halt, {:error, :invalid_options}}
+        _ -> {:halt, Options.invalid(:directions)}
       end
     end)
   end
 
-  defp directions(_, _), do: {:error, :invalid_options}
+  defp directions(_, _), do: Options.invalid(:directions)
 
   # The counters belong to one call. Charge before allocating strips, and bound
   # the work inside a sample separately (e.g. many overlapping contours).

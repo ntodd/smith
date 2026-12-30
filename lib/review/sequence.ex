@@ -1,6 +1,6 @@
 defmodule Smith.Review.Sequence do
   @moduledoc false
-  alias Smith.{Assembly, Geometry}
+  alias Smith.{Assembly, Geometry, Options}
   alias Smith.Inspection.Sequence
 
   # The motion's own controls let the browser reach every pose of the report.
@@ -22,7 +22,7 @@ defmodule Smith.Review.Sequence do
            |> Keyword.update(:controls, added, &(&1 ++ added))
            |> Keyword.put_new(:references, true)}
         else
-          false -> {:error, :invalid_options}
+          false -> Options.invalid(:sequence)
           error -> error
         end
     end
@@ -36,7 +36,7 @@ defmodule Smith.Review.Sequence do
     end)
   end
 
-  defp given(_), do: {:error, :invalid_options}
+  defp given(_), do: Options.invalid(:controls)
 
   def build(_, nil), do: {:ok, nil}
 

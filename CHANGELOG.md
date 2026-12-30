@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Breaking:** a wrong option now names itself. Every function that reads options
+  returns `{:error, %Smith.Error{reason: :invalid_options}}` with the new `option`
+  field, such as `{:missing, :against}` or `{:unknown, :depht}`. Functions outside
+  a recipe used to return a bare `{:error, :invalid_options}`; match on the struct
+  instead. `Smith.Error.message/1` turns any reason into a sentence, and previews
+  and `Smith.Case` failures use it. See
+  [wrong options](guides/errors-and-limits.md#wrong-options).
+- **Breaking:** some mistakes are reported as wrong options that used to have another
+  reason: sketch options (`:invalid_sketch_options`), a fillet radius or chamfer
+  distance that is not positive (`:invalid_argument`), text without a font
+  (`:invalid_font`) and a malformed `Smith.SVG.write/3`
+  (`:invalid_layout_or_options`, or `:revision_mismatch` for a stale layout).
+  Exports check every option before they mesh, so `Smith.Export.write_many/2` returns
+  a bad placement or tolerance with the bundle name in `part` instead of as
+  `:export_failed`. An invalid joint frame names the joint instead of its member.
+- Malformed values that used to raise, such as an improper list of formats, return
+  the same error. No option accepts a number beyond 1.0e100.
 - State a design's requirements as ExUnit tests with `Smith.Case`. Check gaps,
   containment, travel, stops, retention and printability. A failure reports the
   measurement, the shortfall and the offending pose, and writes a JSON report

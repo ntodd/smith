@@ -59,7 +59,7 @@ defmodule Smith.TextTest do
     assert {:ok, failed} = Text.validate(text, within: {{-10, -5}, {10, 5}})
     assert failed.report.status == :failed
     assert {:error, :text_too_small} = Text.fit(text, {5, 2}, min_size: 5)
-    assert {:error, :invalid_options} = Text.fit(text, {5, 2}, margin: 2)
+    assert {:error, %Smith.Error{reason: :invalid_options}} = Text.fit(text, {5, 2}, margin: 2)
   end
 
   test "raised names fuse into one printable solid and text renders as actual geometry" do
@@ -87,7 +87,9 @@ defmodule Smith.TextTest do
   test "invalid text construction stays deferred and reports the failed operation" do
     text = Text.new("A", font: :missing, size: 10)
     assert {:error, %Smith.Error{operation: :text, reason: :invalid_font}} = Smith.evaluate(text)
-    assert {:error, :invalid_options} = Text.layout(Text.new("A", unexpected: true))
+
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
+             Text.layout(Text.new("A", unexpected: true))
   end
 
   test "agent artifacts share the measured geometry revision and reject stale snapshots" do

@@ -30,7 +30,7 @@ defmodule Smith.Motion do
 
   See [coordinated motion](motion.html) for complete examples.
   """
-  alias Smith.{Assembly, Error, Geometry}
+  alias Smith.{Assembly, Error, Geometry, Options}
   alias Smith.Assembly.Kinematics
 
   defstruct phases: []
@@ -91,10 +91,9 @@ defmodule Smith.Motion do
   def resolve(_, _), do: {:error, :invalid_motion}
 
   defp phase(%{index: index, targets: targets, opts: opts}, kinematics) do
-    with true <- Geometry.options(opts, [:name | @policies]),
+    with :ok <- Options.check(opts, [{:name, &Options.text?/1} | @policies]),
          {:ok, targets} <- entries(targets),
          name = Keyword.get(opts, :name, "Phase #{index}"),
-         true <- is_binary(name) and String.valid?(name) and String.trim(name) != "",
          {:ok, [_ | _] = targets} <- Geometry.collect(targets, &target(&1, kinematics)),
          :ok <- distinct(targets) do
       policies = for key <- @policies, into: %{}, do: {key, Keyword.get(opts, key, [])}
@@ -126,7 +125,11 @@ defmodule Smith.Motion do
     end
   end
 
-  defp target({name, _}, _), do: {:error, {label(name), :invalid_options}}
+  defp target({name, _}, _) do
+    {:error, reason} = Options.invalid(name)
+    {:error, {label(name), reason}}
+  end
+
   defp target(_, _), do: {:error, :invalid_options}
 
   # Two spellings of one joint would otherwise let the later value win.
@@ -146,6 +149,9 @@ defmodule Smith.Motion do
   end
 
   defp label(name), do: Assembly.path_key(name) || inspect(name)
+
+  defp error(index, part, %Error{operation: nil} = error),
+    do: {:error, %{error | operation: :move, step: index, part: part}}
 
   defp error(index, part, reason),
     do: {:error, %Error{operation: :move, step: index, part: part, reason: reason}}
