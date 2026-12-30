@@ -146,6 +146,9 @@ Inside `Inspection.run/2`, name the assembly as the source and use paths
 inside it as obstacles. See [motion inspection](inspection.html#inspect-motion)
 for the difference between sampled observations and continuous clearance.
 
+To move several joints, in order or together, declare a [coordinated motion](motion.md).
+It checks every pair of parts that move past each other, so there is no `against:` list.
+
 ## Export and validation
 
 ```elixir

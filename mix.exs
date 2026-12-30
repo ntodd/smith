@@ -64,6 +64,7 @@ defmodule Smith.MixProject do
           "guides/drawings.md",
           "guides/assemblies.md",
           "guides/joints.md",
+          "guides/motion.md",
           "guides/exporting.md",
           "guides/agent-modeling.md",
           "guides/errors-and-limits.md",
@@ -95,7 +96,7 @@ defmodule Smith.MixProject do
             ~r/guides\/(modeling|sketches|mechanical-parts|pockets|extrusion|paths-and-shells|forming|projection)\.md/,
           "Inspect and deliver":
             ~r/guides\/(inspection|requirements|tolerances|printability|reviews|drawings|exporting)\.md/,
-          Assemblies: ~r/guides\/(assemblies|joints)\.md/,
+          Assemblies: ~r/guides\/(assemblies|joints|motion)\.md/,
           "Livebook lessons": ~r/examples\/(?!raspberry-pi|iphone)/,
           "Complete projects and studies": ~r/examples\/(raspberry-pi|iphone)/,
           Reference: ~r/(guides\/(agent-modeling|errors-and-limits)|skills\/|CHANGELOG|LICENSE)/
@@ -134,6 +135,7 @@ defmodule Smith.MixProject do
             Smith.Assembly,
             Smith.Assembly.Result,
             Smith.Assembly.Joint,
+            Smith.Motion,
             Smith.Assembly.Export
           ],
           Export: [Smith.Export, Smith.Mesh, Smith.Drawing, Smith.Review],

@@ -294,6 +294,138 @@ defmodule Smith.Case.Message do
     )
   end
 
+  def sequence(%{reason: :no_moving_pairs}) do
+    {"motion sequence",
+     rows([
+       {"reason", ":no_moving_pairs"},
+       {"next", "nothing was checked: move a joint, or remove ignore: from a pair that matters"}
+     ])}
+  end
+
+  def sequence(report) do
+    [{phase, check} | more] = sequence_problems(report)
+    [a, b] = check.models
+    count = length(report.phases)
+    event = sequence_event(check)
+
+    {~s(motion of #{a} and #{b} in phase #{phase.index} of #{count}, "#{phase.name}"),
+     rows(
+       [
+         {"reason", check.reason && inspect(check.reason)},
+         gap(event),
+         then_overlap(check, event),
+         {"pose", event && pose(event.pose, report.coordinates)},
+         {"near", event && point(event.point_a)},
+         {"required", permitted(check, report)},
+         {"coverage", sequence_coverage(check, report)},
+         {"next", sequence_advice(check, report)}
+       ] ++ others(more)
+     )}
+  end
+
+  # Known violations come first, in the order the motion reaches them.
+  def sequence_problems(report) do
+    for(
+      phase <- report.phases,
+      check <- phase.checks,
+      check.status in [:failed, :error],
+      do: {phase, check}
+    )
+    |> Enum.sort_by(fn {phase, check} ->
+      event = check.first_violation || check.first_interference
+      {check.status == :error, phase.index, if(event, do: event.at, else: 1)}
+    end)
+  end
+
+  # What settled the check: its first problem, or else the pose that says most.
+  def sequence_event(%{reason: :not_engaged} = check), do: check.end
+
+  def sequence_event(check),
+    do: check.first_violation || check.first_interference || check.minimum_clearance
+
+  # A picture of the collision says more than the moment the gap became too small.
+  def sequence_scene(check),
+    do: (check.reason != :not_engaged && check.first_interference) || sequence_event(check)
+
+  defp gap(nil), do: {"measured", nil}
+
+  defp gap(%{interference_mm3: volume} = event) do
+    into = "#{number(Float.round(event.at * 100.0, 1))}% into the phase"
+
+    if volume > 0,
+      do: {"overlap", "#{quantity(volume, :mm3)}, #{into}"},
+      else: {"gap", "#{quantity(event.measured, :mm)}, #{into}"}
+  end
+
+  # A near miss on the way to a collision should not read as a tight fit.
+  defp then_overlap(%{first_interference: %{} = later}, %{interference_mm3: volume})
+       when volume == 0,
+       do: {"then", later |> gap() |> Tuple.to_list() |> Enum.join(" ")}
+
+  defp then_overlap(_, _), do: {"then", nil}
+
+  defp pose(pose, coordinates),
+    do: Enum.map_join(coordinates, ", ", &"#{&1.id} #{quantity(pose[&1.id], &1.unit)}")
+
+  defp permitted(%{policy: :engage}, _), do: "touching when the phase ends"
+  defp permitted(%{policy: :contact}, _), do: "no overlap"
+  defp permitted(_, %{minimum: minimum}) when minimum == 0, do: "no overlap"
+  defp permitted(_, %{minimum: minimum}), do: "at least #{quantity(minimum, :mm)}"
+
+  defp sequence_coverage(%{coverage: :continuous}, _), do: "the whole phase"
+
+  defp sequence_coverage(%{coverage: :sampled}, report),
+    do: "sampled at most #{quantity(report.analysis.resolution, :mm)} apart"
+
+  defp sequence_coverage(check, _) do
+    parts = Enum.map_join(check.unresolved, ", ", &"#{percent(&1.from)} to #{percent(&1.to)}")
+    "undecided from #{parts} of the phase"
+  end
+
+  defp percent(at), do: "#{number(Float.round(at * 100.0, 1))}%"
+
+  defp sequence_advice(%{reason: :inconclusive_travel, models: [a, b]} = check, report) do
+    if check.first_contact,
+      do: "declare contact: #{pair(a, b)} if they are meant to touch",
+      else: resolution(report)
+  end
+
+  defp sequence_advice(check, _), do: advice(check)
+
+  # Between two samples the parts can approach by half their spacing, so the
+  # tightest undecided pair sets the resolution for all of them. One that is at the
+  # minimum has nothing to spare, but may still settle: boxes can bound it exactly.
+  defp resolution(report) do
+    finer =
+      for {_, %{reason: :inconclusive_travel, first_contact: nil} = c} <-
+            sequence_problems(report),
+          spare = c.minimum_clearance.measured + report.tolerance - report.minimum,
+          step = Float.floor(2.0 * spare + 1.0e-9, 3),
+          step > 0,
+          do: step
+
+    if finer != [],
+      do: "try resolution: #{number(Enum.min(finer))} or less",
+      else: "the gap is at the minimum; lower minimum: or widen the gap"
+  end
+
+  defp pair(a, b) do
+    if Regex.match?(~r/^[a-z_][a-z0-9_]*$/, a) and Regex.match?(~r/^[a-z_][a-z0-9_]*$/, b),
+      do: "[#{a}: :#{b}]",
+      else: "[{#{inspect(a)}, #{inspect(b)}}]"
+  end
+
+  defp others(problems) do
+    shown =
+      for {phase, %{models: [a, b]} = check} <- Enum.take(problems, 3) do
+        label = if check.status == :failed, do: "also failed", else: "undecided"
+        {label, "#{a} and #{b} in phase #{phase.index}"}
+      end
+
+    more = length(problems) - length(shown)
+    shown ++ [{"and", if(more > 0, do: "#{more} more")}]
+  end
+
   def tolerance(report) do
     judged = Enum.reject(report.responses, &(&1.status == :unchecked))
 

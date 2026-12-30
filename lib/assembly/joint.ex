@@ -221,7 +221,7 @@ defmodule Smith.Assembly.Joint do
 
         with {:ok, coordinates} <- coordinates(kind, values),
              :ok <- limits(coordinates, limits) do
-          {:ok, motion_frame(kind, values), values, kind, Map.new(limits)}
+          {:ok, frame(kind, values), values, kind, Map.new(limits)}
         end
       else
         {:error, :invalid_options}
@@ -263,7 +263,9 @@ defmodule Smith.Assembly.Joint do
   defp valid_range?({low, high}), do: is_number(low) and is_number(high) and low <= high
   defp valid_range?(_), do: false
 
-  defp motion_frame(:ball, %{angles: {x, y, z}}) do
+  @doc false
+  # Transform of a source frame relative to its target at these coordinates.
+  def frame(:ball, %{angles: {x, y, z}}) do
     Frame.compose(
       Frame.placement(rotation: {{0, 0, 1}, z}),
       Frame.compose(
@@ -273,7 +275,7 @@ defmodule Smith.Assembly.Joint do
     )
   end
 
-  defp motion_frame(_, values),
+  def frame(_, values),
     do:
       Frame.placement(
         rotation: {{0, 0, 1}, Map.get(values, :angle, 0)},

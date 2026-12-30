@@ -87,7 +87,7 @@ defmodule Smith.Inspection.Travel do
     ArithmeticError -> {:error, :numerical_failure}
   end
 
-  defp settings(opts) do
+  def settings(opts) do
     minimum = Keyword.get(opts, :minimum, 0)
     tolerance = opts[:tolerance]
     resolution = opts[:resolution]
@@ -135,14 +135,14 @@ defmodule Smith.Inspection.Travel do
 
   defp indexed(_, _, _), do: {:error, :invalid_options}
 
-  defp result(source) do
+  def result(source) do
     with {:ok, r} <- Geometry.result(source),
          :ok <- TravelPath.validate(r.shape),
          {:ok, material} <- Smith.Part.region_solid(r),
          do: {:ok, {r.revision, material}}
   end
 
-  defp summarize(state, name, revision, opts, motion) do
+  def summarize(state, name, revision, opts, motion) do
     points = Enum.reverse(state.points)
     closest = Enum.min_by(points, & &1.measured)
     blocked = first(points, :interference, name)

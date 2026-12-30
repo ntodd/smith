@@ -12,11 +12,19 @@
   dimension's influence and estimates the nominal change that would restore a
   failed fit. `Smith.Case.assert_tolerance/3` keeps the check in a test suite.
   See [tolerances and print variation](guides/tolerances.md).
+- Check a mechanism in the order it is used. Declare joint movements with
+  `Smith.Motion` and inspect them with `Smith.Inspection.sequence/3`. Joints can
+  move one after another or together, and every part is checked against every
+  other part it moves past. Declare which pairs may touch or must engage, replay
+  any moment, and keep the check in a test suite with
+  `Smith.Case.assert_sequence/3`. See [coordinated motion](guides/motion.md).
 - Turn repeated coupon readings into a compensation and a remaining variation
   with `Smith.Calibration.spread/2`. Print profiles store the variation, which is
   `nil` until measured and resets when the process changes.
 - Measure the gap between two bodies with `Smith.Inspection.clearance/2`.
   Serialize `Smith.Inspection.travel/2` reports with `Smith.Inspection.json/1`.
+- A custom plane whose X direction is nearly parallel to its normal now has square
+  axes. Joints on such a plane moved parts slightly out of place.
 - Clearance checks report 0 mm for a part buried inside a compound. The check
   already failed on overlap, but reported the distance to the nearest surface.
 - Check walls, lettering, local thickness, bridges, overhangs and unsupported

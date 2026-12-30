@@ -127,6 +127,11 @@ Parts never come out at exactly their drawn size. `Smith.Tolerance` checks a fit
 at every combination of its limits and names the dimension to change. See
 [tolerances and print variation](guides/tolerances.md).
 
+A mechanism has an order of use: press the catch, slide the lid, lift the tray.
+Declare it with `Smith.Motion`, and `Smith.Inspection.sequence/3` checks every
+moving part against the others through the whole sequence. See
+[coordinated motion](guides/motion.md).
+
 ## Check a print before slicing
 
 ```elixir
@@ -251,6 +256,9 @@ alongside printable geometry.
 - [Forming and cutting](guides/forming.md): draft, plane cuts, sections, surface offset, and thickening.
 - [Assemblies](guides/assemblies.md): named parts, nested instances, references, and print placement.
 - [Joints and poses](guides/joints.md): attachment frames, motion limits, and connected instances.
+- [Coordinated motion](guides/motion.md): declared joint sequences, collisions, and contact between parts.
+- [Executable requirements](guides/requirements.md): gaps, travel, stops, and retention as ExUnit tests.
+- [Tolerances and print variation](guides/tolerances.md): worst-case fits and measured printer spread.
 - [Exporting](guides/exporting.md): formats, mesh settings, verification, and output manifests.
 - [Livebook](guides/livebook.md): visible build stages and downloadable images.
 - [Errors and limits](guides/errors-and-limits.md): evaluation failures, native execution, and supported scope.

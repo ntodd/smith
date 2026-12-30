@@ -135,7 +135,10 @@ defmodule Smith.Plane do
 
       with true <- vector?(origin) and vector?(normal) and vector?(x),
            {:ok, n} <- unit(normal),
-           {:ok, u} <- unit(sub(x, scale(n, dot(x, n)))) do
+           {:ok, x} <- unit(x),
+           {:ok, u} <- unit(sub(x, scale(n, dot(x, n)))),
+           # Nearly parallel axes lose digits the first time. Joints need a rigid frame.
+           {:ok, u} <- unit(sub(u, scale(n, dot(u, n)))) do
         {:ok, %{origin: add(origin, {0.0, 0.0, 0.0}), u: u, v: cross(n, u), n: n}}
       else
         _ -> {:error, :invalid_plane}

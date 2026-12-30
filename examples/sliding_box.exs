@@ -10,7 +10,7 @@ defmodule SlidingBox do
   space below it: the foam returns the catch and keeps it from falling out. The
   model leaves the foam out, so the tests take the raised position as given.
   """
-  alias Smith.{Assembly, Plane}
+  alias Smith.{Assembly, Motion, Plane}
 
   @defaults %{
     lid_thickness: 2.0,
@@ -115,5 +115,13 @@ defmodule SlidingBox do
       offset: pose[:tray_lift],
       limits: [offset: {0, 40}]
     )
+  end
+
+  @doc "How to open the box: catch down, lid out, tray up."
+  def opening do
+    Motion.new()
+    |> Motion.move([catch_travel: -2], name: "Press the catch")
+    |> Motion.move([lid_travel: 74], name: "Slide the lid out")
+    |> Motion.move([tray_lift: 30], name: "Lift out the tray")
   end
 end

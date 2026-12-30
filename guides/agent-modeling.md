@@ -34,6 +34,7 @@ vision are optional. Start with the [inspection guide](inspection.html).
 | Which underside is steepest? | An `:overhang` check with explicit build direction and contact plane |
 | Do mating parts clear? | A clearance check, including its interference volume |
 | Does a moving part clear its neighbors? | `Smith.Inspection.travel/2`; check `analysis.coverage` and unresolved intervals |
+| Does a mechanism work in the order it is used? | [`Smith.Inspection.sequence/3`](motion.md) with a `Smith.Motion`; read `status`, the first event and `unchecked` |
 | Can a tool lift out of an insert? | Use [pockets](pockets.md) and `Smith.Inspection.pocket/3` on the original stock. Check each tool's travel coverage. |
 | How far apart are two bodies? | `Smith.Inspection.clearance/2`; read the overlap volume when the gap is 0 |
 | Does a fit survive part variation? | [`Smith.Tolerance.analyze/3`](tolerances.md); read `coverage`, `errors` and `worst` |
@@ -65,7 +66,7 @@ numerical tolerance does not replace manufacturing allowances or missing source
 dimensions. Document an assumption before using it as a target.
 
 `Smith.Inspection` currently handles material bounds, topology counts, containment,
-clearance, rigid travel, measured values and sampled geometric limits. It does
+clearance, rigid travel, declared joint sequences, measured values and sampled geometric limits. It does
 not certify production fit or infer all design requirements.
 Headless images render opaque meshes with flat shading. Drawing
 dimensions are SVG annotations, not driving constraints or automatic drafting.

@@ -40,6 +40,10 @@ defmodule Smith.Inspection.Motion do
 
   def place(shape, _, at) when at == 0, do: {:ok, shape}
 
+  # Coordinated joints do not reduce to one direction or one axis.
+  def place(shape, %{relative: relative}, at) when is_number(at) and at > 0,
+    do: Plane.place(shape, relative.(at))
+
   def place(shape, %{direction: direction}, at) when is_number(at) and at > 0,
     do: OCEx.translate(shape, Plane.scale(direction, at))
 

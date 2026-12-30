@@ -278,6 +278,40 @@ defmodule Smith.Case do
   end
 
   @doc """
+  Requires a declared sequence of joint movements to work.
+
+  Takes the arguments of `Smith.Inspection.sequence/3` and returns its report.
+  `:tolerance` defaults to 1.0e-6 mm and `:minimum` to 0. Every moving part is
+  checked against every other part, so there is no list of obstacles to forget.
+
+      motion =
+        Smith.Motion.new()
+        |> Smith.Motion.move([catch_travel: -2], name: "Press the catch")
+        |> Smith.Motion.move([lid_travel: 74], name: "Slide the lid out")
+
+      assert_sequence box, motion, minimum: 0.2, resolution: 0.25
+
+  Parts that slide in contact need `contact: [lid: :shell]`. The message suggests
+  it when a pair touches and nothing says whether it should.
+  """
+  @spec assert_sequence(Smith.Measure.source(), Smith.Motion.t(), keyword()) :: map()
+  def assert_sequence(source, motion, opts) do
+    {source, opts} = motion(source, opts)
+
+    case Inspection.sequence(source, motion, Keyword.put_new(opts, :minimum, 0)) do
+      {:ok, %{status: :passed} = report} ->
+        report
+
+      {:ok, report} ->
+        {title, lines} = Message.sequence(report)
+        fail(report.status, title, lines, Artifacts.sequence(source, report))
+
+      {:error, reason} ->
+        unresolved("motion sequence", reason)
+    end
+  end
+
+  @doc """
   Requires a model or `Smith.Print` to pass its print profile checks.
 
   Takes the options of `Smith.Inspection.printability/2`. A pass covers those

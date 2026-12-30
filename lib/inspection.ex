@@ -367,6 +367,95 @@ defmodule Smith.Inspection do
   def travel_pose(travel, opts), do: Smith.Inspection.Travel.pose(travel, opts)
 
   @doc """
+  Inspects a declared `Smith.Motion` of several joints for collisions.
+
+  In every phase, each installed part and hardware reference that moves relative
+  to another is checked against it. Nothing has to be listed. Parts may move
+  together: distances are measured between bodies that are both in motion.
+
+      {:ok, report} =
+        Smith.Inspection.sequence(box, motion, minimum: 0.2, tolerance: 1.0e-6, resolution: 0.1)
+
+  Options:
+
+    * `:minimum` (default 0 mm), `:tolerance` (required, mm) and
+      `:volume_tolerance` (default 1.0e-7 mm³) are as in `travel/2`.
+    * `:resolution` (required, mm): the finest step between poses, given as how far
+      two parts can move relative to each other. To prove a gap clear it must be at
+      most twice the difference between that gap and `:minimum`.
+    * `:max_evaluations`: total poses measured, default 10000.
+    * `:contact` and `:ignore`: pairs for every phase, as in `Smith.Motion.move/3`,
+      such as `contact: [lid: :shell]`.
+
+  ## Pairs
+
+  Each pair in a phase has a `policy`:
+
+    * `:clear`, the default: must keep `:minimum`. Adaptive bounds cover the whole
+      phase. Two parts in contact have no gap to bound, so they come out undecided.
+    * `:contact`: may touch but not overlap. Checked at samples no farther apart
+      than `:resolution`, so a thin obstacle between samples can be missed.
+    * `:engage`: like `:contact`, and must be touching within `:tolerance` when the
+      phase ends. Otherwise the pair fails with reason `:not_engaged`, also when
+      neither part moves in that phase. Declare it per phase in `Smith.Motion.move/3`.
+    * `:ignore`: not checked. Listed in the report with status `:unchecked`.
+
+  ## Report
+
+  `{:ok, report}` means that a report was produced. Read its `status`:
+
+    * `:passed`: every checked pair met its policy.
+    * `:failed`: at least one pair collided, came too close or did not engage.
+      Other pairs, and the rest of the path, may still be undecided.
+    * `:error`: no violation was found, but a pair is undecided. `reason` is
+      `:inconclusive_travel`, `:evaluation_limit`, or `:no_moving_pairs` when there
+      was nothing to check.
+
+  `analysis.coverage` is `:continuous` when the whole motion was bounded,
+  `:sampled` when a `:contact` or `:engage` pair passed on samples, and
+  `:inconclusive` when part of it is undecided. `analysis.clearance_lower_bound` is
+  the proven gap of all `:clear` pairs in mm.
+
+  `closest`, `first_violation` and `first_interference` are events, or `nil`. They
+  are the smallest gap and the first problems that were **measured**, so a problem can
+  begin slightly before its event. No `:clear` pair comes closer than
+  `analysis.clearance_lower_bound`, and `closest` is within `:resolution` of the true
+  minimum unless `:max_evaluations` ran out. A pair that was `:not_engaged` has its gap
+  under `end` in its check instead. Each event names its `models`, `phase`, progress `at` from 0 to 1 within the phase, the `pose` of all
+  coordinates, the `measured` gap, `interference_mm3` and the points in world
+  coordinates. `closest` covers the `:clear` pairs.
+
+  `phases` holds the poses, status and `checks` of each phase. A phase in which no pair
+  was checked has status `:unchecked` and coverage `:none`. A check settled by bounding
+  boxes alone has no `minimum_clearance`. `unchecked` lists the pairs you left out in
+  some phase (`:ignored`) and those that never move relative to each other (`:static`),
+  with the `phases` concerned. A pass says nothing about them.
+
+  Smith checks rigid parts along the path you declare. It does not search for a path,
+  and it does not model forces, flexing, friction or gravity. A bad phase returns a
+  `Smith.Error` with operation `:move`, the phase as `step` and the coordinate as
+  `part`. Reasons include `:unknown_joint`, `:joint_limit`, `:ambiguous_coordinate`,
+  `:unknown_part` and `:conflicting_pair`. Parts so far from the world origin (about
+  50 m), or angles so large, that rounding could use up the margin of the bounds return
+  `{:error, :numerical_failure}`.
+  """
+  @spec sequence(Measure.source(), Smith.Motion.t(), keyword()) :: {:ok, map()} | {:error, term()}
+  def sequence(assembly, motion, opts), do: Smith.Inspection.Sequence.run(assembly, motion, opts)
+
+  @doc """
+  Returns every part of a `sequence/3` report at one moment of the motion.
+
+  Use `at: :first_violation`, `:first_interference` or `:closest`, or
+  `phase: 2, at: 0.5` for a phase number and progress from 0 to 1. Returns `phase`,
+  `at`, the `pose` of the coordinates and `models`, a map of named results. Pass
+  `models` to `run/2`, `clearance/2` or a renderer. An event that did not happen
+  returns `{:error, :no_event}`. A report whose source has other parts or joints than
+  the ones it inspected returns `{:error, :revision_mismatch}`.
+  """
+  @spec sequence_pose(map(), keyword()) :: {:ok, map()} | {:error, term()}
+  def sequence_pose(report, opts), do: Smith.Inspection.Sequence.pose(report, opts)
+
+  @doc """
   Returns the common material at a `travel_pose/2` position for rendering.
   A numeric position without overlap gives an empty intersection.
   """
@@ -461,7 +550,8 @@ defmodule Smith.Inspection do
 
   Also accepts a `travel/2` report. Its JSON has `"kind": "travel"` and omits
   the native snapshots needed by `travel_pose/2`. A `Smith.Tolerance` report has
-  `"kind": "tolerance"` and lists its responses and errors with their inputs.
+  `"kind": "tolerance"` and lists its responses and errors with their inputs. A
+  `sequence/3` report has `"kind": "sequence"` and omits the assembly.
   """
   @spec json(t() | Smith.Tolerance.t() | map()) :: {:ok, String.t()} | {:error, term()}
   def json(%__MODULE__{} = report) do
@@ -500,6 +590,11 @@ defmodule Smith.Inspection do
     data =
       Map.merge(%{report | errors: errors}, %{schema_version: 1, units: "mm", kind: "tolerance"})
 
+    {:ok, data |> Geometry.json() |> JSON.encode!()}
+  end
+
+  def json(%{kind: :sequence, phases: _} = report) do
+    data = report |> Map.delete(:source) |> Map.merge(%{schema_version: 1, units: "mm"})
     {:ok, data |> Geometry.json() |> JSON.encode!()}
   end
 
