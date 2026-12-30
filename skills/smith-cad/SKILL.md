@@ -35,6 +35,9 @@ Build → evaluate → inspect → check → revise:
   between poses. `resolution:` is in mm, also for a turn. Replay an event by name
   with `travel_pose/2` or `sequence_pose/2` before you explain a failure.
   Use a `:first_contact` requirement for an intentional stop.
+- To look at another position of a mechanism, call `Smith.Assembly.pose(result, door: 30)`
+  on the evaluated assembly. Do not rebuild the recipe for each pose. A pose is not a
+  collision check.
 - When several joints move, declare the order of use with `Smith.Motion` and check
   it with `Smith.Inspection.sequence/3`. Targets are absolute coordinates, and
   coordinates in one `move/3` travel together. All moving pairs are checked, so

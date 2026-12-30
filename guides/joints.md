@@ -82,6 +82,31 @@ Start each variant from the unconnected fixture, or write a function whose
 parameters define its connection. A second connection on the same moving member
 fails with `:multiple_connections`; it does not replace the first.
 
+## Move an evaluated assembly
+
+The recipe decides where an assembly starts. To see it somewhere else, move the joints
+of the result:
+
+```elixir
+{:ok, folded} = Assembly.pose(result, pin: -90)
+{:ok, _} = Assembly.pose(folded, pin: 0)
+{:error, %Smith.Error{part: "pin", reason: :joint_limit}} = Assembly.pose(result, pin: 120)
+```
+
+<div class="smith-doc-preview" data-preview="joints-pose-folded" data-model="folded" data-label="The arm folded to minus 90 degrees">
+<p>Interactive preview available in HexDocs.</p>
+</div>
+
+`Smith.Assembly.pose/2` returns a new result and builds no part again, so it suits a loop
+over many poses. Everything that rides on the joint follows. Values are absolute, and joints
+you leave out stay put. Name a joint with several coordinates with a suffix, as in
+`"pin.angle"` and `"pin.offset"`, or `"wrist.x"` for a ball joint. These are the names
+that a [coordinated motion](motion.md) uses, so the `pose` of one of its events is valid
+input.
+
+A pose says nothing about how the parts got there. Check the way with a
+[travel](#inspect-joint-travel) or a [coordinated motion](motion.md).
+
 ## Chains and nested instances
 
 A target can itself be on a connected member. Evaluation resolves target
@@ -100,7 +125,8 @@ one of that child's members.
 Joint lookup uses lists or slash paths, as with member lookup. The returned
 `Smith.Assembly.Joint` holds a normalized name, the member path relative to the
 lookup result, and the final world frame (`origin`, `u`, `v`, `n`). Unknown paths
-return `:unknown_joint`. These values are snapshots, not mutable constraints.
+return `:unknown_joint`. These values are snapshots. `Assembly.pose/2` returns a result
+with new ones.
 
 ## Inspect joint travel
 

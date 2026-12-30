@@ -117,6 +117,7 @@ pair = Assembly.new(:pair)
 {:ok, spacer} = Assembly.fetch(assembled, [:right, :spacer])
 {:ok, ^spacer} = Assembly.fetch(right, :spacer)
 {:ok, members} = Assembly.members(assembled)
+{:ok, %{result: ^spacer, installed: true}} = Assembly.fetch_member(assembled, "right/spacer")
 6 = length(members)
 4 = Enum.count(members, & &1.installed)
 ```
@@ -138,6 +139,8 @@ and descent through a leaf return `:unknown_part`. Fetching a branch keeps
 its descendants in final world coordinates. `members/1` returns all leaves
 in depth-first insertion order, with normalized path segments, a slash-separated
 key, kind, effective installed status, placed result, and export options.
+`fetch_member/2` returns one of these maps, for a leaf or a subassembly, where `fetch/2`
+returns the geometry alone.
 
 An uninstalled subassembly excludes all its manufactured leaves from the parent's
 installed compound. Those leaves still receive print files. References remain

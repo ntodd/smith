@@ -177,6 +177,9 @@ defmodule Smith.Assembly do
   inside a subassembly resolve before parent-level connections move that instance.
   This calculates a pose, not a physical simulation or general constraint solver;
   collisions, clearances, loads, and closed linkages are not solved.
+
+  The coordinates given here are where the assembly starts. Use `pose/2` to move the
+  evaluated assembly to others.
   """
   @spec connect(t(), member_path(), keyword()) :: t()
   def connect(%__MODULE__{} = assembly, source, opts),
@@ -188,7 +191,7 @@ defmodule Smith.Assembly do
   Accepts a name, slash path, or list as in `fetch/2`. Nested lookup
   prefixes the owner path but leaves the world frame unchanged. Unknown joints
   return `{:error, :unknown_joint}`. The returned `Smith.Assembly.Joint`
-  is a snapshot; reevaluate the recipe to change its pose.
+  is a snapshot. `pose/2` returns an assembly with moved joints.
   """
   @spec fetch_joint(Result.t(), member_path()) :: {:ok, Joint.t()} | {:error, :unknown_joint}
   def fetch_joint(%Result{} = result, name), do: Joint.fetch(result, name)
@@ -212,6 +215,7 @@ defmodule Smith.Assembly do
   such as `"left/foot"` to address descendants. Fetching from a returned
   subassembly uses paths relative to it, but its geometry remains in world
   coordinates. Empty paths and descent through a leaf return `:unknown_part`.
+  Use `fetch_member/2` for the member's options and pose as well.
 
       iex> recipe =
       ...>   Smith.Assembly.new(:mount)
@@ -243,6 +247,88 @@ defmodule Smith.Assembly do
   end
 
   defp fetch_path(_, _), do: {:error, :unknown_part}
+
+  @doc """
+  Returns one member as `members/1` describes it: the geometry in `:result`, with
+  its `:path`, `:key`, `:kind`, world `:pose`, `:options` and whether it is
+  `:installed` and `:enabled`.
+
+  Takes the paths of `fetch/2`, which returns the `:result` alone, and has the same
+  errors. A subassembly can be fetched too. Its `:kind` is `:assembly`.
+
+      iex> recipe =
+      ...>   Smith.Assembly.new(:mount)
+      ...>   |> Smith.Assembly.part(:foot, Smith.box(2, 3, 4), position: {10, 0, 0})
+      iex> {:ok, assembly} = Smith.evaluate(recipe)
+      iex> {:ok, foot} = Smith.Assembly.fetch_member(assembly, :foot)
+      iex> {foot.kind, foot.installed, foot.pose.origin}
+      {:part, true, {10, 0, 0}}
+  """
+  @spec fetch_member(Result.t(), member_path()) :: {:ok, map()} | {:error, :unknown_part}
+  def fetch_member(%Result{} = result, name),
+    do: find_member(result, path(name), [], true, {0, 0, 0}, {0, 0, 0})
+
+  defp find_member(%Result{} = result, [name | rest], prefix, enabled, display, exploded) do
+    case Enum.find(result.entries, &(&1.key == name)) do
+      nil ->
+        {:error, :unknown_part}
+
+      entry ->
+        member = member(entry, prefix, enabled, display, exploded)
+        {display, exploded} = {member.options[:display_offset], member.options[:exploded_offset]}
+
+        if rest == [],
+          do: {:ok, member},
+          else: find_member(entry.result, rest, member.path, member.enabled, display, exploded)
+    end
+  end
+
+  defp find_member(_, _, _, _, _, _), do: {:error, :unknown_part}
+
+  @doc """
+  Moves the joints of an evaluated assembly to new coordinates.
+
+  `targets` is a keyword list, a map or a list of `{coordinate, value}` pairs.
+  Coordinates are named as in `Smith.Motion.move/3`: by joint for a joint with one
+  coordinate, and with a suffix otherwise, such as `"pin.offset"` or `"wrist.x"`.
+  Values are absolute, in mm or degrees, and must respect the joint's limits. Joints
+  you leave out keep their coordinates.
+
+      iex> plane = Smith.Plane.yz()
+      iex> recipe =
+      ...>   Smith.Assembly.new(:slide)
+      ...>   |> Smith.Assembly.part(:rail, Smith.box(20, 2, 2))
+      ...>   |> Smith.Assembly.part(:cart, Smith.box(4, 2, 2, at: {0, 0, 2}))
+      ...>   |> Smith.Assembly.joint(:start, on: :rail, at: plane)
+      ...>   |> Smith.Assembly.joint(:drive, on: :cart, at: plane)
+      ...>   |> Smith.Assembly.connect(:drive, to: :start, kind: :linear, limits: [offset: {0, 16}])
+      iex> {:ok, slide} = Smith.evaluate(recipe)
+      iex> {:ok, moved} = Smith.Assembly.pose(slide, drive: 10)
+      iex> {:ok, cart} = Smith.Assembly.fetch(moved, :cart)
+      iex> OCEx.bounds(cart.shape)
+      {:ok, {{10.0, 0.0, 2.0}, {14.0, 2.0, 4.0}}}
+      iex> {:error, error} = Smith.Assembly.pose(slide, drive: 17)
+      iex> {error.part, error.reason}
+      {"drive", :joint_limit}
+
+  Returns a new `Smith.Assembly.Result` and leaves the original alone. No recipe is
+  evaluated: the parts keep the shapes they have, so this is the quick way to try
+  many poses of one design. Everything that rides on a joint follows it, including
+  references, printable extras, attachment frames and further joints.
+
+  The geometry is that of a recipe with these coordinates, within floating-point
+  rounding. The revision covers the exact numbers, so it can differ from that of the
+  recipe. An assembly that was edited after evaluation returns `:revision_mismatch`.
+
+  Errors are a `Smith.Error` with operation `:pose` and the coordinate as `part`,
+  with the reasons of a `Smith.Motion`, such as `:unknown_joint`, `:joint_limit` or
+  `:ambiguous_coordinate`. A pose is not checked for collisions; use
+  `Smith.Inspection.sequence/3` for the way there, or `Smith.Inspection.run/2` for
+  the pose itself. The `pose` of a sequence event can be given as `targets`.
+  """
+  @spec pose(Result.t(), Smith.Motion.targets()) :: {:ok, Result.t()} | {:error, term()}
+  def pose(%Result{} = result, targets), do: Smith.Assembly.Pose.run(result, targets)
+  def pose(_, _), do: {:error, :invalid_argument}
 
   @doc """
   Lists all leaf members in depth-first insertion order.
@@ -326,38 +412,37 @@ defmodule Smith.Assembly do
     end
   end
 
-  defp leaves(result, prefix, installed, display, exploded) do
+  defp leaves(result, prefix, enabled, display, exploded) do
     Enum.flat_map(result.entries, fn entry ->
-      path = prefix ++ [entry.key]
-      installed = installed and Keyword.get(entry.options, :installed, true)
-      display = Smith.Plane.add(display, Keyword.get(entry.options, :display_offset, {0, 0, 0}))
+      member = member(entry, prefix, enabled, display, exploded)
+      {display, exploded} = {member.options[:display_offset], member.options[:exploded_offset]}
 
-      exploded =
-        Smith.Plane.add(exploded, Keyword.get(entry.options, :exploded_offset, {0, 0, 0}))
-
-      if entry.kind == :assembly do
-        leaves(entry.result, path, installed, display, exploded)
-      else
-        enabled = installed
-        installed = enabled and entry.kind == :part
-
-        opts =
-          entry.options
-          |> Keyword.put(:installed, installed)
-          |> Keyword.put(:display_offset, display)
-          |> Keyword.put(:exploded_offset, exploded)
-
-        [
-          Map.merge(entry, %{
-            path: path,
-            key: Enum.join(path, "/"),
-            enabled: enabled,
-            installed: installed,
-            options: opts
-          })
-        ]
-      end
+      if entry.kind == :assembly,
+        do: leaves(entry.result, member.path, member.enabled, display, exploded),
+        else: [member]
     end)
+  end
+
+  # An entry with the options and offsets of its ancestors taken into account.
+  defp member(entry, prefix, enabled, display, exploded) do
+    path = prefix ++ [entry.key]
+    offset = &Smith.Plane.add(&1, Keyword.get(entry.options, &2, {0, 0, 0}))
+    enabled = enabled and Keyword.get(entry.options, :installed, true)
+    installed = enabled and entry.kind != :reference
+
+    options =
+      entry.options
+      |> Keyword.put(:installed, installed)
+      |> Keyword.put(:display_offset, offset.(display, :display_offset))
+      |> Keyword.put(:exploded_offset, offset.(exploded, :exploded_offset))
+
+    Map.merge(entry, %{
+      path: path,
+      key: Enum.join(path, "/"),
+      enabled: enabled,
+      installed: installed,
+      options: options
+    })
   end
 
   @doc false
@@ -374,8 +459,8 @@ defmodule Smith.Assembly do
          {:ok, entries, cache} <- evaluate_entries(assembly.entries, cache),
          {:ok, entries, joints, connections} <-
            Joint.resolve(entries, assembly.joints, assembly.connections, &move_entry/2),
-         {:ok, result} <- collect(assembly.name, entries) do
-      {:ok, bind_joints(result, joints, connections), cache}
+         {:ok, result} <- rebuild(assembly.name, entries, joints, connections) do
+      {:ok, result, cache}
     else
       false -> {:error, :invalid_assembly_name}
       error -> error
@@ -386,9 +471,13 @@ defmodule Smith.Assembly do
     with {:ok, result} <- Smith.evaluate(recipe), do: {:ok, result, cache}
   end
 
-  defp bind_joints(result, joints, connections) do
-    result = %{result | joints: joints, connections: connections}
-    %{result | configuration: Result.configuration(result)}
+  # One level of a result, from members that are already in place.
+  @doc false
+  def rebuild(name, entries, joints, connections) do
+    with {:ok, result} <- collect(name, entries) do
+      result = %{result | joints: joints, connections: connections}
+      {:ok, %{result | configuration: Result.configuration(result)}}
+    end
   end
 
   @doc false
@@ -528,9 +617,8 @@ defmodule Smith.Assembly do
     end)
     |> case do
       {:ok, entries} ->
-        with {:ok, placed} <- collect(result.name, Enum.reverse(entries)) do
-          {:ok, bind_joints(placed, Joint.placed(result.joints, frame), result.connections)}
-        end
+        joints = Joint.placed(result.joints, frame)
+        rebuild(result.name, Enum.reverse(entries), joints, result.connections)
 
       error ->
         error
@@ -558,8 +646,8 @@ defmodule Smith.Assembly do
     if shapes == [] do
       {:error, :no_installed_parts}
     else
+      # OCEx checks the validity of every shape it returns.
       with {:ok, shape} <- OCEx.compound(shapes),
-           {:ok, true} <- OCEx.valid?(shape),
            {:ok, brep} <- OCEx.to_brep(shape),
            do:
              {:ok,

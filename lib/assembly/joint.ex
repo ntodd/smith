@@ -8,9 +8,10 @@ defmodule Smith.Assembly.Joint do
   normalized names relative to the result used for lookup. `:frame` contains
   the final world `:origin` and unit local axes `:u`, `:v`, and `:n`.
 
-  These are immutable evaluated values, not live constraints. Reevaluate the
-  recipe after changing a motion parameter. Connections calculate rigid poses;
-  they do not detect collisions or solve closed mechanical linkages.
+  These are immutable evaluated values, not live constraints.
+  `Smith.Assembly.pose/2` returns an assembly with moved joints. Connections
+  calculate rigid poses; they do not detect collisions or solve closed mechanical
+  linkages.
   """
   alias Smith.{Assembly, Error, Options, Plane}
   alias Smith.Assembly.{Frame, Result}
