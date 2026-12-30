@@ -157,6 +157,7 @@ defmodule Smith.ReviewEvidenceTest do
     assert_in_delta reports["guide"]["analysis"]["clearance_lower_bound"], 4, 1.0e-5
     assert reports["limited"]["analysis"]["coverage"] == "inconclusive"
     assert reports["limited"]["reason"] == "evaluation_limit"
+    assert reports["limited"]["analysis"]["exhausted"]
     assert [%{"from" => 0, "to" => 6}] = reports["limited"]["analysis"]["unresolved_intervals"]
   end
 
@@ -305,7 +306,7 @@ defmodule Smith.ReviewEvidenceTest do
                axis: {0, 0, 1},
                origin: {0, 0, 0},
                angle: -90,
-               resolution: 45,
+               resolution: 1.2,
                tolerance: 0,
                method: :sampled
              )

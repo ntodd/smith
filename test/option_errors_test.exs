@@ -53,7 +53,8 @@ defmodule Smith.OptionErrorsTest do
       {:travel_pose, &Inspection.travel_pose(travel, &1), [at: 1], at: :never},
       {:sequence, &Inspection.sequence(hinge, turn, &1), [tolerance: 0, resolution: 1],
        tolerance: -1},
-      {:sequence_pose, &Inspection.sequence_pose(sequence, &1), [phase: 1, at: 0.5], at: 2},
+      {:sequence_pose, &Inspection.sequence_pose(sequence, &1), [phase: 1, progress: 0.5],
+       progress: 2},
       {:interference, &Inspection.interference(travel, &1), [at: 1], at: :never},
       {:pocket, &Inspection.pocket(Smith.box(9, 9, 9), Smith.box(2, 2, 2, at: {3, 3, 7}), &1),
        [resolution: 1, method: :sampled], minimum_floor: -1},
@@ -409,10 +410,10 @@ defmodule Smith.OptionErrorsTest do
 
     turn = Motion.new() |> Motion.move(pin: 10)
     {:ok, sequence} = Inspection.sequence(hinge(), turn, tolerance: 1.0e-6, resolution: 0.5)
-    missing = put_in(sequence.closest.phase, 999)
+    missing = put_in(sequence.minimum_clearance.phase, 999)
 
-    assert {:error, %Error{option: {:invalid, :phase}}} =
-             Inspection.sequence_pose(missing, at: :closest)
+    assert {:error, %Error{option: {:invalid, :at}}} =
+             Inspection.sequence_pose(missing, at: :minimum_clearance)
   end
 
   test "one bad bundle in a batch is named", %{tmp_dir: dir} do

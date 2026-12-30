@@ -1,6 +1,6 @@
 defmodule Smith.Inspection.Clearance do
   @moduledoc false
-  alias Smith.{Geometry, Part}
+  alias Smith.{Geometry, Options, Part}
   alias Smith.Inspection.TravelPath
 
   # OCCT's linear confusion, independent of any design allowance.
@@ -66,8 +66,10 @@ defmodule Smith.Inspection.Clearance do
     |> :math.sqrt()
   end
 
-  def query(a, b) do
-    with {:ok, a} <- Geometry.result(a),
+  def query(a, opts) do
+    with :ok <- Options.check(opts, [:against], [:against]),
+         b = opts[:against],
+         {:ok, a} <- Geometry.result(a),
          {:ok, b} <- Geometry.result(b),
          {:ok, nearest, volume, bounds} <- between(a, b) do
       {:ok,

@@ -56,6 +56,9 @@ defmodule Smith.Inspection.JointMotion do
     end
   end
 
+  defp obstacle_names(path) when is_binary(path) or (is_atom(path) and path != nil),
+    do: obstacle_names([path])
+
   defp obstacle_names(paths) when length(paths) > 0 do
     with {:ok, names} <- Geometry.collect(paths, &path_key/1) do
       cond do

@@ -548,7 +548,14 @@ defmodule Smith.Review.Evidence do
          {:ok, events} <- events(path, slider, a, b),
          {:ok, meshes} <- intersections(path, events) do
       info =
-        Map.take(analysis, [:coverage, :method, :resolution, :evaluations, :clearance_lower_bound])
+        Map.take(analysis, [
+          :coverage,
+          :exhausted,
+          :method,
+          :resolution,
+          :evaluations,
+          :clearance_lower_bound
+        ])
 
       actions =
         Enum.map(events, fn event ->

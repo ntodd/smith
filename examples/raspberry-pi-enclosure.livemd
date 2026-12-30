@@ -705,7 +705,7 @@ slide = [direction: {1, 0, 0}, method: :sampled] ++ fit
 :passed = withdrawal.status
 :sampled = withdrawal.analysis.coverage
 22 = withdrawal.analysis.evaluations
-peak = withdrawal.maximum_interference.interference_mm3
+peak = withdrawal.maximum_interference[:interference_mm3] || 0.0
 true = peak < 1.0e-5
 
 {:ok, locked} = Inspection.travel(locked_cam,
@@ -728,10 +728,10 @@ motion even though it moves with the cartridge during withdrawal.
 ```elixir
 {:ok, latch} = Inspection.travel(closed,
   [joint: "cartridge/shaft", angle: {-90, 0}, against: [:chassis, :lid, "cartridge/tray"],
-   method: :sampled, resolution: 15] ++ fit)
+   method: :sampled, resolution: 2] ++ fit)
 :passed = latch.status
 21 = latch.analysis.evaluations
-true = latch.maximum_interference.interference_mm3 < 1.0e-5
+true = (latch.maximum_interference[:interference_mm3] || 0.0) < 1.0e-5
 
 slot_area = 8 * ((23 - 3.2) * 3.2 + :math.pi() * :math.pow(3.2 / 2, 2))
 reference_inlet_area = :math.pi() * 13 * 13

@@ -161,7 +161,7 @@ defmodule Smith.JointTravelTest do
       mechanism(:cylindrical, angle: 90, offset: 5, limits: [angle: {-90, 90}, offset: {3, 7}])
 
     assert {:ok, result} = Smith.evaluate(recipe)
-    opts = [joint: :pin, against: [:post], method: :sampled, tolerance: 1.0e-6, resolution: 45]
+    opts = [joint: :pin, against: [:post], method: :sampled, tolerance: 1.0e-6, resolution: 5]
 
     for {key, range, start, finish} <- [
           {:angle, {0, -90}, {12, 20, 35}, {10, 17, 35}},

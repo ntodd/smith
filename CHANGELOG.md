@@ -41,8 +41,14 @@
 - Turn repeated coupon readings into a compensation and a remaining variation
   with `Smith.Calibration.spread/2`. Print profiles store the variation, which is
   `nil` until measured and resets when the process changes.
-- Measure the gap between two bodies with `Smith.Inspection.clearance/2`.
-  Serialize `Smith.Inspection.travel/2` reports with `Smith.Inspection.json/1`.
+- Measure the gap between two bodies with
+  `Smith.Inspection.clearance(pin, against: socket)`. Serialize
+  `Smith.Inspection.travel/2` reports with `Smith.Inspection.json/1`.
+- A travel and a sequence speak the same language. `resolution:` is a distance in mm,
+  also for a turn. `tolerance:` defaults to 1.0e-6 mm. Both report
+  `minimum_clearance`, `first_contact`, `first_interference`, `first_violation` and
+  `maximum_interference`, and `travel_pose/2` and `sequence_pose/2` replay any of them
+  by name, or a share of the path with `progress:`.
 - A custom plane whose X direction is nearly parallel to its normal now has square
   axes. Joints on such a plane moved parts slightly out of place.
 - Clearance checks report 0 mm for a part buried inside a compound. The check

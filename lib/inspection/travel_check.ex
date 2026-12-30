@@ -4,13 +4,13 @@ defmodule Smith.Inspection.TravelCheck do
   alias Smith.Inspection.Travel
 
   def check(kind, moving, against, opts, sources) do
-    names = if kind == :first_contact, do: [against], else: against
+    names = if kind == :travel and is_list(against), do: against, else: [against]
 
     with :ok <- given(opts),
          {:ok, source} <- Geometry.fetch(sources, moving),
          {:ok, targets} <- targets(names, sources, Keyword.has_key?(opts, :joint)),
-         {:ok, settings} <- settings(kind, opts),
-         {:ok, travel} <- Travel.inspect_source(source, [against: targets] ++ settings),
+         {:ok, settings, step} <- settings(kind, opts),
+         {:ok, travel} <- Travel.inspect_source(source, [against: targets] ++ settings, step),
          {:ok, diagnostic} <- diagnostic(kind, travel) do
       models =
         if Map.has_key?(travel, :joint),
@@ -52,7 +52,7 @@ defmodule Smith.Inspection.TravelCheck do
 
   defp targets(_, _, _), do: Options.malformed()
 
-  defp settings(:travel, opts), do: {:ok, opts}
+  defp settings(:travel, opts), do: {:ok, opts, nil}
 
   defp settings(:first_contact, opts) do
     rules = [expected: &Options.nonnegative?/1, tolerance: &Options.nonnegative?/1]
@@ -62,15 +62,10 @@ defmodule Smith.Inspection.TravelCheck do
            opts
            |> Keyword.take([:expected, :tolerance, :minimum])
            |> Options.check(rules, [:expected, :tolerance]) do
-      tolerance = opts[:tolerance]
-      settings = opts |> Keyword.delete(:expected) |> Keyword.put(:tolerance, 0)
-
-      # An exact position leaves no interval to resolve, so ask for one.
-      {:ok,
-       if(tolerance > 0,
-         do: Keyword.put_new(settings, :resolution, tolerance / 2),
-         else: settings
-       )}
+      # Here the tolerance is a position on the path, so half of it is a step along the
+      # path. An exact position leaves no interval to resolve, so ask for a resolution.
+      step = if opts[:tolerance] > 0, do: opts[:tolerance] / 2
+      {:ok, opts |> Keyword.delete(:expected) |> Keyword.put(:tolerance, 0), step}
     end
   end
 
@@ -89,6 +84,11 @@ defmodule Smith.Inspection.TravelCheck do
     tolerance = opts[:tolerance]
     {status, reason} = contact(t, event, expected - tolerance, expected + tolerance)
 
+    reason =
+      if reason == :inconclusive_contact and t.analysis.exhausted,
+        do: :evaluation_limit,
+        else: reason
+
     Map.merge(t, %{
       status: status,
       reason: reason,
@@ -98,10 +98,26 @@ defmodule Smith.Inspection.TravelCheck do
     })
   end
 
-  defp contact(%{reason: :evaluation_limit}, _, _, _), do: {:error, :evaluation_limit}
+  # Everything before the first possible contact is proven clear.
+  defp contact(%{analysis: %{possible_contact_from: from}}, nil, _, high)
+       when is_number(from) and from > high,
+       do: {:failed, :no_contact}
+
+  # A lower bound without a possible contact proves the whole path clear, even when the
+  # budget ran out before the closest pose was found.
+  defp contact(
+         %{analysis: %{possible_contact_from: nil, clearance_lower_bound: lower}},
+         nil,
+         _,
+         _
+       )
+       when is_number(lower),
+       do: {:failed, :no_contact}
+
   defp contact(%{status: :error}, nil, _, _), do: {:error, :inconclusive_contact}
   defp contact(_, nil, _, _), do: {:failed, :no_contact}
 
+  # An observed contact settles what it can, even when the budget ran out later.
   defp contact(t, event, low, high) do
     earliest = t.analysis.possible_contact_from || elem(event.bracket, 0)
 

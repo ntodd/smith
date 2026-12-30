@@ -55,19 +55,19 @@ defmodule Smith.SequenceTest do
       report = run!(opposing(), motion, minimum: 1.9)
       assert %{status: :passed, reason: nil, kind: :sequence} = report
       assert report.analysis.coverage == :continuous
-      assert %{models: ["left", "right"], phase: 1, at: 1} = report.closest
-      assert_in_delta report.closest.measured, 2, 1.0e-6
-      assert report.closest.pose == %{"left-travel" => 4, "right-travel" => -4}
+      assert %{models: ["left", "right"], phase: 1, progress: 1} = report.minimum_clearance
+      assert_in_delta report.minimum_clearance.measured, 2, 1.0e-6
+      assert report.minimum_clearance.pose == %{"left-travel" => 4, "right-travel" => -4}
       assert report.analysis.clearance_lower_bound <= 2
       assert report.analysis.clearance_lower_bound >= 1.9 - 1.0e-6
 
       failed = run!(opposing(), motion, minimum: 4)
       assert failed.status == :failed
       # The gap is 10 - 8t, so 4 mm is reached at t = 0.75.
-      assert failed.first_violation.at > 0.75
-      assert_in_delta failed.first_violation.at, 0.75, 0.05
+      assert failed.first_violation.progress > 0.75
+      assert_in_delta failed.first_violation.progress, 0.75, 0.05
       {x, _, _} = failed.first_violation.point_a
-      assert_in_delta x, 2 + 4 * failed.first_violation.at, 1.0e-6
+      assert_in_delta x, 2 + 4 * failed.first_violation.progress, 1.0e-6
     end
 
     test "joints that are safe one at a time can collide together" do
@@ -102,7 +102,7 @@ defmodule Smith.SequenceTest do
       refute check(report, 1, "cart/lamp", "cart/tray")
       assert check(report, 1, "cart/lamp", "wall")
       # Lamp ends at 14.1, wall starts at 20.
-      assert_in_delta report.closest.measured, 5.9, 1.0e-6
+      assert_in_delta report.minimum_clearance.measured, 5.9, 1.0e-6
     end
 
     test "matching slides cancel, but a full turn is not standing still" do
@@ -157,8 +157,8 @@ defmodule Smith.SequenceTest do
       together = run!(boom(peg), moves([[reach: 15, swing: 180]]))
       assert together.status == :passed
       assert check(together, 1, "arm", "peg").clearance_lower_bound > 0
-      assert {:ok, half} = Inspection.sequence_pose(together, phase: 1, at: 0.5)
-      assert {:ok, gap} = Inspection.clearance(half.models["arm"], half.models["peg"])
+      assert {:ok, half} = Inspection.sequence_pose(together, phase: 1, progress: 0.5)
+      assert {:ok, gap} = Inspection.clearance(half.models["arm"], against: half.models["peg"])
       assert_in_delta gap.measured, 4.5, 1.0e-6
     end
 
@@ -173,8 +173,11 @@ defmodule Smith.SequenceTest do
 
       gaps =
         for i <- 80..90 do
-          assert {:ok, pose} = Inspection.sequence_pose(report, phase: 1, at: i / 100)
-          assert {:ok, gap} = Inspection.clearance(pose.models["arm"], pose.models["peg"])
+          assert {:ok, pose} = Inspection.sequence_pose(report, phase: 1, progress: i / 100)
+
+          assert {:ok, gap} =
+                   Inspection.clearance(pose.models["arm"], against: pose.models["peg"])
+
           gap.measured
         end
 
@@ -208,10 +211,11 @@ defmodule Smith.SequenceTest do
       assert report.status == :passed
 
       for phase <- report.phases, i <- 0..23 do
-        assert {:ok, pose} = Inspection.sequence_pose(report, phase: phase.index, at: i / 23)
+        assert {:ok, pose} =
+                 Inspection.sequence_pose(report, phase: phase.index, progress: i / 23)
 
         for %{models: [a, b]} = check <- phase.checks do
-          assert {:ok, gap} = Inspection.clearance(pose.models[a], pose.models[b])
+          assert {:ok, gap} = Inspection.clearance(pose.models[a], against: pose.models[b])
           assert gap.measured >= check.clearance_lower_bound - 1.0e-6
         end
       end
@@ -247,7 +251,7 @@ defmodule Smith.SequenceTest do
 
     test "permission to touch is not permission to overlap" do
       report = run!(carriage(-0.1), moves([[slide: 10]]), contact: [block: :rail])
-      assert %{status: :failed, first_interference: %{at: 0} = event} = report
+      assert %{status: :failed, first_interference: %{progress: 0} = event} = report
       assert_in_delta event.interference_mm3, 4 * 4 * 0.1, 1.0e-6
     end
 
@@ -272,7 +276,7 @@ defmodule Smith.SequenceTest do
 
       report = run!(carriage(), motion)
       assert %{policy: :ignore, status: :unchecked} = check(report, 1, "block", "stop")
-      assert %{status: :failed, first_interference: %{phase: 2, at: 0}} = report
+      assert %{status: :failed, first_interference: %{phase: 2, progress: 0}} = report
 
       ignored =
         run!(carriage(), moves([[slide: 17]]), contact: [block: :rail], ignore: [block: :stop])
@@ -315,7 +319,7 @@ defmodule Smith.SequenceTest do
     test "a sequence that inspects nothing does not pass" do
       ignore = [block: :rail, block: :stop]
       report = run!(carriage(), moves([[slide: 1]]), ignore: ignore)
-      assert %{status: :error, reason: :no_moving_pairs, closest: nil} = report
+      assert %{status: :error, reason: :no_moving_pairs, minimum_clearance: nil} = report
 
       assert %{status: :error, reason: :no_moving_pairs} = run!(carriage(), moves([[slide: 0]]))
     end
@@ -365,7 +369,7 @@ defmodule Smith.SequenceTest do
       motion = moves([%{"drive.angle" => 720, "drive.offset" => 5}])
       report = run!(screw, motion)
       assert report.status == :passed
-      assert {:ok, half} = Inspection.sequence_pose(report, phase: 1, at: 0.5)
+      assert {:ok, half} = Inspection.sequence_pose(report, phase: 1, progress: 0.5)
       assert half.pose == %{"drive.angle" => 360, "drive.offset" => 2.5}
       {:ok, {{x, y, z}, _}} = OCEx.bounds(half.models["bolt"].shape)
       for {a, b} <- [{x, 3}, {y, 0}, {z, 2.5}], do: assert_in_delta(a, b, 1.0e-6)
@@ -442,7 +446,7 @@ defmodule Smith.SequenceTest do
       report = run!(opposing(), moves([[left_travel: 4, right_travel: -4]]), minimum: 4)
       assert {:ok, pose} = Inspection.sequence_pose(report, at: :first_violation)
       assert pose.pose == report.first_violation.pose
-      assert {:ok, gap} = Inspection.clearance(pose.models["left"], pose.models["right"])
+      assert {:ok, gap} = Inspection.clearance(pose.models["left"], against: pose.models["right"])
       assert_in_delta gap.measured, report.first_violation.measured, 1.0e-9
 
       # The posed bodies work as inputs for any other check.
@@ -453,7 +457,13 @@ defmodule Smith.SequenceTest do
 
       assert {:error, :no_event} = Inspection.sequence_pose(report, at: :first_interference)
 
-      for opts <- [[phase: 2, at: 0], [phase: 1, at: 1.1], [phase: 1], [at: 0.5], [at: :start]] do
+      for opts <- [
+            [phase: 2, progress: 0],
+            [phase: 1, progress: 1.1],
+            [phase: 1],
+            [at: 0.5],
+            [at: :start]
+          ] do
         assert {:error, %Smith.Error{reason: :invalid_options}} =
                  Inspection.sequence_pose(report, opts)
       end
@@ -464,7 +474,7 @@ defmodule Smith.SequenceTest do
       assert {:ok, other} = Smith.evaluate(crossing())
 
       assert {:error, :revision_mismatch} =
-               Inspection.sequence_pose(%{report | source: other}, phase: 1, at: 0)
+               Inspection.sequence_pose(%{report | source: other}, phase: 1, progress: 0)
     end
 
     test "references are inspected, and uninstalled parts are not" do
@@ -502,7 +512,7 @@ defmodule Smith.SequenceTest do
       assert other.revision == report.source_revision
 
       assert {:error, :revision_mismatch} =
-               Inspection.sequence_pose(%{report | source: other}, phase: 1, at: 1)
+               Inspection.sequence_pose(%{report | source: other}, phase: 1, progress: 1)
 
       assert {:ok, swapped} = Smith.evaluate(cube(0, 5))
 
@@ -512,7 +522,9 @@ defmodule Smith.SequenceTest do
         end
 
       forged = %{report | source: %{report.source | entries: entries}}
-      assert {:error, :revision_mismatch} = Inspection.sequence_pose(forged, phase: 1, at: 0)
+
+      assert {:error, :revision_mismatch} =
+               Inspection.sequence_pose(forged, phase: 1, progress: 0)
     end
   end
 
@@ -529,7 +541,7 @@ defmodule Smith.SequenceTest do
       together = [a_travel: 5, b_travel: 1]
       report = run!(pair(12), latch.(together, a: :b))
       assert %{status: :failed, reason: :not_engaged} = report
-      assert %{policy: :engage, end: %{at: 1} = event} = check(report, 2, "a", "b")
+      assert %{policy: :engage, end: %{progress: 1} = event} = check(report, 2, "a", "b")
       assert_in_delta event.measured, 6, 1.0e-6
 
       stage = slider(pair(12), :c, cube(40), Plane.yz())
@@ -569,7 +581,7 @@ defmodule Smith.SequenceTest do
     test "a measured problem outranks an exhausted budget" do
       motion = moves([[a_travel: 11]])
       report = run!(pair(12), motion, max_evaluations: 2)
-      assert %{status: :failed, reason: nil, first_interference: %{at: 1} = event} = report
+      assert %{status: :failed, reason: nil, first_interference: %{progress: 1} = event} = report
       assert_in_delta event.interference_mm3, 4, 1.0e-6
       assert report.analysis.coverage == :inconclusive
 
@@ -600,13 +612,13 @@ defmodule Smith.SequenceTest do
           # The cube passes the other at 1 mm, and the bound says so when no sample does.
           assert report.analysis.clearance_lower_bound <= 1
           measured = for %{minimum_clearance: %{measured: d}} <- checks, do: d
-          assert report.closest.measured == Enum.min(measured)
+          assert report.minimum_clearance.measured == Enum.min(measured)
         end
       end
 
       report = run!(stage, moves([[a_travel: 10]]))
-      assert %{models: ["a", "b"]} = report.closest
-      assert_in_delta report.closest.measured, 1, 0.25
+      assert %{models: ["a", "b"]} = report.minimum_clearance
+      assert_in_delta report.minimum_clearance.measured, 1, 0.25
     end
 
     test "a phase in which everything is ignored claims nothing" do
@@ -680,7 +692,7 @@ defmodule Smith.SequenceTest do
       for off <- [1.0e-6, 1.0e-9, 1.0e-11] do
         plane = Plane.new(normal: {1, 1, 1}, x_direction: {100, 100, 100 + 100 * off})
         report = run!(turning(ball, ball, 0, plane: plane), moves([[turn: 0.001]]))
-        assert %{status: :failed, first_interference: %{at: 0}} = report
+        assert %{status: :failed, first_interference: %{progress: 0}} = report
         assert {:ok, %{u: {a, b, c}, n: {x, y, z}}} = Plane.frame(plane)
         assert abs(a * x + b * y + c * z) < 1.0e-15
       end

@@ -101,7 +101,7 @@ export function mountEvidence(api) {
         }
       }
     }
-    if (path.analysis.method === "adaptive" && spans.length && path.reason !== "evaluation_limit") {
+    if (path.analysis.method === "adaptive" && spans.length && !path.analysis.exhausted) {
       track.dataset.coverage = "partial";
     }
     for (const span of spans) {
@@ -168,15 +168,15 @@ export function mountEvidence(api) {
       const lower = Math.floor(bound * 1e8) / 1e8;
       field(body, "Gap lower bound", `${lower > 0 && lower <= bound ? lower : bound} mm`);
     }
-    if (firstContact) field(body, "Contact target (progress)", `${q(path.expected)} ± ${q(path.tolerance)}`);
+    if (firstContact) field(body, "Contact target", `${q(path.expected)} ± ${q(path.tolerance)}`);
     else if (blocked) field(body, "Required", "Material in the way");
     else field(body, "Required gap", `≥ ${quantity(path.minimum)}`);
     const details = add(body, "details");
     add(details, "summary", `${analysis.evaluations} evaluations · ${words(analysis.method)}`);
-    field(details, "Resolution", q(analysis.resolution));
+    field(details, "Resolution", quantity(analysis.resolution));
     if (!firstContact) field(details, "Gap tolerance", quantity(path.tolerance));
-    if (path.compliant_travel != null) field(details, "Compliance limit (progress)", q(path.compliant_travel));
-    if (path.unobstructed_travel != null) field(details, "Unobstructed progress", q(path.unobstructed_travel));
+    if (path.compliant_travel != null) field(details, "Keeps the gap for", q(path.compliant_travel));
+    if (path.unobstructed_travel != null) field(details, "Free of overlap for", q(path.unobstructed_travel));
     if (path.motion.direction) field(details, "Direction", path.motion.direction.map(num).join(", "));
     if (path.motion.axis) {
       field(details, "Axis", path.motion.axis.map(num).join(", "));

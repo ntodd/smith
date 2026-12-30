@@ -63,7 +63,7 @@ defmodule Smith.SequencePropertyTest do
       assert {:ok, %{reason: :no_moving_pairs} = report} =
                Inspection.sequence(start, motion, opts)
 
-      assert {:ok, posed} = Inspection.sequence_pose(report, phase: 2, at: t / 10)
+      assert {:ok, posed} = Inspection.sequence_pose(report, phase: 2, progress: t / 10)
 
       assert {:ok, members} =
                Assembly.members(solve(anchor, tilt, between(first, second, t / 10)))
@@ -96,10 +96,10 @@ defmodule Smith.SequencePropertyTest do
       assert {:ok, %{phases: [phase]} = report} = Inspection.sequence(start, motion, opts)
 
       for i <- [0, 1000 | samples] do
-        assert {:ok, posed} = Inspection.sequence_pose(report, phase: 1, at: i / 1000)
+        assert {:ok, posed} = Inspection.sequence_pose(report, phase: 1, progress: i / 1000)
 
         for %{models: [a, b], status: :passed} = check <- phase.checks do
-          assert {:ok, gap} = Inspection.clearance(posed.models[a], posed.models[b])
+          assert {:ok, gap} = Inspection.clearance(posed.models[a], against: posed.models[b])
           assert gap.measured >= check.clearance_lower_bound - 1.0e-6
           assert gap.interference_mm3 <= 1.0e-7
         end
@@ -170,10 +170,10 @@ defmodule Smith.SequencePropertyTest do
       lowest = report.analysis.clearance_lower_bound
 
       for %{index: index, checks: checks} <- report.phases, i <- samples do
-        assert {:ok, posed} = Inspection.sequence_pose(report, phase: index, at: i / 1000)
+        assert {:ok, posed} = Inspection.sequence_pose(report, phase: index, progress: i / 1000)
 
         for %{models: [a, b]} = check <- checks do
-          assert {:ok, gap} = Inspection.clearance(posed.models[a], posed.models[b])
+          assert {:ok, gap} = Inspection.clearance(posed.models[a], against: posed.models[b])
 
           if check.clearance_lower_bound do
             assert gap.measured >= check.clearance_lower_bound - 1.0e-6
@@ -189,7 +189,7 @@ defmodule Smith.SequencePropertyTest do
       end
 
       if report.status == :passed do
-        assert report.closest.measured >= lowest - 1.0e-6
+        assert report.minimum_clearance.measured >= lowest - 1.0e-6
         assert report.analysis.coverage == :continuous
       end
     end

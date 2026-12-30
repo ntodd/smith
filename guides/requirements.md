@@ -120,7 +120,7 @@ drawer =
   |> evaluate!()
 
 travel = assert_travel drawer,
-  joint: :slide, offset: {0, 60}, against: [:case], minimum: 0.25, resolution: 0.1
+  joint: :slide, offset: {0, 60}, against: :case, minimum: 0.25, resolution: 0.1
 :continuous = travel.analysis.coverage
 ```
 

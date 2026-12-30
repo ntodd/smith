@@ -129,7 +129,10 @@ defmodule Smith.ToleranceTest do
   test "a clearance contradicts the assumption at its low side even with only a maximum" do
     # The cubes coincide at x = 0, between the two limits.
     pair = fn d ->
-      %{gap: Inspection.clearance(Smith.box(1, 1, 1), Smith.box(1, 1, 1, at: {d.x, 0, 0}))}
+      %{
+        gap:
+          Inspection.clearance(Smith.box(1, 1, 1), against: Smith.box(1, 1, 1, at: {d.x, 0, 0}))
+      }
     end
 
     report = analyze!([x: {1.5, {5, 2}}], pair, requirements: [gap: [maximum: 6]])
@@ -182,7 +185,7 @@ defmodule Smith.ToleranceTest do
         Smith.box(20, 14, 5) |> Smith.cut(Smith.box(20, d.slot, 5, at: {0, (14 - d.slot) / 2, 0}))
 
       rail = Smith.box(20, d.rail, 5, at: {0, (14 - d.rail) / 2, 0})
-      %{gap: Inspection.clearance(rail, slot)}
+      %{gap: Inspection.clearance(rail, against: slot)}
     end
 
     report = analyze!(@rail, fun, requirements: [gap: [minimum: 0.15]])

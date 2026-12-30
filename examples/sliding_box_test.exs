@@ -80,7 +80,7 @@ defmodule SlidingBoxTest do
         p = SlidingBox.params(sizes)
 
         %{
-          gap: Smith.Inspection.clearance(SlidingBox.lid(p), SlidingBox.shell(p)),
+          gap: Smith.Inspection.clearance(SlidingBox.lid(p), against: SlidingBox.shell(p)),
           engagement: SlidingBox.engagement(p)
         }
       end,

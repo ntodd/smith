@@ -53,8 +53,9 @@ defmodule Smith.Case do
 
   See [executable requirements](requirements.html) for a worked example.
   """
-  alias Smith.{Assembly, Geometry, Inspection, Tolerance}
+  alias Smith.{Assembly, Geometry, Inspection, Options, Tolerance}
   alias Smith.Case.{Artifacts, Message}
+  alias Smith.Inspection.Travel
 
   @type member :: atom() | String.t() | [atom() | String.t()]
   @type sources :: %{(atom() | String.t()) => Smith.Measure.source()} | Smith.Measure.source()
@@ -145,8 +146,6 @@ defmodule Smith.Case do
   Requires a rigid motion to keep its distance from the named obstacles.
 
   Takes the options of `Smith.Inspection.travel/2` and returns its report.
-  `:tolerance` defaults to 1.0e-6 mm. For joint travel, `against:` also accepts a
-  single member name.
 
   The default adaptive method passes only if the whole path is bounded clear.
   Parts that slide in contact have no positive bound, so exclude the guide
@@ -177,7 +176,7 @@ defmodule Smith.Case do
   Requires a moving body to first touch one obstacle at `:expected` ± `:tolerance`.
 
   Takes the options of `Smith.Inspection.travel/2`, with exactly one obstacle in
-  `against:` in any of its forms. Both values are progress along the path, in mm
+  `against:` in any of its forms. Both values are positions on the path, in mm
   or degrees from its start, not a permitted gap. The whole possible contact
   window must fit. Returns the check.
 
@@ -186,7 +185,7 @@ defmodule Smith.Case do
   """
   @spec assert_first_contact(Smith.Measure.source(), keyword()) :: map()
   def assert_first_contact(source, opts) do
-    {source, opts} = motion(source, opts, nil)
+    {source, opts} = motion(source, opts)
     {sources, moving, obstacle, opts} = contact_sources(source, opts)
     spec = {:first_contact, moving, obstacle, opts}
 
@@ -220,7 +219,8 @@ defmodule Smith.Case do
   body would have to pass through it. Touching is not blocking. A design that
   already overlaps by more than that at the start fails.
 
-  `:method` defaults to `:sampled` and `:resolution` to 1/20 of the path. Coarse
+  `:method` defaults to `:sampled`, at 20 equal steps unless you give a
+  `:resolution`. Coarse
   sampling can only miss an obstruction and fail, never pass wrongly.
 
   Returns the travel evidence with `kind: :blocked` and a `status` and `reason`
@@ -244,7 +244,11 @@ defmodule Smith.Case do
           bad_option({:unknown, :minimum})
         )
 
-    case Inspection.travel(source, sampling(opts)) do
+    step = Enum.find_value([:distance, :angle, :offset], &extent(opts[&1]))
+    opts = Keyword.put_new(opts, :method, :sampled)
+
+    # The default follows the path, not the size of the part, so give it as a step.
+    case source |> Travel.inspect_source(opts, step && step / 20) |> Options.label(:travel) do
       {:ok, travel} ->
         blocked = retention(travel)
 
@@ -285,8 +289,8 @@ defmodule Smith.Case do
   Requires a declared sequence of joint movements to work.
 
   Takes the arguments of `Smith.Inspection.sequence/3` and returns its report.
-  `:tolerance` defaults to 1.0e-6 mm and `:minimum` to 0. Every moving part is
-  checked against every other part, so there is no list of obstacles to forget.
+  Every moving part is checked against every other part, so there is no list of
+  obstacles to forget.
 
       motion =
         Smith.Motion.new()
@@ -302,7 +306,7 @@ defmodule Smith.Case do
   def assert_sequence(source, motion, opts) do
     {source, opts} = motion(source, opts)
 
-    case Inspection.sequence(source, motion, Keyword.put_new(opts, :minimum, 0)) do
+    case Inspection.sequence(source, motion, opts) do
       {:ok, %{status: :passed} = report} ->
         report
 
@@ -414,23 +418,23 @@ defmodule Smith.Case do
   end
 
   # Evaluate once: a failure needs the same snapshot for its review.
-  defp motion(source, opts, tolerance \\ 1.0e-6) do
+  defp motion(source, opts) do
     if not Keyword.keyword?(opts), do: unresolved("options must be a keyword list", bad_option())
     repeated = List.first(Keyword.keys(opts) -- Enum.uniq(Keyword.keys(opts)))
 
     if repeated,
       do: unresolved("each option must be named once", bad_option({:duplicate, repeated}))
 
-    against = opts[:against]
-    opts = if tolerance, do: Keyword.put_new(opts, :tolerance, tolerance), else: opts
-    single? = against != nil and (is_atom(against) or is_binary(against))
-    {evaluate!(source), if(single?, do: Keyword.put(opts, :against, [against]), else: opts)}
+    {evaluate!(source), opts}
   end
 
   # Free obstacles need names that cannot collide with the moving body.
   defp contact_sources(source, opts) do
     {against, opts} = Keyword.pop(opts, :against)
     joint? = Keyword.has_key?(opts, :joint)
+
+    against =
+      if joint? or is_struct(against) or is_tuple(against), do: List.wrap(against), else: against
 
     case against do
       [name] when joint? ->
@@ -439,7 +443,7 @@ defmodule Smith.Case do
       [obstacle] ->
         {%{"moving" => source, "obstacle" => obstacle}, "moving", "obstacle", opts}
 
-      %{} when map_size(against) == 1 and not joint? and not is_struct(against) ->
+      %{} when map_size(against) == 1 ->
         [{name, obstacle}] = Map.to_list(against)
         name = if name in [:moving, "moving"], do: "obstacle", else: name
         {%{"moving" => source, name => obstacle}, "moving", name, opts}
@@ -447,12 +451,6 @@ defmodule Smith.Case do
       _ ->
         unresolved("first contact: name exactly one obstacle", bad_option({:invalid, :against}))
     end
-  end
-
-  defp sampling(opts) do
-    length = Enum.find_value([:distance, :angle, :offset], &extent(opts[&1]))
-    opts = Keyword.put_new(opts, :method, :sampled)
-    if length, do: Keyword.put_new(opts, :resolution, length / 20), else: opts
   end
 
   defp extent({a, b}) when is_number(a) and is_number(b) and a != b, do: abs(b - a)

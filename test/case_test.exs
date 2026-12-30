@@ -168,8 +168,9 @@ defmodule Smith.CaseTest do
         )
       end)
 
-    assert [_, angle] = Regex.run(~r/first interference angle (-\d+)°/, message)
-    assert String.to_integer(angle) in -90..-60
+    assert [_, angle] = Regex.run(~r/first interference angle (-[\d.]+)°/, message)
+    assert {angle, ""} = Float.parse(angle)
+    assert angle >= -90 and angle <= -60
   end
 
   test "free travel shows the moving body where it hits", %{tmp_dir: dir} do
@@ -232,6 +233,17 @@ defmodule Smith.CaseTest do
     assert message(fn ->
              assert_first_contact(pin(0), opts ++ [against: %{stop: stop, other: stop}])
            end) =~ "exactly one"
+  end
+
+  test "blocked travel takes twenty steps, whatever the size of a turning part" do
+    for length <- [4, 40], kind <- [[angle: 30], [angle: -30]] do
+      bar = Smith.box(length, 1, 1)
+      wall = Smith.box(2 * length, 1, 1, at: {0, if(kind == [angle: 30], do: 1.2, else: -1.2), 0})
+      turn = [axis: {0, 0, 1}, origin: {0, 0, 0}, against: wall] ++ kind
+      travel = assert_blocked(bar, turn)
+      assert travel.analysis.evaluations == 21
+      assert travel.analysis.resolution < length * 0.03
+    end
   end
 
   test "blocked travel needs material in the way, not just a touch" do
@@ -393,13 +405,13 @@ defmodule Smith.CaseTest do
     opts = [direction: {1, 0, 0}, distance: 8, expected: 5, tolerance: 0.1]
     stop = Smith.box(1, 4, 4, at: {9, 0, 0})
 
-    for against <- [[stop], %{"moving" => stop}, %{stop: stop}] do
+    for against <- [stop, [stop], %{"moving" => stop}, %{stop: stop}] do
       check = assert_first_contact(pin(0), opts ++ [against: against])
       assert_in_delta check.measured, 5, 0.1
     end
 
     # A failed evaluation is not a body named :error.
-    for against <- [[{:error, stop}], [{1, 2, 3}], []] do
+    for against <- [[{:error, stop}], {:error, stop}, [{1, 2, 3}], [], nil, :stop] do
       message = message(fn -> assert_first_contact(pin(0), opts ++ [against: against]) end)
       assert message =~ "Requirement not established"
     end
@@ -582,7 +594,7 @@ defmodule Smith.CaseTest do
       assert message =~ ~r/gap 0\.\d+ mm.*then overlap/s
       assert [%{"sequence" => %{"events" => [first | _]}}] = review(dir)["variants"]
       assert first["name"] == "Catch and lid collide"
-      assert_in_delta 25 * first["at"], 1.1, 0.1
+      assert_in_delta 25 * first["progress"], 1.1, 0.1
     end
 
     test "following the suggested resolution settles the question" do
@@ -714,7 +726,7 @@ defmodule Smith.CaseTest do
             [rail: {12, 0.1}, slot: {12.1, 0.15}],
             fn d ->
               parts = slot_and_rail(d)
-              %{gap: Inspection.clearance(parts.rail, parts.slot)}
+              %{gap: Inspection.clearance(parts.rail, against: parts.slot)}
             end,
             assume: :worst_at_limits,
             requirements: [gap: [minimum: 0]]

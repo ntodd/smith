@@ -19,7 +19,7 @@ defmodule Smith.RotationTravelTest do
                  minimum: 0.5,
                  tolerance: 1.0e-6,
                  method: :sampled,
-                 resolution: 45
+                 resolution: 10
                )
 
       assert travel.status == :passed
@@ -54,7 +54,7 @@ defmodule Smith.RotationTravelTest do
                angle: -360,
                minimum: 0,
                tolerance: 1.0e-6,
-               resolution: 0.5
+               resolution: 0.05
              )
 
     assert travel.status == :failed

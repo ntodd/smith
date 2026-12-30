@@ -57,7 +57,7 @@ defmodule Smith.Inspection.Pocket do
   end
 
   defp check_paths(cut, result, opts) do
-    opts = Keyword.merge([tolerance: 1.0e-6, resolution: 0.1], opts)
+    opts = Keyword.put_new(opts, :resolution, 0.1)
     path = [direction: cut.direction, distance: cut.distance, against: %{stock: result}] ++ opts
 
     Geometry.collect(cut.parts, fn part ->

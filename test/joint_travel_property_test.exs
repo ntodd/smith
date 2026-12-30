@@ -24,7 +24,7 @@ defmodule Smith.JointTravelPropertyTest do
         joint: "stage/drive",
         against: ["stage/plate"],
         method: :sampled,
-        resolution: from - to,
+        resolution: 1000,
         tolerance: 1.0e-6
       ]
 

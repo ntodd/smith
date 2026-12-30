@@ -33,7 +33,7 @@ opening =
   |> Motion.move([slide: 30], name: "Pull the drawer")
 
 {:ok, report} =
-  Inspection.sequence(cabinet, opening, minimum: 0.3, tolerance: 1.0e-6, resolution: 0.25)
+  Inspection.sequence(cabinet, opening, minimum: 0.3, resolution: 0.25)
 
 {:passed, :continuous} = {report.status, report.analysis.coverage}
 ```
@@ -55,12 +55,12 @@ same time does not work, although each joint reaches the same final position:
 hasty = Motion.move(Motion.new(), [door: 100, slide: 30], name: "Both at once")
 
 {:ok, collision} =
-  Inspection.sequence(cabinet, hasty, minimum: 0.3, tolerance: 1.0e-6, resolution: 0.25)
+  Inspection.sequence(cabinet, hasty, minimum: 0.3, resolution: 0.25)
 
 :failed = collision.status
 ["door", "drawer"] = collision.first_interference.models
 
-{:ok, moment} = Inspection.sequence_pose(collision, phase: 1, at: 0.15)
+{:ok, moment} = Inspection.sequence_pose(collision, phase: 1, progress: 0.15)
 stuck = Enum.map(moment.models, &elem(&1, 1))
 ```
 
@@ -73,16 +73,18 @@ An event tells you where to look:
 | Field | Meaning |
 | --- | --- |
 | `models` | The two parts |
-| `phase`, `at` | Which phase, and progress through it from 0 to 1 |
+| `phase`, `progress` | Which phase, and how far through it, from 0 to 1 |
 | `pose` | Every coordinate at that moment, such as `%{"door" => 4.2, "slide" => 1.26}` |
 | `measured`, `interference_mm3` | The gap, or the overlap volume |
 | `point_a`, `point_b` | The nearest points in world coordinates |
 
 `first_violation` is the first measured pose closer than `minimum:`, `first_interference`
-the first measured overlap, and `closest` the smallest gap that was measured, normally within
-`resolution:` of the true one. Between measurements the parts cannot come closer than
-`analysis.clearance_lower_bound`. Pass any event to `Smith.Inspection.sequence_pose/2` to
-get the parts at that moment.
+the first overlap larger than `volume_tolerance:`, and `minimum_clearance` the smallest gap
+that was measured. It is within `resolution:` of the true one unless `analysis.exhausted`
+says that `max_evaluations:` ran out. Between measurements the parts cannot come
+closer than `analysis.clearance_lower_bound`. Name an event in
+`Smith.Inspection.sequence_pose/2`, as in `at: :first_interference`, to get the parts at
+that moment. A [travel](inspection.md#inspect-motion) has the same events.
 
 Moves that overlap in time need one phase for each stretch. Here the drawer starts to move
 once the door is out of its way:
@@ -95,7 +97,7 @@ smooth =
   |> Motion.move([slide: 30], name: "Pull it out")
 
 {:ok, %{status: :passed}} =
-  Inspection.sequence(cabinet, smooth, minimum: 0.3, tolerance: 1.0e-6, resolution: 0.25)
+  Inspection.sequence(cabinet, smooth, minimum: 0.3, resolution: 0.25)
 ```
 
 A screw is the same idea: `move(%{"screw.angle" => 720, "screw.offset" => 2})` turns twice
@@ -134,13 +136,11 @@ the drawer 1.5 mm further and it touches the back of the case:
 
 ```elixir
 shut = Motion.move(Motion.new(), slide: -1.5)
-opts = [tolerance: 1.0e-6, resolution: 0.25]
-
-{:ok, undecided} = Inspection.sequence(cabinet, shut, opts)
+{:ok, undecided} = Inspection.sequence(cabinet, shut, resolution: 0.25)
 {:error, :inconclusive_travel} = {undecided.status, undecided.reason}
 
 shut = Motion.move(Motion.new(), [slide: -1.5], engage: [drawer: :case])
-{:ok, stopped} = Inspection.sequence(cabinet, shut, opts)
+{:ok, stopped} = Inspection.sequence(cabinet, shut, resolution: 0.25)
 {:passed, :sampled} = {stopped.status, stopped.analysis.coverage}
 ```
 

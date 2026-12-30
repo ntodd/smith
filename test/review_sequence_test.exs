@@ -55,7 +55,7 @@ defmodule Smith.ReviewSequenceTest do
     assert first["to"] == %{"drive" => 0, "lift.offset" => 6}
     assert second["to"] == %{"drive" => 24, "lift.offset" => 6}
 
-    assert [%{"kind" => "closest", "highlight" => pair, "phase" => _, "at" => _}] =
+    assert [%{"kind" => "minimum_clearance", "highlight" => pair, "phase" => _, "progress" => _}] =
              sequence["events"]
 
     assert length(pair) == 2
@@ -68,14 +68,16 @@ defmodule Smith.ReviewSequenceTest do
     %{"variants" => [design]} = export(dir, gate, sequence: report)
     assert "post" in Enum.map(design["items"], & &1["key"])
 
-    assert [bar, post] = Enum.reject(design["sequence"]["events"], &(&1["kind"] == "closest"))
+    assert [bar, post] =
+             Enum.reject(design["sequence"]["events"], &(&1["kind"] == "minimum_clearance"))
+
     assert %{"kind" => "overlap", "status" => "failed", "phase" => 0} = bar
     assert bar["highlight"] == ["bar", "cart"]
     assert bar["name"] == "Bar and cart collide"
     # The bar starts 13 mm ahead of the cart and the post 29 mm.
-    assert_in_delta 31 * bar["at"], 13, 0.3
+    assert_in_delta 31 * bar["progress"], 13, 0.3
     assert post["name"] == "Cart and post collide"
-    assert_in_delta 31 * post["at"], 29, 0.3
+    assert_in_delta 31 * post["progress"], 29, 0.3
 
     # Leaving the reference out is allowed, but it cannot be highlighted.
     %{"variants" => [design]} = export(dir, gate, sequence: report, references: false)
@@ -140,13 +142,13 @@ defmodule Smith.ReviewSequenceTest do
           },
           %{report | coordinates: [%{joint: "none"}]},
           %{report | coordinates: [%{hd(report.coordinates) | id: "none"}]},
-          %{report | closest: %{}},
-          %{report | closest: %{report.closest | at: 1.6}},
-          %{report | closest: %{report.closest | at: "0.5"}},
-          %{report | closest: %{report.closest | phase: 3}},
-          %{report | closest: %{report.closest | models: [:bar, "cart"]}},
-          %{report | closest: %{report.closest | models: ["", "cart"]}},
-          %{report | closest: %{report.closest | models: [<<255>>, "cart"]}},
+          %{report | minimum_clearance: %{}},
+          %{report | minimum_clearance: %{report.minimum_clearance | progress: 1.6}},
+          %{report | minimum_clearance: %{report.minimum_clearance | progress: "0.5"}},
+          %{report | minimum_clearance: %{report.minimum_clearance | phase: 3}},
+          %{report | minimum_clearance: %{report.minimum_clearance | models: [:bar, "cart"]}},
+          %{report | minimum_clearance: %{report.minimum_clearance | models: ["", "cart"]}},
+          %{report | minimum_clearance: %{report.minimum_clearance | models: [<<255>>, "cart"]}},
           %{report | unchecked: [%{reason: :ignored}]},
           %{report | unchecked: [%{reason: :ignored, models: ["a", "b"], phases: [1 | :bad]}]},
           %{report | unchecked: [%{reason: :ignored, models: ["a", "b"], phases: [3]}]},
