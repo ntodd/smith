@@ -186,7 +186,7 @@ function mountReview(root, data) {
   stage.append(canvas, tools, notice, hint);
   root.replaceChildren(header, stage);
   const layouts = new Set(['installed', 'exploded', 'display']);
-  let components, camera, showNotes, clip, evidence;
+  let components, camera, showNotes, clip, evidence, player;
   function markViews(layout) {
     for (const [i, button] of Array.from(views.children).entries()) {
       const name = data.views[i];
@@ -241,7 +241,7 @@ function mountReview(root, data) {
   function load(scene) {
     tools.querySelector('.studio')?.remove();
     if (scene.stills[0].renderer === 'raytrace') {
-      const studio = action('Studio', () => showStills(scene));
+      const studio = action('Studio', () => { player?.stop(); showStills(scene); });
       studio.className = 'studio';
       tools.prepend(studio);
     }
@@ -250,6 +250,8 @@ function mountReview(root, data) {
     showNotes = null;
     evidence?.clearWitness();
     evidence = null;
+    player?.stop();
+    player = null;
     clip.set(null, true);
     root.querySelector('aside')?.remove();
     const rail = element('aside');
@@ -297,6 +299,7 @@ function mountReview(root, data) {
         allVisible = rendered.every(item => !item.enabled || !item.hidden);
         evidence.update();
       }
+      player?.sync(layout === 'installed');
       draw(fit);
     }
     function restore(preset) {
@@ -311,6 +314,19 @@ function mountReview(root, data) {
       }
       markViews(layout);
       clip.set(preset.clip, true);
+    }
+    if (scene.sequence) {
+      player = mountSequence(rail, scene, values, {
+        show: pose => {
+          evidence?.clearWitness();
+          setMotion(pose);
+          const moved = layout !== 'installed';
+          layout = 'installed';
+          update(moved);
+          if (moved) markViews(layout);
+        },
+        highlight: keys => { components?.reset(keys); update(); }
+      });
     }
     if (scene.scenes.length) {
       const list = element('div', 'scenes');

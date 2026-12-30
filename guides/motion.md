@@ -103,6 +103,29 @@ while it advances 2 mm. Joints with several coordinates use the names from
 [review poses](reviews.md): `.offset` and `.angle`, or `.x`, `.y` and `.z` for a ball joint.
 Angles are not wrapped, so 360 is a full turn.
 
+## Watch it
+
+Pass a report to `Smith.Review.export/2` to get one offline HTML file with a Play button
+and a timeline:
+
+```elixir
+{:ok, _} =
+  Smith.Review.export(cabinet,
+    path: "Cabinet.html",
+    sequence: report,
+    variants: [{"Both at once", {cabinet, sequence: collision}}]
+  )
+```
+
+There is a button for each phase and each problem. Without problems there is one for the
+closest approach, if any was measured. Playback pauses at every problem with the two parts highlighted. Press Play again
+to continue past it. The panel repeats the status and coverage, and lists the pairs you ignored
+with their phases.
+
+The player shows what was checked. If you drag a joint off the declared path, the panel says
+that this is not a pose of the sequence. Hardware references are part of the check, so they are
+in the file too, unless you set `references: false`.
+
 ## Say which parts may touch
 
 By default every pair must keep `minimum:`, and overlap always fails. Two parts in contact
@@ -150,8 +173,8 @@ pass, unless a collision was already found.
 
 ## Keep it as a test
 
-`Smith.Case.assert_sequence/3` takes the same arguments. A failure writes a review with a
-scene at the collision and one at the end of each phase, and sliders for the joints.
+`Smith.Case.assert_sequence/3` takes the same arguments. A failure writes a review
+that plays the sequence and stops at the problem.
 
 ```elixir
 import Smith.Case

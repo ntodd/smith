@@ -528,11 +528,29 @@ defmodule Smith.Inspection.Sequence do
     if bounds != [] and Enum.all?(bounds, &is_number/1), do: Enum.min(bounds)
   end
 
-  # Review controls that reach every pose of the motion, and a scene per phase.
-  def presentation(%{kind: :sequence, source: %Assembly.Result{} = source} = report) do
-    with {:ok, base} <- Kinematics.build(source) do
+  # Known violations come first, in the order the motion reaches them.
+  def problems(report) do
+    for(
+      phase <- report.phases,
+      check <- phase.checks,
+      check.status in [:failed, :error],
+      do: {phase, check}
+    )
+    |> Enum.sort_by(fn {phase, check} ->
+      event = check.first_violation || check.first_interference
+      {check.status == :error, phase.index, if(event, do: event.at, else: 1)}
+    end)
+  end
+
+  # Review controls that reach every pose of the motion.
+  def controls(%{kind: :sequence, source: %Assembly.Result{} = source} = report) do
+    with {:ok, base} <- Kinematics.build(source),
+         ids = Enum.map(report.coordinates, & &1.id),
+         {:ok, moved} <- Geometry.collect(ids, &Kinematics.coordinate(base, &1)),
+         # Poses use the canonical names, so another spelling is not enough.
+         true <- Enum.map(moved, & &1.id) == ids do
       controls =
-        for {joint, moved} <- Enum.group_by(report.coordinates, & &1.joint) do
+        for {joint, moved} <- Enum.group_by(moved, & &1.joint) do
           used = Map.new(moved, &{&1.coordinate, travelled(report, &1)})
 
           ranges =
@@ -542,11 +560,10 @@ defmodule Smith.Inspection.Sequence do
           {joint, range: ranges}
         end
 
-      scenes =
-        for phase <- report.phases,
-            do: [name: "#{phase.index}. #{phase.name}", pose: Enum.to_list(phase.to)]
-
-      {:ok, %{controls: controls, scenes: scenes}}
+      {:ok, controls}
+    else
+      false -> {:error, :invalid_options}
+      error -> error
     end
   end
 

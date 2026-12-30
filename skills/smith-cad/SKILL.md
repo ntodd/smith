@@ -38,7 +38,8 @@ Build → evaluate → inspect → check → revise:
   `ignore:` only for parts that flex. Report the coverage and every ignored pair with
   its phases from `unchecked`. For
   `:inconclusive_travel`, reduce `resolution:` before changing the design. Do not
-  reorder phases for a pass unless the product can be used that way.
+  reorder phases for a pass unless the product can be used that way. Pass the report
+  to `Smith.Review.export/2` as `sequence:` so a person can play it.
 - When a design has requirements to keep, write them as ExUnit tests with
   `use Smith.Case` before editing the model. Run `mix test` after every change.
   Do not add `async: true`: native calls run one at a time, so it causes timeouts

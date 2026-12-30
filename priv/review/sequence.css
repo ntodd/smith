@@ -1,0 +1,17 @@
+.sequence h2 { display: flex; justify-content: space-between; align-items: center; }
+.sequence .seq-verdict, .sequence .seq-note { margin: 0 0 10px; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.sequence .seq-note { color: #88490b; }
+.sequence strong.seq-passed { color: #176448; }
+.sequence strong.seq-failed { color: #a52c21; }
+.sequence strong.seq-error { color: #88490b; }
+.sequence .seq-now { grid-column: 1 / -1; font-weight: 650; color: var(--accent); font-variant-numeric: tabular-nums; }
+.sequence .seq-marks { position: relative; grid-column: 1 / -1; height: 9px; margin: 0 8px 10px; }
+.sequence .seq-marks span { position: absolute; top: 0; width: 1px; height: 7px; background: var(--muted); }
+.sequence .seq-marks .seq-problem { width: 3px; height: 9px; transform: translateX(-1px); background: #b53023; }
+.sequence .scenes + .scenes { margin-top: 8px; }
+.sequence .scenes button { border-left-width: 4px; }
+.sequence .scenes .seq-passed { border-left-color: #26815d; }
+.sequence .scenes .seq-failed { border-left-color: #b53023; }
+.sequence .scenes .seq-error { border-left-color: #ba711c; }
+.sequence .scenes .seq-unchecked { border-left-style: dashed; }
+.sequence .scenes button[aria-pressed="true"] { background: #e3eef5; }

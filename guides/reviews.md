@@ -117,6 +117,12 @@ controls or evidence, use `{name, {source, options}}` in the variants list.
 Each design has its own presentation. Stale source revisions, swapped diagnostic
 solids and changed constraint settings return `{:error, :revision_mismatch}`.
 
+To play a mechanism through its steps, pass a `Smith.Inspection.sequence/3` report
+as `sequence: report`. The file gets a Play button, a timeline, a button for each
+phase, and jumps to the problems. If there are none, it jumps to the closest approach
+that was measured. It adds sliders for the joints that move. See
+[coordinated motion](motion.md#watch-it).
+
 A [printability report](printability.md) shows the profile, placement and
 sample coverage. Select **Section** on a failed span or thickness to see its
 endpoints, or on an overhang to locate the slope. Select it again to restore
@@ -142,7 +148,9 @@ length. Restore the installed pose and show all parts to review that evidence.
 inspection summaries, requested diagnostic geometry and images. Hiding parts is
 not redaction. Manufactured extras and variants are included. References are
 omitted by default; set `references: true` explicitly to share them or use them
-in evidence. No model recipes, native BREP handles or STEP files are attached.
+in evidence. A `sequence:` includes them, because the motion was checked against
+them. Set `references: false` to leave out their geometry; their names can still
+appear in the list of problems. No model recipes, native BREP handles or STEP files are attached.
 
 For a two-axis enclosure with a checked sliding lid, run
 `mix run examples/review.exs` in a Smith checkout and open `output/Review.html`.

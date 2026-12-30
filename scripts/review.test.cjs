@@ -421,3 +421,186 @@ test('diagnostic meshes and localized measurements are mutually exclusive', asyn
   assert.equal(await page.locator('.ev-witness').isVisible(), false);
   assert.equal(await button(page, 'Clip').getAttribute('aria-pressed'), 'false');
 });
+
+test('a checked sequence scrubs, steps and plays through every phase', async t => {
+  const page = await open(t, 'Sequence');
+  const panel = page.locator('.sequence');
+  const timeline = page.getByRole('slider', {name: 'Sequence'});
+  const lift = page.getByRole('slider', {name: 'Lift'});
+  const drive = page.getByRole('slider', {name: 'Drive'});
+  assert.match(await panel.innerText(), /Passed/);
+  assert.match(await panel.innerText(), /Whole path checked/);
+  const start = await pixels(page.locator('canvas'));
+
+  // The end of a phase belongs to that phase, at its exact declared pose.
+  await button(page, '1. Lift the bar').click();
+  assert.equal(await lift.inputValue(), '6');
+  assert.equal(await drive.inputValue(), '0');
+  assert.match(await timeline.getAttribute('aria-valuetext'), /1\. Lift the bar, 100%/);
+  assert.notDeepEqual(await pixels(page.locator('canvas')), start);
+  await timeline.fill('1.5');
+  assert.equal(await drive.inputValue(), '12');
+  assert.match(await panel.innerText(), /2\. Drive through · 50%/);
+  await snap(page, 'Sequence');
+
+  // Moving one joint by hand leaves the checked path, and the panel says so.
+  await lift.focus();
+  await lift.press('Home');
+  assert.match(await panel.innerText(), /Not a pose of this sequence/);
+  assert.equal(await timeline.getAttribute('aria-valuetext'), 'Not a pose of this sequence');
+  await button(page, 'Bar up').click();
+  assert.doesNotMatch(await panel.innerText(), /Not a pose/);
+
+  // A pose set by hand can still lie on the checked path.
+  await timeline.fill('0');
+  await lift.fill('3');
+  assert.match(await panel.innerText(), /1\. Lift the bar · 50%/);
+  assert.equal(await timeline.inputValue(), '0.5');
+  // Rounding is allowed only for a joint that moves.
+  await drive.fill('0.0000000005');
+  assert.match(await panel.innerText(), /Not a pose of this sequence/);
+
+  // Long decimals stay out of the row but not out of the exact value.
+  await timeline.fill('1.123456');
+  const shown = page.locator('.slider', {has: page.getByRole('slider', {name: 'Drive'})}).locator('output');
+  assert.equal(await shown.innerText(), '2.963 mm');
+  assert.match(await drive.getAttribute('aria-valuetext'), /^2\.96294(4|39+\d*|40+\d*) mm$/);
+  await timeline.fill('0.0001');
+  const raised = page.locator('.slider', {has: lift}).locator('output');
+  assert.equal(await raised.innerText(), '0.0006 mm');
+  await button(page, 'Bar up').click();
+  await button(page, 'Exploded').click();
+  assert.match(await panel.innerText(), /Not a pose of this sequence/);
+
+  await button(page, 'Play').click();
+  await button(page, 'Pause').waitFor();
+  await page.waitForFunction(() => document.querySelector('.sequence input').valueAsNumber > 0.2);
+  assert.equal(await button(page, 'Installed').getAttribute('aria-pressed'), 'true');
+  await button(page, 'Pause').click();
+  const paused = await timeline.inputValue();
+  await page.waitForTimeout(150);
+  assert.equal(await timeline.inputValue(), paused);
+  await button(page, 'Play').click();
+  await page.waitForFunction(() => document.querySelector('.sequence input').value === '2');
+  await button(page, 'Play').waitFor();
+  assert.equal(await drive.inputValue(), '24');
+});
+
+test('playback stops at a collision, shows the pair, and can go on', async t => {
+  const page = await open(t, 'Sequence');
+  await page.getByLabel('Design variant').selectOption({label: 'Both at once'});
+  const panel = page.locator('.sequence');
+  const timeline = page.getByRole('slider', {name: 'Sequence'});
+  assert.match(await panel.innerText(), /Failed/);
+  await button(page, 'Play').click();
+  await button(page, 'Play').waitFor();
+  const at = Number(await timeline.inputValue());
+  assert.ok(at > 0.4 && at < 0.7, `stopped at ${at}`);
+  const collision = panel.getByRole('button', {name: /^Bar and cart collide/});
+  assert.equal(await collision.getAttribute('aria-pressed'), 'true');
+  await snap(page, 'Collision');
+  await button(page, 'Play').click();
+  await page.waitForFunction(() => document.querySelector('.sequence input').value === '1');
+
+  // Replaying from the end starts over and stops at the collision again.
+  await button(page, 'Play').click();
+  await button(page, 'Play').waitFor();
+  assert.ok(Math.abs(Number(await timeline.inputValue()) - at) < 1e-9);
+
+  // A frame can carry a time from before the click. It must not stop playback here again.
+  await page.evaluate(() => {
+    const real = window.requestAnimationFrame;
+    window.requestAnimationFrame = callback => {
+      window.requestAnimationFrame = real;
+      return real(now => callback(now - 1000));
+    };
+  });
+  await button(page, 'Play').click();
+  await page.waitForFunction(() => document.querySelector('.sequence input').value === '1');
+
+  // A jump lands on the reported pose.
+  await collision.click();
+  assert.ok(Math.abs(Number(await timeline.inputValue()) - at) < 1e-9);
+  await page.getByLabel('Design variant').selectOption({index: 0});
+  await page.waitForTimeout(100);
+  assert.equal(await timeline.inputValue(), '0');
+});
+
+test('reduced motion steps from phase to phase', async t => {
+  const page = await open(t, 'Sequence', {reducedMotion: 'reduce'});
+  const seen = await page.evaluate(() => new Promise(resolve => {
+    const input = document.querySelector('.sequence input'), values = [];
+    document.querySelector('.sequence button').click();
+    const timer = setInterval(() => {
+      if (values.at(-1) !== input.value) values.push(input.value);
+      if (input.value === '2') { clearInterval(timer); resolve(values); }
+    }, 20);
+  }));
+  assert.deepEqual(seen.filter(v => v !== '0'), ['1', '2']);
+});
+
+test('time spent in a hidden tab does not skip the motion', async t => {
+  const page = await open(t, 'Sequence');
+  const first = await page.evaluate(() => new Promise(resolve => {
+    const real = window.requestAnimationFrame;
+    window.requestAnimationFrame = callback => {
+      window.requestAnimationFrame = real;
+      return real(now => {
+        callback(now + 10000);
+        resolve(document.querySelector('.sequence input').valueAsNumber);
+      });
+    };
+    document.querySelector('.sequence button').click();
+  }));
+  assert.ok(first < 0.2, `one frame moved to ${first}`);
+});
+
+test('every problem at the last moment gets its own stop', async t => {
+  const page = await open(t, 'Awkward');
+  const panel = page.locator('.sequence');
+  const timeline = page.getByRole('slider', {name: 'Sequence'});
+  const misses = panel.getByRole('button', {name: /do not meet/});
+  assert.equal(await misses.count(), 2);
+  for (const i of [0, 1]) {
+    await button(page, 'Play').click();
+    await button(page, 'Play').waitFor();
+    assert.equal(await timeline.inputValue(), '1');
+    assert.equal(await misses.nth(i).getAttribute('aria-pressed'), 'true');
+    assert.equal(await misses.nth(1 - i).getAttribute('aria-pressed'), 'false');
+  }
+  await button(page, 'Play').click();
+  await page.waitForFunction(() => document.querySelector('.sequence input').valueAsNumber < 0.5);
+});
+
+test('reduced motion does not use up problems in a hidden tab', async t => {
+  const page = await open(t, 'Awkward', {reducedMotion: 'reduce'});
+  const misses = page.locator('.sequence').getByRole('button', {name: /do not meet/});
+  await misses.nth(0).click();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', {configurable: true, get: () => true});
+  });
+  await button(page, 'Play').click();
+  await page.waitForTimeout(1300);
+  assert.equal(await misses.nth(0).getAttribute('aria-pressed'), 'true');
+  await page.evaluate(() => delete document.hidden);
+  await page.locator('.sequence button[aria-pressed="true"]', {hasText: 'Cart and post do not meet'}).waitFor();
+});
+
+test('exclusions and empty checks are not shown as a checked path', async t => {
+  const page = await open(t, 'Awkward');
+  const panel = page.locator('.sequence');
+  const timeline = page.getByRole('slider', {name: 'Sequence'});
+  const variant = page.getByLabel('Design variant');
+  await variant.selectOption({label: 'Forced'});
+  assert.match(await panel.innerText(), /Not checked: bar and cart in phase 1/);
+
+  // The collision opens the second phase, at the pose that ended the first.
+  await panel.getByRole('button', {name: /collide · 0% into phase 2/}).click();
+  assert.equal(await timeline.getAttribute('aria-valuetext'), '2. Carry on, 0%');
+  assert.equal(await button(page, '1. Force it').getAttribute('aria-pressed'), 'false');
+  await snap(page, 'Forced');
+
+  await variant.selectOption({label: 'Idle'});
+  assert.match(await panel.innerText(), /Undecided · Nothing was checked/);
+  assert.equal(await button(page, '1. Wait').getAttribute('class'), 'seq-unchecked');
+});

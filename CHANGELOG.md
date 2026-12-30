@@ -18,6 +18,9 @@
   other part it moves past. Declare which pairs may touch or must engage, replay
   any moment, and keep the check in a test suite with
   `Smith.Case.assert_sequence/3`. See [coordinated motion](guides/motion.md).
+- Play a checked sequence in an offline review with
+  `Smith.Review.export(design, path: path, sequence: report)`. The timeline pauses at
+  each collision and shows how much of the path was checked.
 - Turn repeated coupon readings into a compensation and a remaining variation
   with `Smith.Calibration.spread/2`. Print profiles store the variation, which is
   `nil` until measured and resets when the process changes.

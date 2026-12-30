@@ -129,8 +129,8 @@ at every combination of its limits and names the dimension to change. See
 
 A mechanism has an order of use: press the catch, slide the lid, lift the tray.
 Declare it with `Smith.Motion`, and `Smith.Inspection.sequence/3` checks every
-moving part against the others through the whole sequence. See
-[coordinated motion](guides/motion.md).
+moving part against the others through the whole sequence. Play the result in an
+offline review. See [coordinated motion](guides/motion.md).
 
 ## Check a print before slicing
 

@@ -3,7 +3,6 @@ defmodule Smith.Case.Artifacts do
   alias Smith.{Assembly, Geometry, Inspection, Result, Review}
   alias Smith.Assembly.MotionGraph
   alias Smith.Case.Message
-  alias Smith.Inspection.Sequence
 
   @key __MODULE__
 
@@ -168,33 +167,9 @@ defmodule Smith.Case.Artifacts do
   defp evidence(%{kind: :blocked} = blocked), do: %{"Retention" => blocked}
   defp evidence(travel), do: %{"Travel" => travel}
 
-  # The problems first, then the pose at the end of every phase.
   defp sequence_reviews(source, report) do
     with {:ok, assembly} <- Geometry.inspection_result(source),
-         {:ok, %{controls: controls, scenes: steps}} <- Sequence.presentation(report) do
-      problems =
-        for {_, %{models: [a, b]} = check} <- Enum.take(Message.sequence_problems(report), 3),
-            event = Message.sequence_scene(check) do
-          verb = if event.interference_mm3 > 0, do: "collide", else: "are too close"
-          verb = if check.reason == :not_engaged, do: "do not meet", else: verb
-          verb = if check.status == :error, do: "are undecided", else: verb
-
-          [
-            name: "#{heading(a)} and #{b} #{verb}",
-            pose: Enum.to_list(event.pose),
-            highlight: [a, b]
-          ]
-        end
-
-      base = [references: true, controls: controls]
-
-      {:ok,
-       [
-         {assembly, base ++ [scenes: Enum.uniq_by(problems, & &1[:name]) ++ steps]},
-         {assembly, base},
-         {assembly, [references: true]}
-       ]}
-    end
+         do: {:ok, [{assembly, [sequence: report]}, {assembly, [references: true]}]}
   end
 
   # The model is illustrative, so one drawing of each distinct worst design is enough.
