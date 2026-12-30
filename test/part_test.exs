@@ -78,7 +78,7 @@ defmodule Smith.PartTest do
 
     assert_in_delta volume, 0.04, 1.0e-7
     assert {:error, {:region_overlap, "first", "second", _}} = Smith.evaluate(pair(0, 0))
-    assert {:error, :invalid_options} = Smith.evaluate(pair(2, -1))
+    assert {:error, %Smith.Error{reason: :invalid_options}} = Smith.evaluate(pair(2, -1))
   end
 
   test "validates deferred recipes and rejects ambiguous assignments" do

@@ -154,10 +154,12 @@ defmodule Smith.InspectionPocketTest do
           [resolution: 1],
           [tolerance: 0]
         ] do
-      assert {:error, :invalid_options} = Inspection.pocket(block, tool(), @verify ++ extra)
+      assert {:error, %Smith.Error{reason: :invalid_options}} =
+               Inspection.pocket(block, tool(), @verify ++ extra)
     end
 
-    assert {:error, :invalid_options} = Inspection.pocket(block, tool(), :bad)
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
+             Inspection.pocket(block, tool(), :bad)
 
     assert {:error, :invalid_direction} =
              Inspection.pocket(block, tool(), @verify ++ [direction: {1, 0, 0}])

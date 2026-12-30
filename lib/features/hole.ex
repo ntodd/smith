@@ -14,16 +14,16 @@ defmodule Smith.Features.Hole do
   recess when `on: :top` uses a face centroid. Every cut must remove
   material. OCEx operations preserve the incoming body's geometry.
   """
-  alias Smith.Plane
+  alias Smith.{Options, Plane}
 
   @doc """
   Evaluates one hole feature on an OCEx body.
 
   `kind` is `:hole`, `:counterbore`, or `:countersink`; `opts` uses
   the corresponding public Smith function's documented options. Returns
-  `{:ok, shape}` or `{:error, reason}`. Option and geometry failures are
-  returned without a `Smith.Error` wrapper; the recipe evaluator adds
-  its operation and step context.
+  `{:ok, shape}` or `{:error, reason}`. A bad option is a `Smith.Error` naming
+  that option. Geometry failures are bare reasons, which the recipe evaluator
+  wraps.
 
   Through-all cutters span a projected enclosing box with a 1 mm margin
   at each end. Finite cutters start at the entry plane and extend into its
@@ -31,9 +31,10 @@ defmodule Smith.Features.Hole do
   otherwise the reason is `:hole_misses_body` or `:recess_misses_body`.
   """
   @spec evaluate(OCEx.Shape.t(), :hole | :counterbore | :countersink, keyword()) ::
-          {:ok, OCEx.Shape.t()} | {:error, atom()}
+          {:ok, OCEx.Shape.t()} | {:error, atom() | Smith.Error.t()}
   def evaluate(body, kind, opts) do
-    with {:ok, result, _bounds} <- evaluate(body, kind, opts, nil), do: {:ok, result}
+    with {:ok, result, _bounds} <- evaluate(body, kind, opts, nil) |> Options.label(kind),
+         do: {:ok, result}
   end
 
   # The recipe evaluator retains this envelope only across hole features.
@@ -139,40 +140,46 @@ defmodule Smith.Features.Hole do
         :countersink -> [:sink_diameter, :angle]
       end
 
-    with true <- Plane.keywords?(opts, [:on, :diameter, :through, :depth, :at] ++ extra),
-         true <- opts[:on] == :top or match?(%Plane{}, opts[:on]),
-         true <- positive?(opts[:diameter]),
-         {x, y} when is_number(x) and is_number(y) <- Keyword.get(opts, :at, {0, 0}),
-         true <- extent?(opts),
-         true <- recess_options?(kind, opts) do
-      :ok
-    else
-      _ -> {:error, :invalid_options}
-    end
+    rules = [
+      on: &(&1 == :top or match?(%Plane{}, &1)),
+      diameter: &Options.positive?/1,
+      through: &(&1 == :all),
+      depth: &Options.positive?/1,
+      at: &point?/1
+    ]
+
+    required = [:on, :diameter | extra -- [:angle]]
+
+    with :ok <- Options.check(opts, rules ++ Enum.map(extra, &{&1, recess_rule(&1)}), required),
+         :ok <- extent(opts),
+         do: recess_options(kind, opts)
   end
 
-  defp positive?(value), do: is_number(value) and value > 0
+  defp point?({x, y}), do: Options.number?(x) and Options.number?(y)
+  defp point?(_), do: false
 
-  defp extent?(opts) do
+  # A sharper sink than this is deeper than any part.
+  defp recess_rule(:angle), do: &(Options.number?(&1) and &1 > 1.0e-6 and &1 < 180)
+  defp recess_rule(_), do: &Options.positive?/1
+
+  defp extent(opts) do
     case {Keyword.has_key?(opts, :through), Keyword.has_key?(opts, :depth)} do
-      {true, false} -> opts[:through] == :all
-      {false, true} -> positive?(opts[:depth])
-      _ -> false
+      {true, true} -> Options.conflict(:depth)
+      {false, false} -> Options.missing(:through)
+      _ -> :ok
     end
   end
 
-  defp recess_options?(:hole, _), do: true
+  defp recess_options(:hole, _), do: :ok
 
-  defp recess_options?(:counterbore, opts),
-    do:
-      positive?(opts[:bore_diameter]) and opts[:bore_diameter] > opts[:diameter] and
-        positive?(opts[:bore_depth]) and fits?(opts[:bore_depth], opts)
+  defp recess_options(:counterbore, opts) do
+    with :ok <- Options.ensure(opts[:bore_diameter] > opts[:diameter], :bore_diameter),
+         do: Options.ensure(fits?(opts[:bore_depth], opts), :bore_depth)
+  end
 
-  defp recess_options?(:countersink, opts) do
-    angle = Keyword.get(opts, :angle, 90)
-
-    positive?(opts[:sink_diameter]) and opts[:sink_diameter] > opts[:diameter] and
-      is_number(angle) and angle > 0 and angle < 180 and fits?(sink_depth(opts), opts)
+  defp recess_options(:countersink, opts) do
+    with :ok <- Options.ensure(opts[:sink_diameter] > opts[:diameter], :sink_diameter),
+         do: Options.ensure(fits?(sink_depth(opts), opts), :depth)
   end
 
   defp fits?(recess_depth, opts),

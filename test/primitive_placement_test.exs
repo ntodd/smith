@@ -114,11 +114,13 @@ defmodule Smith.PrimitivePlacementTest do
     for recipe <- [
           Smith.box(-1, 2, 3, at: {1, 2, 3}),
           Smith.cylinder(0, 3, align: {:center, :center, :center}),
-          Smith.cone(3, 3, 8, at: {1, 2, 3}),
-          Smith.box(1, 2, 3, at: {Integer.pow(10, 400), 0, 0})
+          Smith.cone(3, 3, 8, at: {1, 2, 3})
         ] do
       assert {:error, %Smith.Error{step: 1, reason: :invalid_argument}} = Smith.evaluate(recipe)
     end
+
+    assert {:error, %Smith.Error{step: 1, option: {:invalid, :at}}} =
+             Smith.box(1, 2, 3, at: {Integer.pow(10, 400), 0, 0}) |> Smith.evaluate()
   end
 
   @tag :tmp_dir

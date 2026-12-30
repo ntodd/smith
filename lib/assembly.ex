@@ -32,7 +32,7 @@ defmodule Smith.Assembly do
   See [assemblies](assemblies.html) for print placement, separate part
   exports, metadata, and assembly reports.
   """
-  alias Smith.{Error, Model}
+  alias Smith.{Error, Model, Options}
   alias Smith.Assembly.{Frame, Joint, Result}
   defstruct [:name, entries: [], joints: [], connections: []]
 
@@ -283,7 +283,7 @@ defmodule Smith.Assembly do
   the view is only a combined shape, without assembly metadata.
 
   Revision and native geometry failures return tagged errors. An unsupported
-  mode returns `:invalid_options`; an unevaluated input returns
+  mode returns a `Smith.Error` with reason `:invalid_options`; an unevaluated input returns
   `:invalid_argument`.
   """
   @spec view(Result.t(), :installed | :display | :exploded) ::
@@ -294,7 +294,7 @@ defmodule Smith.Assembly do
     with :ok <- validate_result(result), do: view_shape(result, mode)
   end
 
-  def view(%Result{}, _), do: {:error, :invalid_options}
+  def view(%Result{}, _), do: Options.label(Options.malformed(), :view)
   def view(_, _), do: {:error, :invalid_argument}
 
   defp view_shape(result, :installed),
@@ -442,16 +442,15 @@ defmodule Smith.Assembly do
           entry.kind != :assembly and not match?(%Model{}, entry.recipe) ->
             :invalid_part_model
 
-          not valid_options?(entry.kind, entry.options) ->
-            :invalid_options
-
           true ->
-            nil
+            with :ok <- check_options(entry.kind, entry.options), do: nil
         end
 
-      if reason,
-        do: {:halt, failure(entry.name, reason)},
-        else: {:cont, {:ok, MapSet.put(names, key(entry.name))}}
+      case reason do
+        nil -> {:cont, {:ok, MapSet.put(names, key(entry.name))}}
+        {:error, error} -> {:halt, {:error, %{error | operation: :assembly, part: entry.name}}}
+        reason -> {:halt, failure(entry.name, reason)}
+      end
     end)
     |> case do
       {:ok, _} -> :ok
@@ -580,43 +579,41 @@ defmodule Smith.Assembly do
     Map.put(entry, :instance, {entry.local, entry.pose, entry.result})
   end
 
-  defp valid_options?(kind, opts) do
-    allowed =
-      [:position, :rotation] ++
-        case kind do
-          :part -> [:print, :installed, :display_offset, :exploded_offset]
-          :assembly -> [:installed, :display_offset, :exploded_offset]
-          :reference -> []
-        end
+  defp check_options(kind, opts) do
+    placement = [position: &vector?/1, rotation: &rotation?/1]
 
-    keyword?(opts, allowed) and
-      vector?(Keyword.get(opts, :position, {0, 0, 0})) and
-      rotation?(opts[:rotation]) and
-      vector?(Keyword.get(opts, :display_offset, {0, 0, 0})) and
-      vector?(Keyword.get(opts, :exploded_offset, {0, 0, 0})) and
-      Keyword.get(opts, :installed, true) in [true, false] and
-      print_options?(Keyword.get(opts, :print, []))
+    manufactured = [
+      installed: &is_boolean/1,
+      display_offset: &vector?/1,
+      exploded_offset: &vector?/1
+    ]
+
+    rules =
+      case kind do
+        :part -> [:print | placement ++ manufactured]
+        :assembly -> placement ++ manufactured
+        :reference -> placement
+      end
+
+    with :ok <- Options.check(opts, rules), do: check_print(Keyword.get(opts, :print, []))
   end
 
-  defp print_options?(opts) do
-    keyword?(opts, [:rotation, :offset, :on_bed]) and rotation?(opts[:rotation]) and
-      vector?(Keyword.get(opts, :offset, {0, 0, 0})) and
-      Keyword.get(opts, :on_bed, false) in [true, false] and
-      not (opts[:on_bed] == true and Keyword.has_key?(opts, :offset))
+  defp check_print(opts) do
+    rules = [rotation: &rotation?/1, offset: &vector?/1, on_bed: &is_boolean/1]
+
+    with :ok <- Options.ensure(Keyword.keyword?(opts), :print),
+         :ok <- Options.check(opts, rules) do
+      if opts[:on_bed] == true and Keyword.has_key?(opts, :offset),
+        do: Options.conflict(:offset),
+        else: :ok
+    end
   end
 
-  defp keyword?(opts, allowed),
-    do:
-      is_list(opts) and Keyword.keyword?(opts) and
-        length(Keyword.keys(opts)) == length(Enum.uniq(Keyword.keys(opts))) and
-        Enum.all?(Keyword.keys(opts), &(&1 in allowed))
-
-  defp vector?({x, y, z}), do: is_number(x) and is_number(y) and is_number(z)
-  defp vector?(_), do: false
+  defp vector?(value), do: Options.point?(value)
   defp rotation?(nil), do: true
 
   defp rotation?({{x, y, z} = axis, degrees}),
-    do: vector?(axis) and is_number(degrees) and x * x + y * y + z * z > 0
+    do: vector?(axis) and Options.number?(degrees) and x * x + y * y + z * z > 0
 
   defp rotation?(_), do: false
   defp rotate(shape, nil), do: {:ok, shape}

@@ -2,6 +2,7 @@ defmodule Smith.DocumentationTest do
   use ExUnit.Case, async: true
 
   doctest Smith
+  doctest Smith.Error
   doctest Smith.Path
   doctest Smith.Selector
   doctest Smith.Plane

@@ -31,7 +31,9 @@ defmodule Smith.Font do
   @doc "Validates font bytes and captures their content hash. Options: `face_index: 0` for collections."
   @spec from_binary(binary(), keyword()) :: {:ok, t()} | {:error, term()}
   def from_binary(bytes, opts \\ []) do
-    with true <- Smith.Geometry.options(opts, [:face_index]),
+    with :ok <-
+           Smith.Options.check(opts, face_index: &(&1 in 0..0xFFFF))
+           |> Smith.Options.label(:font),
          index = Keyword.get(opts, :face_index, 0),
          {:ok, info} <- OCEx.font_info(bytes, index) do
       {:ok,
@@ -41,9 +43,6 @@ defmodule Smith.Font do
          face_index: index,
          info: info
        }}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   end
 

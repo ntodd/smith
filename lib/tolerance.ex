@@ -72,7 +72,7 @@ defmodule Smith.Tolerance do
 
   See [tolerances and print variation](tolerances.html) for complete examples.
   """
-  alias Smith.{Geometry, Measure}
+  alias Smith.{Geometry, Measure, Options}
 
   defstruct [:status, :reason, :coverage, :evaluations, :inputs, :responses, :errors]
 
@@ -111,8 +111,12 @@ defmodule Smith.Tolerance do
           errors: [%{response: atom() | nil, reason: term(), inputs: %{atom() => float()}}]
         }
 
-  @options [:assume, :requirements, :levels, :max_evaluations]
-  @limits [:minimum, :maximum, :tolerance, :volume_tolerance]
+  @limits [
+    minimum: &Options.number?/1,
+    maximum: &Options.number?/1,
+    tolerance: &Options.nonnegative?/1,
+    volume_tolerance: &Options.nonnegative?/1
+  ]
 
   @doc """
   Evaluates `fun` across the variation of `inputs` and checks its responses.
@@ -136,31 +140,39 @@ defmodule Smith.Tolerance do
       nine varying inputs need 531 evaluations. Exceeding it returns
       `:evaluation_limit` before anything runs.
 
-  Returns `{:error, :invalid_options | :missing_assumption |
-  :unmeasured_variation | :evaluation_limit}` for a question it cannot ask.
+  Returns `:missing_assumption`, `:unmeasured_variation` or `:evaluation_limit`
+  for a question it cannot ask, or a `Smith.Error` naming a bad option. Its
+  `:part` is the requirement's name when that is where the option is.
   """
   @spec analyze(
           inputs(),
           (%{atom() => float()} -> map() | {:ok, map()} | {:error, term()}),
           keyword()
         ) ::
-          {:ok, t()} | {:error, atom()}
-  def analyze(inputs, fun, opts) do
-    with :ok <- check(is_function(fun, 1) and Geometry.options(opts, @options)),
+          {:ok, t()} | {:error, atom() | Smith.Error.t()}
+  def analyze(inputs, fun, opts),
+    do: inputs |> evaluate(fun, opts) |> Options.label(:tolerance)
+
+  defp evaluate(inputs, fun, opts) do
+    rules = [
+      :assume,
+      :requirements,
+      levels: &(is_integer(&1) and &1 >= 2),
+      max_evaluations: &(is_integer(&1) and &1 > 0)
+    ]
+
+    with :ok <- if(is_function(fun, 1), do: :ok, else: Options.malformed()),
+         :ok <- Options.check(opts, rules, [:requirements]),
          {:ok, inputs} <- inputs(inputs),
          {:ok, requirements} <- requirements(opts[:requirements]),
          {:ok, coverage, levels} <- assumption(opts),
          budget = Keyword.get(opts, :max_evaluations, 1024),
-         :ok <- check(is_integer(budget) and budget > 0),
          {:ok, points} <- points(coverage, inputs, levels, budget) do
       nominal = nominal(inputs)
       samples = Enum.map(points, &{&1, normalize(fun.(&1))})
       {:ok, report(samples, nominal, inputs, requirements, coverage)}
     end
   end
-
-  defp check(true), do: :ok
-  defp check(_), do: {:error, :invalid_options}
 
   defp inputs([_ | _] = inputs) do
     if Keyword.keyword?(inputs) and
@@ -187,30 +199,33 @@ defmodule Smith.Tolerance do
     if Keyword.keyword?(requirements) and
          Geometry.options(requirements, Keyword.keys(requirements)),
        do: Geometry.collect(requirements, &requirement/1),
-       else: {:error, :invalid_options}
+       else: Options.invalid(:requirements)
   end
 
-  defp requirements(_), do: {:error, :invalid_options}
+  defp requirements(_), do: Options.invalid(:requirements)
 
   defp requirement({name, opts}) do
-    with :ok <- check(Geometry.options(opts, @limits)),
+    with :ok <- Options.check(opts, @limits),
          limits = Map.merge(%{tolerance: 1.0e-6, volume_tolerance: 1.0e-7}, Map.new(opts)),
-         :ok <- check(Enum.all?(limits, fn {_, n} -> is_number(n) end)),
-         :ok <- check(limits.tolerance >= 0 and limits.volume_tolerance >= 0),
-         :ok <- check(limits[:minimum] != nil or limits[:maximum] != nil),
-         # nil sorts after every number, so an absent maximum never conflicts.
-         :ok <- check(limits[:minimum] == nil or limits[:minimum] <= limits[:maximum]) do
+         :ok <- bounded(limits[:minimum], limits[:maximum]) do
       {:ok, {name, limits}}
+    else
+      {:error, error} -> {:error, %{error | operation: :tolerance, part: name}}
     end
   end
+
+  defp bounded(nil, nil), do: Options.missing(:minimum)
+  defp bounded(low, high) when nil in [low, high] or low <= high, do: :ok
+  defp bounded(_, _), do: Options.conflict(:maximum)
 
   defp assumption(opts) do
     case {Keyword.fetch(opts, :assume), Keyword.fetch(opts, :levels)} do
       {:error, _} -> {:error, :missing_assumption}
       {{:ok, :worst_at_limits}, :error} -> {:ok, :worst_case, nil}
       {{:ok, :nothing}, :error} -> {:ok, :sampled, 3}
-      {{:ok, :nothing}, {:ok, n}} when is_integer(n) and n >= 2 -> {:ok, :sampled, n}
-      _ -> {:error, :invalid_options}
+      {{:ok, :nothing}, {:ok, n}} -> {:ok, :sampled, n}
+      {{:ok, :worst_at_limits}, {:ok, _}} -> Options.conflict(:levels)
+      _ -> Options.invalid(:assume)
     end
   end
 

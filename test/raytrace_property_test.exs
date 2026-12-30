@@ -23,7 +23,7 @@ defmodule Smith.RaytraceTest do
           [renderer: :raytrace, threads: 9],
           [renderer: :raytrace, quality: :final, width: 1500, height: 1000]
         ] do
-      assert {:error, :invalid_options} = Render.png(model, opts)
+      assert {:error, %Smith.Error{reason: :invalid_options}} = Render.png(model, opts)
     end
 
     assert {:error, :unsupported_edges} = Render.png(model, renderer: :raytrace, edges: true)

@@ -1,21 +1,26 @@
 defmodule Smith.Support.Plan do
   @moduledoc false
-  alias Smith.{Geometry, Plane, Print, PrintPlacement, PrintProfile, Support}
+  alias Smith.{Geometry, Options, Plane, Print, PrintPlacement, PrintProfile, Support}
   alias Smith.Inspection.RayTree
   @epsilon 1.0e-6
   @max_ribs 128
 
   def generate(source, opts) do
-    with true <-
-           Geometry.options(opts, [:profile, :strategy, :from, :contact_gap, :removal_direction]),
-         :ribs <- Keyword.get(opts, :strategy, :ribs),
+    rules = [
+      :profile,
+      :from,
+      removal_direction: &match?({:ok, _}, Geometry.unit(&1)),
+      strategy: &(&1 == :ribs),
+      contact_gap: &Options.nonnegative?/1
+    ]
+
+    with :ok <- Options.check(opts, rules, [:from]),
          {:ok, result} <- Geometry.result(source),
          {:ok, analysis} <- analysis(opts[:from]),
          profile = Keyword.get(opts, :profile, analysis.profile),
-         :ok <- PrintProfile.validate(profile),
+         :ok <- PrintProfile.check(profile),
          :ok <- validate(analysis, result, profile),
-         gap when is_number(gap) and gap >= 0 <-
-           Keyword.get(opts, :contact_gap, profile.contact_gap),
+         gap = Keyword.get(opts, :contact_gap, profile.contact_gap),
          line = max(profile.minimum_feature, profile.extrusion_width),
          landing = max(line, profile.bridge_anchor),
          up = PrintPlacement.up(analysis.placement),
@@ -32,9 +37,6 @@ defmodule Smith.Support.Plan do
          {:ok, ribs} <- Geometry.collect(footprints, &rib(&1, config)),
          :ok <- verify(result, profile, ribs, Keyword.fetch(opts, :removal_direction)) do
       {:ok, ribs}
-    else
-      {:error, _} = error -> error
-      _ -> {:error, :invalid_options}
     end
   end
 
@@ -56,7 +58,7 @@ defmodule Smith.Support.Plan do
       else: {:error, :revision_mismatch}
   end
 
-  defp analysis(_), do: {:error, :invalid_options}
+  defp analysis(_), do: Options.invalid(:from)
 
   defp validate(a, result, profile) do
     cond do

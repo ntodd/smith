@@ -28,7 +28,7 @@ defmodule Smith.SupportPlanTest do
 
     assert v > 0
 
-    assert {:error, :invalid_options} =
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
              Support.removal(support, against: model, direction: {0, 0, 0})
 
     assert {:error, :revision_mismatch} = Support.generate(arch(14), from: report)

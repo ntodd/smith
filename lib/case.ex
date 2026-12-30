@@ -105,10 +105,10 @@ defmodule Smith.Case do
 
     cond do
       specs in [nil, []] ->
-        unresolved("no checks were requested", :invalid_options)
+        unresolved("no checks were requested", bad_option({:missing, :checks}))
 
       not named?(sources) ->
-        unresolved("inspection needs a map of named models", :invalid_options)
+        unresolved("inspection needs a map of named models", bad_option())
 
       true ->
         inspect_sources(sources, opts, nil, nil)
@@ -203,7 +203,7 @@ defmodule Smith.Case do
         )
 
       {:ok, %{checks: [check]}} ->
-        unresolved("first contact", check.reason)
+        unresolved("first contact", check_reason(check))
 
       {:error, reason} ->
         unresolved("first contact", reason)
@@ -238,7 +238,11 @@ defmodule Smith.Case do
     {source, opts} = motion(source, opts)
 
     if Keyword.has_key?(opts, :minimum),
-      do: unresolved("minimum: belongs to assert_travel, not blocked travel", :invalid_options)
+      do:
+        unresolved(
+          "minimum: belongs to assert_travel, not blocked travel",
+          bad_option({:unknown, :minimum})
+        )
 
     case Inspection.travel(source, sampling(opts)) do
       {:ok, travel} ->
@@ -367,7 +371,7 @@ defmodule Smith.Case do
       spec = {kind, a, b, Keyword.put_new(opts, :tolerance, 1.0e-6)}
       inspect_sources(named, [checks: [spec]], title, whole)
     else
-      false -> unresolved(title, :invalid_options)
+      false -> unresolved(title, bad_option())
       {:error, reason} -> unresolved(title, reason)
     end
   end
@@ -411,8 +415,11 @@ defmodule Smith.Case do
 
   # Evaluate once: a failure needs the same snapshot for its review.
   defp motion(source, opts, tolerance \\ 1.0e-6) do
-    if not (Keyword.keyword?(opts) and opts == Enum.uniq_by(opts, &elem(&1, 0))),
-      do: unresolved("each option must be named once", :invalid_options)
+    if not Keyword.keyword?(opts), do: unresolved("options must be a keyword list", bad_option())
+    repeated = List.first(Keyword.keys(opts) -- Enum.uniq(Keyword.keys(opts)))
+
+    if repeated,
+      do: unresolved("each option must be named once", bad_option({:duplicate, repeated}))
 
     against = opts[:against]
     opts = if tolerance, do: Keyword.put_new(opts, :tolerance, tolerance), else: opts
@@ -438,7 +445,7 @@ defmodule Smith.Case do
         {%{"moving" => source, name => obstacle}, "moving", name, opts}
 
       _ ->
-        unresolved("first contact: name exactly one obstacle", :invalid_options)
+        unresolved("first contact: name exactly one obstacle", bad_option({:invalid, :against}))
     end
   end
 
@@ -451,6 +458,11 @@ defmodule Smith.Case do
   defp extent({a, b}) when is_number(a) and is_number(b) and a != b, do: abs(b - a)
   defp extent(n) when is_number(n) and n != 0, do: abs(n)
   defp extent(_), do: nil
+
+  defp bad_option(option \\ nil), do: %Smith.Error{reason: :invalid_options, option: option}
+
+  defp check_reason(%{option: option}), do: bad_option(option)
+  defp check_reason(check), do: check.reason
 
   defp unresolved(title, reason), do: fail(:error, title, Message.reason(reason), nil)
 

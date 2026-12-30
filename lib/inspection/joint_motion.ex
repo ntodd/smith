@@ -1,14 +1,14 @@
 defmodule Smith.Inspection.JointMotion do
   @moduledoc false
-  alias Smith.{Assembly, Geometry, Plane}
+  alias Smith.{Assembly, Geometry, Options, Plane}
   alias Smith.Assembly.MotionGraph
 
   def resolve(%Assembly.Result{} = result, opts) do
-    with {:ok, coordinate, {a, b} = range} <- range(opts),
-         {:ok, names} <- obstacle_names(opts[:against]),
-         {:ok, path} <- path_key(opts[:joint]),
+    with {:ok, names} <- opts[:against] |> obstacle_names() |> Options.value(:against),
+         {:ok, path} <- opts[:joint] |> path_key() |> Options.value(:joint),
          {:ok, tree} <- MotionGraph.build(result),
          {:ok, edge} <- MotionGraph.fetch(tree, result, path),
+         {:ok, coordinate, {a, b} = range} <- range(opts, edge.connection),
          :ok <- validate(edge.connection, coordinate, range),
          :ok <- enabled(tree.members, [edge.source, edge.target | names]),
          drivers = MotionGraph.groups(tree, MapSet.new([path])),
@@ -36,14 +36,23 @@ defmodule Smith.Inspection.JointMotion do
     ArithmeticError -> {:error, :numerical_failure}
   end
 
-  defp range(opts) do
-    case Keyword.drop(opts, [:joint, :against]) do
-      [{key, {a, b} = range}]
-      when key in [:offset, :angle] and is_number(a) and is_number(b) and a != b ->
-        {:ok, key, range}
+  defp range(opts, connection) do
+    case Keyword.take(opts, [:offset, :angle]) do
+      [{key, {a, b} = range}] when a != b ->
+        with :ok <- Options.ensure(Options.number?(a) and Options.number?(b), key),
+             do: {:ok, key, range}
 
-      _ ->
-        {:error, :invalid_options}
+      [{key, _}] ->
+        Options.invalid(key)
+
+      [_, {key, _}] ->
+        Options.conflict(key)
+
+      [] ->
+        case Enum.find([:angle, :offset], &is_map_key(connection.values, &1)) do
+          nil -> {:error, :unsupported_joint_motion}
+          key -> Options.missing(key)
+        end
     end
   end
 

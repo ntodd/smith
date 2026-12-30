@@ -45,7 +45,9 @@ defmodule Smith.MeasureTest do
     assert_in_delta spacing.value, 16, 1.0e-7
     assert {:error, :ambiguous_selection} = Measure.radius(body, Selector.type(:circle))
     assert {:error, :empty_selection} = Measure.radius(body, fn _ -> false end)
-    assert {:error, :invalid_options} = Measure.distance(body, :bad, :bad, axis: :banana)
+
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
+             Measure.distance(body, :bad, :bad, axis: :banana)
   end
 
   test "aligned distance and angles use geometry rather than supplied labels" do

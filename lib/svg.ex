@@ -30,7 +30,7 @@ defmodule Smith.SVG do
   """
   alias Smith.SVG.{Asset, Document, XML}
   alias Smith.SVG.Geometry, as: G
-  alias Smith.{Geometry, Plane}
+  alias Smith.{Geometry, Options, Plane}
   defstruct [:asset, options: []]
   @type t :: %__MODULE__{asset: Asset.t(), options: keyword()}
   @type layout :: %{result: Smith.Result.t(), report: map()}
@@ -98,7 +98,9 @@ defmodule Smith.SVG do
 
   @doc "Evaluates positioned planar faces and returns their actual bounds, area, region count, source hash and geometry revision."
   @spec layout(t()) :: {:ok, layout()} | {:error, term()}
-  def layout(%__MODULE__{asset: %Asset{} = asset, options: opts}) do
+  def layout(recipe), do: recipe |> arrange() |> Options.label(:svg_layout)
+
+  defp arrange(%__MODULE__{asset: %Asset{} = asset, options: opts}) do
     guarded(fn ->
       {chosen, scale, reference_bounds} = layout_frame(asset, opts)
       shape = G.build(chosen, opts, scale)
@@ -131,7 +133,7 @@ defmodule Smith.SVG do
     end)
   end
 
-  def layout(_), do: {:error, :invalid_svg}
+  defp arrange(_), do: {:error, :invalid_svg}
 
   @doc """
   Cuts and fills a planar inlay, returning one evaluated `Smith.Part.Result`.
@@ -153,8 +155,8 @@ defmodule Smith.SVG do
   visible fill or stroke on this part. The element is its ID or zero-based
   index. A mismatched plane or direction returns `:no_inlay_surface`.
   A cut leaving the solid through a side or the back, or leaving less than
-  0.0001 mm backing, returns `:inlay_breakthrough`. Invalid settings return
-  `:invalid_options`. SVG, material, model and kernel errors propagate.
+  0.0001 mm backing, returns `:inlay_breakthrough`. A wrong option returns a
+  `Smith.Error` that names it. SVG, material, model and kernel errors propagate.
 
   Mesh checks happen at export. Artwork touching only at a corner can cause
   `{:region, name, :invalid_print_mesh}` even on the base region. Leave a
@@ -172,6 +174,7 @@ defmodule Smith.SVG do
       layers = Smith.SVG.Inlay.layers(chosen, opts, scale, shift, frame)
       Smith.SVG.Inlay.build(base, layers, frame, options)
     end)
+    |> Options.label(:svg_inlay)
   end
 
   def inlay(_, _, _), do: {:error, :invalid_svg}
@@ -180,39 +183,40 @@ defmodule Smith.SVG do
   @spec fit(t(), {number(), number()}, keyword()) :: {:ok, t()} | {:error, term()}
   def fit(recipe, box, opts \\ [])
 
-  def fit(%__MODULE__{} = recipe, {w, h}, opts) when is_number(w) and is_number(h) do
-    margin = if Geometry.options(opts, [:margin]), do: Keyword.get(opts, :margin, 0), else: nil
+  def fit(%__MODULE__{} = recipe, {w, h}, opts)
+      when is_number(w) and w > 0 and is_number(h) and h > 0 do
+    fits? = &(Options.number?(&1) and &1 >= 0 and min(w, h) > 2 * &1)
 
-    if Geometry.options(opts, [:margin]) and Geometry.options(recipe.options, @options) and
-         is_number(margin) and margin >= 0 and
-         min(w, h) > 2 * margin do
-      fitted = %{
-        recipe
-        | options:
-            recipe.options
-            |> Keyword.put(:width, w - 2 * margin)
-            |> Keyword.put(:height, h - 2 * margin)
-      }
-
-      with {:ok, _} <- layout(fitted), do: {:ok, fitted}
-    else
-      {:error, :invalid_options}
+    with :ok <- Options.check(opts, margin: fits?),
+         :ok <- Options.check(recipe.options, @options),
+         margin = Keyword.get(opts, :margin, 0),
+         fitted = %{
+           recipe
+           | options:
+               recipe.options
+               |> Keyword.put(:width, w - 2 * margin)
+               |> Keyword.put(:height, h - 2 * margin)
+         },
+         {:ok, _} <- arrange(fitted) do
+      {:ok, fitted}
     end
+    |> Options.label(:svg_fit)
   end
 
-  def fit(_, _, _), do: {:error, :invalid_options}
+  def fit(_, _, _), do: Options.label(Options.malformed(), :svg_fit)
 
   @doc "Writes JSON measurements and PNG/SVG previews of the converted CAD geometry. Accepts a recipe or its evaluated layout."
   @spec write(t() | layout(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def write(value, directory, opts \\ [])
 
   def write(%__MODULE__{} = recipe, directory, opts) do
-    with {:ok, layout} <- layout(recipe), do: write(layout, directory, opts)
+    with {:ok, layout} <- Options.label(arrange(recipe), :svg_write),
+         do: write(layout, directory, opts)
   end
 
   def write(%{result: result, report: %{revision: revision, plane: frame} = report}, root, opts)
       when is_binary(root) do
-    with true <- Geometry.options(opts, [:width, :height]),
+    with :ok <- Options.check(opts, [:width, :height]),
          {:ok, result} <- Geometry.result(result),
          true <- result.revision == revision,
          plane = Plane.new(origin: frame.origin, normal: frame.n, x_direction: frame.u),
@@ -225,7 +229,7 @@ defmodule Smith.SVG do
          png = Path.join(directory, "artwork.png"),
          svg = Path.join(directory, "artwork.svg"),
          {:ok, _} <-
-           Smith.Render.write(result, png,
+           Smith.Render.save(result, png,
              view: plane,
              width: Keyword.get(opts, :width, 640),
              height: Keyword.get(opts, :height, 640)
@@ -242,9 +246,10 @@ defmodule Smith.SVG do
          :ok <- File.write(path, json) do
       {:ok, %{directory: directory, report: path, png: png, svg: svg}}
     else
-      false -> {:error, :invalid_layout_or_options}
+      false -> {:error, :revision_mismatch}
       error -> error
     end
+    |> Options.label(:svg_write)
   end
 
   def write(_, _, _), do: {:error, :invalid_argument}
@@ -260,9 +265,8 @@ defmodule Smith.SVG do
 
   def outline_svg(%{result: result, report: report}, opts) do
     guarded(fn ->
-      unless Geometry.options(opts, [:tolerance]), do: throw({:svg, :invalid_options})
+      require!(Options.check(opts, tolerance: &(Options.number?(&1) and &1 > 1.0e-7)))
       tolerance = Keyword.get(opts, :tolerance, 0.005)
-      unless is_number(tolerance) and tolerance > 1.0e-7, do: throw({:svg, :invalid_options})
       result = Geometry.result(result) |> G.unwrap()
       unless result.revision == report.revision, do: throw({:svg, :revision_mismatch})
       frame = report.plane
@@ -288,6 +292,7 @@ defmodule Smith.SVG do
 
       ~s(<svg xmlns="http://www.w3.org/2000/svg" width="#{x1 - x0}mm" height="#{y1 - y0}mm" viewBox="#{x0} #{-y1} #{x1 - x0} #{y1 - y0}"><desc>Geometry #{result.revision}; tolerance #{tolerance} mm</desc><g fill="black" stroke="none">#{Enum.join(paths)}</g></svg>)
     end)
+    |> Options.label(:svg_outline)
   end
 
   def outline_svg(_, _), do: {:error, :invalid_layout}
@@ -343,12 +348,13 @@ defmodule Smith.SVG do
         end)
       end)
     end)
+    |> Options.label(:svg_paths)
   end
 
   def paths(_), do: {:error, :invalid_svg}
 
   @doc false
-  def evaluate(recipe), do: with({:ok, l} <- layout(recipe), do: {:ok, l.result.shape})
+  def evaluate(recipe), do: with({:ok, l} <- arrange(recipe), do: {:ok, l.result.shape})
   @doc false
   def extrude(%__MODULE__{options: opts} = recipe, distance)
       when is_number(distance) and distance != 0 do
@@ -384,22 +390,30 @@ defmodule Smith.SVG do
   end
 
   defp validate(asset, opts) do
-    unless Geometry.options(opts, @options), do: throw({:svg, :invalid_options})
+    length? = &(Options.number?(&1) and &1 > 1.0e-6)
+    axis? = &(&1 in [:min, :center, :max, :origin])
+
+    require!(
+      Options.check(opts, [
+        :on,
+        :select,
+        mode: &(&1 in [:painted, :fill, :strokes]),
+        bounds: &(&1 in [:artwork, :viewport]),
+        reference: &(&1 in [:document, :selection]),
+        align: &(match?({_, _}, &1) and axis?.(elem(&1, 0)) and axis?.(elem(&1, 1))),
+        at: &match?({x, y} when is_number(x) and is_number(y), &1),
+        width: length?,
+        height: length?,
+        stroke_width: length?,
+        tolerance: length?
+      ])
+    )
+
     unless Geometry.hash(asset.bytes) == asset.sha256, do: throw({:svg, :svg_revision_mismatch})
-
-    unless Keyword.get(opts, :mode, :painted) in [:painted, :fill, :strokes] and
-             Keyword.get(opts, :bounds, :artwork) in [:artwork, :viewport] and
-             Keyword.get(opts, :reference, :document) in [:document, :selection],
-           do: throw({:svg, :invalid_options})
-
-    for key <- [:width, :height, :stroke_width] do
-      if Keyword.has_key?(opts, key) and not (is_number(opts[key]) and opts[key] > 1.0e-6),
-        do: throw({:svg, :invalid_options})
-    end
-
-    tolerance = Keyword.get(opts, :tolerance, 0.01)
-    unless is_number(tolerance) and tolerance > 1.0e-6, do: throw({:svg, :invalid_options})
   end
+
+  defp require!(:ok), do: :ok
+  defp require!({:error, reason}), do: throw({:svg, reason})
 
   defp select(elements, :all), do: elements
   defp select(elements, n) when is_integer(n), do: Enum.filter(elements, &(&1.index == n))
@@ -442,15 +456,9 @@ defmodule Smith.SVG do
   defp ratio(_, _, _), do: throw({:svg, :empty_svg})
 
   defp placement({{x, y, _}, {xx, yy, _}}, opts) do
-    case {Keyword.get(opts, :align, {:origin, :origin}), Keyword.get(opts, :at, {0, 0})} do
-      {{ax, ay}, {px, py}}
-      when ax in [:min, :center, :max, :origin] and ay in [:min, :center, :max, :origin] and
-             is_number(px) and is_number(py) ->
-        {px - anchor(ax, x, xx), py - anchor(ay, y, yy), 0}
-
-      _ ->
-        throw({:svg, :invalid_options})
-    end
+    {ax, ay} = Keyword.get(opts, :align, {:origin, :origin})
+    {px, py} = Keyword.get(opts, :at, {0, 0})
+    {px - anchor(ax, x, xx), py - anchor(ay, y, yy), 0}
   end
 
   defp anchor(:origin, _, _), do: 0

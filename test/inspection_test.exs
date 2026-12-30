@@ -71,7 +71,8 @@ defmodule Smith.InspectionTest do
     assert {:error, :duplicate_name} =
              Inspection.run(%{:part => Smith.box(1, 1, 1), "part" => Smith.box(2, 2, 2)})
 
-    assert {:error, :invalid_options} = Inspection.topology(Smith.box(1, 1, 1), :faces, limit: -1)
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
+             Inspection.topology(Smith.box(1, 1, 1), :faces, limit: -1)
   end
 
   test "errors are recorded and never reported as passing checks" do

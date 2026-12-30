@@ -1,10 +1,16 @@
 defmodule Smith.Support.Removal do
   @moduledoc false
-  alias Smith.{Geometry, Print, Support}
+  alias Smith.{Geometry, Options, Print, Support}
 
   def check(%Print{} = print, opts) do
-    with true <- Geometry.options(opts, [:support, :direction, :volume_tolerance]),
-         index when is_integer(index) and index >= 0 <- opts[:support],
+    rules = [
+      :direction,
+      support: &(is_integer(&1) and &1 >= 0),
+      volume_tolerance: &Options.nonnegative?/1
+    ]
+
+    with :ok <- Options.check(opts, rules, [:support, :direction]),
+         index = opts[:support],
          {:ok, setup} <- Print.prepare(print),
          {moving, others} when not is_nil(moving) <- List.pop_at(setup.supports, index) do
       check(
@@ -12,18 +18,23 @@ defmodule Smith.Support.Removal do
         Keyword.put(Keyword.delete(opts, :support), :against, [setup.finished | others])
       )
     else
-      {:error, _} = error -> error
-      _ -> {:error, :invalid_options}
+      {nil, _} -> Options.invalid(:support)
+      error -> error
     end
   end
 
   def check(body, opts) do
-    with true <- Geometry.options(opts, [:against, :direction, :volume_tolerance]),
-         tolerance when is_number(tolerance) and tolerance >= 0 <-
-           Keyword.get(opts, :volume_tolerance, 1.0e-7),
-         {:ok, unit} <- Geometry.unit(opts[:direction]),
+    rules = [
+      :direction,
+      against: &(&1 not in [nil, []]),
+      volume_tolerance: &Options.nonnegative?/1
+    ]
+
+    with :ok <- Options.check(opts, rules, [:direction, :against]),
+         tolerance = Keyword.get(opts, :volume_tolerance, 1.0e-7),
+         {:ok, unit} <- Options.value(Geometry.unit(opts[:direction]), :direction),
          {:ok, moving} <- resolve(body),
-         [_ | _] = sources <- List.wrap(opts[:against]),
+         sources = List.wrap(opts[:against]),
          {:ok, obstacles} <- Geometry.collect(sources, &resolve/1),
          {:ok, {low, _}} <- Geometry.span(moving.shape, unit),
          {:ok, ends} <- Geometry.collect(obstacles, &Geometry.span(&1.shape, unit)),
@@ -46,9 +57,6 @@ defmodule Smith.Support.Removal do
          volume_tolerance: tolerance,
          obstacles: volumes
        }}
-    else
-      {:error, _} = error -> error
-      _ -> {:error, :invalid_options}
     end
   end
 

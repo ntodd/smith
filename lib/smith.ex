@@ -36,28 +36,90 @@ end
 
 defmodule Smith.Error do
   @moduledoc """
-  A failed modeling step, optionally associated with an assembly part.
+  A failed modeling step or a wrong option.
 
     * `:step` — one-based operation index in construction order, or `nil`
       for an assembly member validation failure.
-    * `:operation` — the failed recipe operation, `:assembly`, `:joint`, or `:connect`.
+    * `:operation` — the failed recipe operation, `:assembly`, `:joint` or
+      `:connect`, or the name of the function that was called.
     * `:reason` — an error atom or a nested `Smith.Error` from a tool recipe.
-    * `:part` — the original top-level member name, a normalized slash path
-      for a nested failure, the joint/connection endpoint for joint errors, or
-      `nil` outside an assembly.
+    * `:option` — for `:invalid_options`, which option was wrong and how:
+      `{:missing, key}`, `{:unknown, key}`, `{:duplicate, key}`,
+      `{:invalid, key}` for a bad value, or `{:conflict, key}` for an option
+      that cannot be combined with another one given. It is `nil` when the
+      options are not a keyword list or no single option is at fault, and for
+      every other reason.
+    * `:part` — what the failed definition belongs to: the original top-level
+      member name, a normalized slash path for a nested failure, a joint or
+      connection endpoint, a `Smith.Part` region or a `Smith.Tolerance`
+      requirement. It is `nil` for anything else.
+
+  Functions that take options return this struct for bad ones, with
+  `:operation` naming the function. `message/1` turns it into a sentence:
+
+      iex> {:error, error} = Smith.Measure.thickness_at(Smith.box(4, 4, 4), [])
+      iex> error.option
+      {:missing, :point}
+      iex> Smith.Error.message(error)
+      "thickness_at: missing option :point"
 
   This is a result value, not an exception. Match on it in
   `{:error, %Smith.Error{}}`. Some top-level failures return bare atoms;
   callback exceptions propagate instead of becoming this struct.
   """
-  defstruct [:part, :step, :operation, :reason]
+  defstruct [:part, :step, :operation, :reason, :option]
 
   @type t :: %__MODULE__{
           part: atom() | String.t() | nil,
           step: pos_integer() | nil,
           operation: atom(),
-          reason: atom() | t()
+          reason: atom() | tuple() | t(),
+          option: option() | nil
         }
+  @type option :: {:missing | :unknown | :duplicate | :invalid | :conflict, term()}
+
+  @doc """
+  Describes an error in one line for a log or a test failure.
+
+  Accepts any reason returned by Smith, so a bare atom works too. The wording
+  is for people and may change; match on the struct's fields in code.
+
+      iex> Smith.Error.message(%Smith.Error{operation: :hole, step: 3, reason: :hole_misses_body})
+      "hole (step 3): hole misses body"
+  """
+  @spec message(t() | term()) :: String.t()
+  def message(%__MODULE__{} = error) do
+    place =
+      [
+        error.operation,
+        error.part && part(error.part),
+        error.step && "(step #{error.step})"
+      ]
+      |> Enum.reject(&(&1 in [nil, false]))
+      |> Enum.join(" ")
+
+    if place == "", do: detail(error), else: "#{place}: #{detail(error)}"
+  end
+
+  def message(reason) when is_atom(reason),
+    do: reason |> Atom.to_string() |> String.replace("_", " ")
+
+  def message(reason) when is_binary(reason), do: reason
+  def message(reason), do: inspect(reason)
+
+  # An invalid name is one of the things an error reports.
+  defp part(name) when is_atom(name) or is_binary(name), do: to_string(name)
+  defp part(name), do: inspect(name)
+
+  defp detail(%{option: {:missing, key}}), do: "missing option #{inspect(key)}"
+  defp detail(%{option: {:unknown, key}}), do: "unknown option #{inspect(key)}"
+  defp detail(%{option: {:duplicate, key}}), do: "option #{inspect(key)} is given twice"
+  defp detail(%{option: {:invalid, key}}), do: "invalid value for option #{inspect(key)}"
+
+  defp detail(%{option: {:conflict, key}}),
+    do: "option #{inspect(key)} cannot be combined with the others given"
+
+  defp detail(%{reason: reason}), do: message(reason)
 end
 
 defmodule Smith do
@@ -108,7 +170,7 @@ defmodule Smith do
   are not converted into modeling errors. See [errors and limits](errors-and-limits.html).
   """
   @moduledoc groups: ["Primitives", "Profiles", "Modeling", "Topology", "Evaluation and export"]
-  alias Smith.{Model, Result, Error}
+  alias Smith.{Error, Geometry, Model, Options, Result}
 
   @type alignment :: {:min | :center | :max, :min | :center | :max, :min | :center | :max}
   @type primitive_option :: {:at, OCEx.point3()} | {:align, alignment()}
@@ -870,13 +932,14 @@ defmodule Smith do
   Accepts `:all` (default), `{:parallel, axis}`, a metadata predicate,
   or a composed selector. Returns `{:ok, [OCEx.Shape.t()]}`, including an
   empty list when nothing matches. Handles belong to this result revision.
-  Unsupported selectors return `:invalid_options`. Predicates must return
-  booleans; their exceptions propagate.
+  An unsupported selector returns a `Smith.Error` with reason `:invalid_options`.
+  Predicates must return booleans; their exceptions propagate.
   """
   @doc group: "Topology"
-  @spec edges(Result.t(), Smith.Selector.input()) :: OCEx.result([OCEx.Shape.t()])
+  @spec edges(Result.t(), Smith.Selector.input()) ::
+          {:ok, [OCEx.Shape.t()]} | {:error, atom() | Error.t()}
   def edges(%Result{shape: shape}, selector \\ :all),
-    do: Smith.Selector.select(shape, :edges, selector)
+    do: shape |> Smith.Selector.select(:edges, selector) |> Options.label(:edges)
 
   @doc """
   Selects faces from an evaluated result using `Smith.Selector`.
@@ -887,9 +950,10 @@ defmodule Smith do
   a single face. Use a feature's `:count` option to enforce its expectation.
   """
   @doc group: "Topology"
-  @spec faces(Result.t(), Smith.Selector.input()) :: OCEx.result([OCEx.Shape.t()])
+  @spec faces(Result.t(), Smith.Selector.input()) ::
+          {:ok, [OCEx.Shape.t()]} | {:error, atom() | Error.t()}
   def faces(%Result{shape: shape}, selector \\ :all),
-    do: Smith.Selector.select(shape, :faces, selector)
+    do: shape |> Smith.Selector.select(:faces, selector) |> Options.label(:faces)
 
   @doc """
   Returns selected edges with their geometry metadata and native `:shape` handles.
@@ -900,9 +964,10 @@ defmodule Smith do
   selection and native query failures propagate as tagged errors.
   """
   @doc group: "Topology"
-  @spec inspect_edges(Result.t(), Smith.Selector.input()) :: {:ok, [map()]} | {:error, atom()}
+  @spec inspect_edges(Result.t(), Smith.Selector.input()) ::
+          {:ok, [map()]} | {:error, atom() | Error.t()}
   def inspect_edges(%Result{shape: shape}, selector \\ :all),
-    do: Smith.Selector.inspect(shape, :edges, selector)
+    do: shape |> Smith.Selector.inspect(:edges, selector) |> Options.label(:inspect_edges)
 
   @doc """
   Returns selected faces with their geometry metadata and native `:shape` handles.
@@ -911,9 +976,10 @@ defmodule Smith do
   Uses the ordering, revision, and tagged-result rules of `inspect_edges/2`.
   """
   @doc group: "Topology"
-  @spec inspect_faces(Result.t(), Smith.Selector.input()) :: {:ok, [map()]} | {:error, atom()}
+  @spec inspect_faces(Result.t(), Smith.Selector.input()) ::
+          {:ok, [map()]} | {:error, atom() | Error.t()}
   def inspect_faces(%Result{shape: shape}, selector \\ :all),
-    do: Smith.Selector.inspect(shape, :faces, selector)
+    do: shape |> Smith.Selector.inspect(:faces, selector) |> Options.label(:inspect_faces)
 
   @doc """
   Appends a world-coordinate translation in millimeters.
@@ -1165,7 +1231,7 @@ defmodule Smith do
 
   Uses `hole/2` placement and extent options. Requires `:sink_diameter`,
   larger than `:diameter`. Optional `:angle` is the included cone angle
-  in degrees, default 90, strictly between 0 and 180.
+  in degrees, default 90, above 1.0e-6 and below 180.
 
   The recess narrows from sink diameter at the entry plane to hole diameter
   at depth `(sink_diameter - diameter) / (2 * tan(angle / 2))`.
@@ -1463,9 +1529,17 @@ defmodule Smith do
 
     case result do
       {:ok, _, _} -> result
-      {:error, reason} -> {:error, %Error{step: index, operation: operation, reason: reason}}
+      {:error, reason} -> {:error, step_error(reason, operation, index)}
     end
   end
+
+  # A step's own option error becomes the step's error. A tool recipe's error
+  # already has a step, so it stays nested and both positions are visible.
+  defp step_error(%Error{operation: nil} = error, operation, index),
+    do: %{error | step: index, operation: operation}
+
+  defp step_error(reason, operation, index),
+    do: %Error{step: index, operation: operation, reason: reason}
 
   @doc """
   Writes one geometry file, choosing its format from the path extension.
@@ -1573,20 +1647,21 @@ defmodule Smith do
     do: Smith.Sketch.extrude(sketch, height, opts)
 
   defp apply_operation(:sketch_extrude_until, nil, [sketch, plane, opts]) do
-    with :ok <- options(opts, [:direction], []),
+    with :ok <- Options.check(opts, [:direction]),
          {:ok, target} <- modeling_frame(plane),
          do: Smith.Sketch.extrude_until(sketch, target, opts)
   end
 
   defp apply_operation(:extrude_until, body, [plane, opts]) do
-    with :ok <- options(opts, [:direction], [:direction]),
+    with :ok <- Options.check(opts, [:direction], [:direction]),
          {:ok, target} <- modeling_frame(plane),
          do: OCEx.extrude_until(body, opts[:direction], target.origin, target.n)
   end
 
   defp apply_operation(:loft, nil, [sketches, opts])
        when is_list(sketches) and length(sketches) >= 2 do
-    with {:ok, wires} <- loft_wires(sketches),
+    with :ok <- Options.check(opts, ruled: &is_boolean/1),
+         {:ok, wires} <- loft_wires(sketches),
          {:ok, shape} <- OCEx.loft(wires, opts),
          do: single_solid(shape)
   end
@@ -1594,7 +1669,12 @@ defmodule Smith do
   defp apply_operation(:path, nil, [path]), do: Smith.Path.evaluate(path)
 
   defp apply_operation(:sweep, nil, [sketch, path, opts]) do
-    with {:ok, face} <- Smith.Sketch.evaluate(sketch),
+    with :ok <-
+           Options.check(opts,
+             frame: &(&1 in [:corrected, :frenet]),
+             transition: &(&1 in [:transformed, :right, :round])
+           ),
+         {:ok, face} <- Smith.Sketch.evaluate(sketch),
          {:ok, wires} <- OCEx.wires(face),
          {:ok, wire} <- sweep_wire(wires),
          {:ok, spine} <- Smith.Path.evaluate(path),
@@ -1611,7 +1691,8 @@ defmodule Smith do
   defp apply_operation(:face, body, []), do: OCEx.face(body)
 
   defp apply_operation(:project, body, [target, opts]) do
-    with {:ok, target_shape} <- evaluate_shape(target),
+    with :ok <- projection(opts),
+         {:ok, target_shape} <- evaluate_shape(target),
          do: OCEx.project(body, target_shape, opts)
   end
 
@@ -1621,18 +1702,20 @@ defmodule Smith do
          do: OCEx.sew(faces)
   end
 
-  defp apply_operation(op, body, [distance, opts]) when op in [:offset, :thicken],
-    do: apply(OCEx, op, [body, distance, opts])
+  defp apply_operation(op, body, [distance, opts]) when op in [:offset, :thicken] do
+    with :ok <- Options.check(opts, join: &join?/1),
+         do: apply(OCEx, op, [body, distance, opts])
+  end
 
   defp apply_operation(:draft, body, opts) do
     with :ok <-
-           options(opts, [:faces, :neutral, :angle, :direction, :count], [
-             :faces,
-             :neutral,
-             :angle
-           ]),
+           Options.check(
+             opts,
+             [:faces, :neutral, :angle, :direction, count: &count?/1],
+             [:faces, :neutral, :angle]
+           ),
          {:ok, frame} <- modeling_frame(opts[:neutral]),
-         {:ok, selected} <- Smith.Selector.select(body, :faces, opts[:faces]),
+         {:ok, selected} <- selected(body, :faces, opts, :faces),
          :ok <- nonempty(selected),
          :ok <- selection_count(selected, opts[:count]),
          do:
@@ -1647,8 +1730,13 @@ defmodule Smith do
   end
 
   defp apply_operation(:shell, body, opts) do
-    with :ok <- options(opts, [:openings, :thickness, :join, :count], [:openings, :thickness]),
-         {:ok, selected} <- Smith.Selector.select(body, :faces, opts[:openings]),
+    with :ok <-
+           Options.check(
+             opts,
+             [:openings, :thickness, join: &join?/1, count: &count?/1],
+             [:openings, :thickness]
+           ),
+         {:ok, selected} <- selected(body, :faces, opts, :openings),
          :ok <- nonempty(selected),
          :ok <- selection_count(selected, opts[:count]),
          native_opts = Keyword.take(opts, [:join]),
@@ -1681,7 +1769,8 @@ defmodule Smith do
   end
 
   defp apply_operation(:split, body, [plane, opts]) do
-    with {:ok, frame} <- modeling_frame(plane),
+    with :ok <- Options.check(opts, keep: &(&1 in [:both, :positive, :negative])),
+         {:ok, frame} <- modeling_frame(plane),
          do: OCEx.split(body, frame.origin, frame.n, opts)
   end
 
@@ -1732,8 +1821,10 @@ defmodule Smith do
   defp apply_operation(op, body, opts) when op in [:fillet, :chamfer] do
     size = if op == :fillet, do: :radius, else: :distance
 
-    with :ok <- options(opts, [:edges, size, :count], [:edges, size]),
-         {:ok, selected} <- selected_edges(body, opts[:edges]),
+    rules = [:edges, {size, &Options.positive?/1}, {:count, &count?/1}]
+
+    with :ok <- Options.check(opts, rules, [:edges, size]),
+         {:ok, selected} <- selected(body, :edges, opts, :edges),
          :ok <- selection_count(selected, Keyword.get(opts, :count)),
          {:ok, shape} <- apply(OCEx, op, [body, selected, opts[size]]),
          do: OCEx.clean(shape)
@@ -1757,10 +1848,9 @@ defmodule Smith do
   end
 
   defp placed_primitive(op, args, opts, default_alignment) do
-    with :ok <- options(opts, [:at, :align], []),
+    with :ok <- Options.check(opts, at: &Geometry.point?/1, align: &alignment?/1),
          at = Keyword.get(opts, :at, {0, 0, 0}),
          alignment = Keyword.get(opts, :align, default_alignment),
-         true <- point3?(at) and alignment?(alignment),
          {:ok, shape} <- apply(OCEx, op, args),
          {:ok, {low, high}} <- OCEx.bounds(shape),
          offset =
@@ -1768,16 +1858,10 @@ defmodule Smith do
            |> Enum.map(&(-anchor(elem(low, &1), elem(high, &1), elem(alignment, &1))))
            |> List.to_tuple() do
       shift(shape, Smith.Plane.add(offset, at))
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   rescue
     ArithmeticError -> {:error, :invalid_argument}
   end
-
-  defp point3?({x, y, z}), do: is_number(x) and is_number(y) and is_number(z)
-  defp point3?(_), do: false
 
   defp alignment?({x, y, z}),
     do: x in [:min, :center, :max] and y in [:min, :center, :max] and z in [:min, :center, :max]
@@ -1823,21 +1907,23 @@ defmodule Smith do
 
   defp selection_count(_, nil), do: :ok
 
-  defp selection_count(edges, n) when is_integer(n) and n > 0 do
-    if length(edges) == n, do: :ok, else: {:error, :selection_count_mismatch}
-  end
+  defp selection_count(selected, n),
+    do: if(length(selected) == n, do: :ok, else: {:error, :selection_count_mismatch})
 
-  defp selection_count(_, _), do: {:error, :invalid_options}
+  defp selected(body, kind, opts, key),
+    do: Options.value(Smith.Selector.select(body, kind, opts[key]), key)
 
-  defp selected_edges(body, selector), do: Smith.Selector.select(body, :edges, selector)
+  defp count?(n), do: n == nil or (is_integer(n) and n > 0)
+  defp join?(join), do: join in [:arc, :intersection]
 
-  defp options(opts, allowed, required) do
-    if is_list(opts) and Keyword.keyword?(opts) and
-         length(Keyword.keys(opts)) == length(Enum.uniq(Keyword.keys(opts))) and
-         Enum.all?(Keyword.keys(opts), &(&1 in allowed)) and
-         Enum.all?(required, &Keyword.has_key?(opts, &1)),
-       do: :ok,
-       else: {:error, :invalid_options}
+  defp projection(opts) do
+    with :ok <- Options.check(opts, [:direction, :from]) do
+      case opts do
+        [_] -> :ok
+        [] -> Options.missing(:direction)
+        [_, {key, _}] -> Options.conflict(key)
+      end
+    end
   end
 
   defp nonempty([]), do: {:error, :empty_selection}

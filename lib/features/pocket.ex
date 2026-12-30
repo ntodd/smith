@@ -1,6 +1,6 @@
 defmodule Smith.Features.Pocket do
   @moduledoc false
-  alias Smith.{Geometry, Plane}
+  alias Smith.{Geometry, Options, Plane}
   alias Smith.Features.Envelope
 
   @options ~w(opening direction removal_direction clearance draft minimum_floor minimum_wall protected)a
@@ -54,15 +54,18 @@ defmodule Smith.Features.Pocket do
   end
 
   defp validate(opts) do
-    if Geometry.options(opts, @options) and
-         not (Keyword.has_key?(opts, :direction) and Keyword.has_key?(opts, :removal_direction)) and
-         Enum.all?([:minimum_floor, :minimum_wall], fn key ->
-           value = Keyword.get(opts, key, 0)
-           is_number(value) and value >= 0
-         end) and is_map(Keyword.get(opts, :protected, %{})) and not is_struct(opts[:protected]) do
-      :ok
-    else
-      {:error, :invalid_options}
+    rules =
+      [
+        draft: &Envelope.draft?/1,
+        minimum_floor: &Options.nonnegative?/1,
+        minimum_wall: &Options.nonnegative?/1,
+        protected: &(is_map(&1) and not is_struct(&1))
+      ] ++ (@options -- [:draft, :minimum_floor, :minimum_wall, :protected])
+
+    with :ok <- Options.check(opts, rules) do
+      if Keyword.has_key?(opts, :direction) and Keyword.has_key?(opts, :removal_direction),
+        do: Options.conflict(:removal_direction),
+        else: :ok
     end
   end
 

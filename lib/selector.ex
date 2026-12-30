@@ -26,6 +26,7 @@ defmodule Smith.Selector do
   """
   import Kernel, except: [length: 1]
 
+  alias Smith.Options
   defstruct steps: []
   @opaque t :: %__MODULE__{steps: list()}
   @type axis :: :x | :y | :z
@@ -216,14 +217,11 @@ defmodule Smith.Selector do
 
   defp query(body, kind, input, detailed?) do
     with {:ok, steps} <- steps(input),
-         true <- Enum.all?(steps, &valid?(&1, kind)),
+         :ok <- validate(steps, kind),
          {:ok, shapes} <- apply(OCEx, kind, [body]),
          metadata_steps = if(detailed?, do: [{:where, nil} | steps], else: steps),
          {:ok, candidates} <- describe(shapes, kind, metadata_steps) do
       run(candidates, steps)
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   end
 
@@ -240,7 +238,33 @@ defmodule Smith.Selector do
   defp steps({:parallel, axis}), do: {:ok, [{:parallel, axis}]}
   defp steps(predicate) when is_function(predicate, 1), do: {:ok, [{:where, predicate}]}
   defp steps(:all), do: {:ok, []}
-  defp steps(_), do: {:error, :invalid_options}
+  defp steps(_), do: Options.malformed()
+
+  defp validate(steps, kind),
+    do: Enum.find_value(steps, :ok, &with(:ok <- step(&1, kind), do: nil))
+
+  # Nested queries follow the same rules, and name the same options.
+  defp step({:any, queries}, kind) do
+    if Options.list?(queries),
+      do: Enum.find_value(queries, :ok, &with(:ok <- nested(&1, kind), do: nil)),
+      else: Options.malformed()
+  end
+
+  defp step({:exclude, query}, kind), do: nested(query, kind)
+
+  defp step({:measure, property, value, opts}, kind) do
+    with :ok <- Options.check(opts, tolerance: &Options.nonnegative?/1),
+         do: known(property?(property, kind) and measurement?(value))
+  end
+
+  defp step(step, kind), do: known(valid?(step, kind))
+
+  defp nested(query, kind),
+    do: with({:ok, steps} <- steps(query), do: validate(steps, kind))
+
+  defp known(true), do: :ok
+  defp known(false), do: Options.malformed()
+
   defp valid?({:type, type}, _), do: type in [:line, :circle, :plane, :cylinder, :sphere, :other]
   defp valid?({:parallel, axis}, _), do: axis in [:x, :y, :z]
   defp valid?({:facing, {axis, :negative}}, :faces), do: axis in [:x, :y, :z]
@@ -248,22 +272,11 @@ defmodule Smith.Selector do
   defp valid?({:extreme, axis, order}, _), do: axis in [:x, :y, :z] and order in [:min, :max]
   defp valid?({:where, predicate}, _), do: is_function(predicate, 1)
 
-  defp valid?({:measure, property, value, opts}, kind),
-    do:
-      property?(property, kind) and measurement?(value) and
-        Smith.Plane.keywords?(opts, [:tolerance]) and
-        is_number(Keyword.get(opts, :tolerance, 1.0e-7)) and
-        Keyword.get(opts, :tolerance, 1.0e-7) >= 0
-
   defp valid?({:sort, property, order}, kind),
     do: property?(property, kind) and order in [:asc, :desc]
 
   defp valid?({:take, count}, _), do: is_integer(count) and count >= 0
 
-  defp valid?({:any, queries}, kind) when is_list(queries),
-    do: Enum.all?(queries, &query_valid?(&1, kind))
-
-  defp valid?({:exclude, query}, kind), do: query_valid?(query, kind)
   defp valid?(_, _), do: false
 
   defp property?(:length, :edges), do: true
@@ -271,16 +284,9 @@ defmodule Smith.Selector do
   defp property?(property, _), do: property in [:radius, :x, :y, :z]
 
   defp measurement?({low, high}),
-    do: is_number(low) and is_number(high) and low >= 0 and high >= low
+    do: Options.number?(low) and Options.number?(high) and low >= 0 and high >= low
 
-  defp measurement?(value), do: is_number(value) and value >= 0
-
-  defp query_valid?(input, kind) do
-    case steps(input) do
-      {:ok, steps} -> Enum.all?(steps, &valid?(&1, kind))
-      _ -> false
-    end
-  end
+  defp measurement?(value), do: Options.nonnegative?(value)
 
   defp flatten_steps(steps) do
     Enum.flat_map(steps, fn

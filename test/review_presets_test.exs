@@ -206,7 +206,7 @@ defmodule Smith.ReviewPresetsTest do
           [views: []],
           [annotations: [[:text] | :bad]]
         ] do
-      assert {:error, :invalid_options} = build(ctx, opts)
+      assert {:error, %Smith.Error{reason: :invalid_options}} = build(ctx, opts)
     end
   end
 

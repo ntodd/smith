@@ -28,7 +28,7 @@ defmodule Smith.KinoTest do
       Smith.Kino.render(nil)
     end
 
-    assert_raise RuntimeError, "cannot render Smith preview: :invalid_options", fn ->
+    assert_raise RuntimeError, "cannot render Smith preview: unknown option :typo", fn ->
       Smith.Kino.render(Smith.box(1, 2, 3), typo: true)
     end
   end
@@ -49,11 +49,14 @@ defmodule Smith.KinoTest do
     recipe = Smith.box(2, 3, 4) |> Smith.hole(on: :top, diameter: -1, through: :all)
     {:error, reason} = failure = Smith.evaluate(recipe)
     assert %Smith.Error{operation: :hole, step: 2, reason: :invalid_options} = reason
+    assert Smith.Error.message(reason) == "hole (step 2): invalid value for option :diameter"
 
     for input <- [recipe, failure] do
-      assert_raise RuntimeError, "cannot render Smith preview: #{inspect(reason)}", fn ->
-        Smith.Kino.render(input)
-      end
+      assert_raise RuntimeError,
+                   "cannot render Smith preview: #{Smith.Error.message(reason)}",
+                   fn ->
+                     Smith.Kino.render(input)
+                   end
     end
 
     assert_raise RuntimeError, "cannot render Smith preview: :unknown_part", fn ->

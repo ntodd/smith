@@ -87,7 +87,7 @@ defmodule Smith.JointTravelTest do
     assert {:ok, result} = Smith.evaluate(carriage())
     slide = [joint: "runner/pin", against: ["rack/limit_switch"]]
 
-    assert {:error, :numerical_failure} =
+    assert {:error, %Smith.Error{operation: :travel, option: {:invalid, :offset}}} =
              travel(result, [offset: {0.0, Integer.pow(10, 350)}] ++ slide)
 
     assert {:ok, t} = travel(result, [offset: {0, 4}] ++ slide)
@@ -108,12 +108,14 @@ defmodule Smith.JointTravelTest do
           {[:missing], :unknown_part},
           {[:rack, :limit_switch], :unknown_part},
           {["rack/limit-switch", [:rack, :limit_switch]], :duplicate_part},
-          {["rack/post", :rack], :overlapping_obstacles},
-          {[:rack | :invalid], :invalid_options},
-          {[[:rack | :invalid]], :invalid_options},
-          {[], :invalid_options}
+          {["rack/post", :rack], :overlapping_obstacles}
         ] do
       assert {:error, ^reason} =
+               travel(result, joint: "runner/pin", offset: {0, 1}, against: against)
+    end
+
+    for against <- [[:rack | :invalid], [[:rack | :invalid]], []] do
+      assert {:error, %Smith.Error{operation: :travel, option: {:invalid, :against}}} =
                travel(result, joint: "runner/pin", offset: {0, 1}, against: against)
     end
   end
@@ -184,7 +186,8 @@ defmodule Smith.JointTravelTest do
     end
 
     for invalid <- [[], [angle: {0, 0}], [offset: {3, :end}], [angle: {0, 90}, offset: {4, 5}]] do
-      assert {:error, :invalid_options} = Inspection.travel(result, invalid ++ opts)
+      assert {:error, %Smith.Error{reason: :invalid_options}} =
+               Inspection.travel(result, invalid ++ opts)
     end
   end
 

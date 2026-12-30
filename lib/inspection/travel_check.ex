@@ -1,15 +1,16 @@
 defmodule Smith.Inspection.TravelCheck do
   @moduledoc false
-  alias Smith.{Geometry, Inspection}
+  alias Smith.{Geometry, Options}
+  alias Smith.Inspection.Travel
 
   def check(kind, moving, against, opts, sources) do
     names = if kind == :first_contact, do: [against], else: against
 
-    with true <- Keyword.keyword?(opts) and not Keyword.has_key?(opts, :against),
+    with :ok <- given(opts),
          {:ok, source} <- Geometry.fetch(sources, moving),
          {:ok, targets} <- targets(names, sources, Keyword.has_key?(opts, :joint)),
          {:ok, settings} <- settings(kind, opts),
-         {:ok, travel} <- Inspection.travel(source, [against: targets] ++ settings),
+         {:ok, travel} <- Travel.inspect_source(source, [against: targets] ++ settings),
          {:ok, diagnostic} <- diagnostic(kind, travel) do
       models =
         if Map.has_key?(travel, :joint),
@@ -22,12 +23,18 @@ defmodule Smith.Inspection.TravelCheck do
         |> Map.merge(%{kind: kind, models: models, travel_unit: travel.unit})
 
       {:ok, outcome(kind, check, opts), diagnostic}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   rescue
     ArithmeticError -> {:error, :numerical_failure}
+  end
+
+  # The check tuple names the obstacles, so they are not an option here.
+  defp given(opts) do
+    cond do
+      not Keyword.keyword?(opts) -> Options.malformed()
+      Keyword.has_key?(opts, :against) -> Options.unknown(:against)
+      true -> :ok
+    end
   end
 
   defp targets(names, _, true) when length(names) > 0, do: {:ok, names}
@@ -43,30 +50,32 @@ defmodule Smith.Inspection.TravelCheck do
     end
   end
 
-  defp targets(_, _, _), do: {:error, :invalid_options}
+  defp targets(_, _, _), do: Options.malformed()
 
   defp settings(:travel, opts), do: {:ok, opts}
 
   defp settings(:first_contact, opts) do
-    tolerance = opts[:tolerance]
-    expected = opts[:expected]
+    rules = [expected: &Options.nonnegative?/1, tolerance: &Options.nonnegative?/1]
 
-    if is_number(expected) and expected >= 0 and expected <= 1.7976931348623157e308 and
-         is_number(tolerance) and tolerance >= 0 and tolerance <= 1.7976931348623157e308 and
-         not Keyword.has_key?(opts, :minimum) and
-         length(opts) == length(Enum.uniq_by(opts, &elem(&1, 0))) do
+    # Travel checks the others. Contact has no required gap, so no `:minimum`.
+    with :ok <-
+           opts
+           |> Keyword.take([:expected, :tolerance, :minimum])
+           |> Options.check(rules, [:expected, :tolerance]) do
+      tolerance = opts[:tolerance]
+      settings = opts |> Keyword.delete(:expected) |> Keyword.put(:tolerance, 0)
+
+      # An exact position leaves no interval to resolve, so ask for one.
       {:ok,
-       opts
-       |> Keyword.delete(:expected)
-       |> Keyword.put(:tolerance, 0)
-       |> Keyword.put_new_lazy(:resolution, fn -> tolerance / 2 end)}
-    else
-      {:error, :invalid_options}
+       if(tolerance > 0,
+         do: Keyword.put_new(settings, :resolution, tolerance / 2),
+         else: settings
+       )}
     end
   end
 
   defp diagnostic(:travel, %{first_interference: event} = travel) when event != nil,
-    do: Inspection.interference(travel, at: :first_interference)
+    do: Smith.Inspection.interference(travel, at: :first_interference)
 
   defp diagnostic(_, _), do: {:ok, nil}
 

@@ -428,7 +428,9 @@ defmodule Smith.SequenceTest do
             [max_evaluations: 0]
           ] do
         opts = Keyword.merge(@opts, change)
-        assert {:error, :invalid_options} = Inspection.sequence(opposing(), motion, opts)
+
+        assert {:error, %Smith.Error{reason: :invalid_options}} =
+                 Inspection.sequence(opposing(), motion, opts)
       end
 
       assert {:error, :invalid_assembly} = Inspection.sequence(cube(0), motion, @opts)
@@ -452,7 +454,8 @@ defmodule Smith.SequenceTest do
       assert {:error, :no_event} = Inspection.sequence_pose(report, at: :first_interference)
 
       for opts <- [[phase: 2, at: 0], [phase: 1, at: 1.1], [phase: 1], [at: 0.5], [at: :start]] do
-        assert {:error, :invalid_options} = Inspection.sequence_pose(report, opts)
+        assert {:error, %Smith.Error{reason: :invalid_options}} =
+                 Inspection.sequence_pose(report, opts)
       end
     end
 

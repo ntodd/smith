@@ -1,6 +1,6 @@
 defmodule Smith.Inspection.Rules do
   @moduledoc false
-  alias Smith.{Geometry, PrintProfile}
+  alias Smith.{Geometry, Options, PrintProfile}
   alias Smith.Inspection.{Scope, Sampling}
 
   def options(opts, sources) do
@@ -12,14 +12,14 @@ defmodule Smith.Inspection.Rules do
       {:ok, %{profile: profile, features: registries(bindings, Keyword.get(opts, :checks, []))}}
     else
       {:error, _} = error -> error
-      _ -> {:error, :invalid_options}
+      _ -> Options.invalid(:features)
     end
   end
 
   defp profile(:error), do: {:ok, nil}
 
   defp profile({:ok, p}) do
-    with :ok <- PrintProfile.validate(p), do: {:ok, p}
+    with :ok <- PrintProfile.check(p), do: {:ok, p}
   end
 
   defp bind({name, definitions}, sources)
@@ -29,7 +29,7 @@ defmodule Smith.Inspection.Rules do
          do: {:ok, {name, result, definitions}}
   end
 
-  defp bind(_, _), do: {:error, :invalid_options}
+  defp bind(_, _), do: Options.invalid(:features)
 
   # Resolve only snapshots with scoped checks. Keep failures in the registry
   # too, so they remain check errors and a later rule cannot rebind a selector.
@@ -64,7 +64,7 @@ defmodule Smith.Inspection.Rules do
 
       with {:ok, extra} <- measured, do: {:ok, extra, opts}
     else
-      {:error, :invalid_options}
+      Options.malformed()
     end
   end
 

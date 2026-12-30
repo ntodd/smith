@@ -1,15 +1,18 @@
 defmodule Smith.Drawing.Dimension do
   @moduledoc false
-  alias Smith.{Geometry, Measure, Plane}
+  alias Smith.{Geometry, Measure, Options, Plane}
 
   def build(drawing, %Measure{} = m, opts) do
-    with true <- Geometry.options(opts, [:orientation, :offset, :precision]),
+    rules = [
+      orientation: &(&1 in [:aligned, :horizontal, :vertical]),
+      offset: &Options.number?/1,
+      precision: &(&1 in 0..6)
+    ]
+
+    with :ok <- Options.check(opts, rules),
          orientation = Keyword.get(opts, :orientation, :aligned),
          offset = Keyword.get(opts, :offset, 5),
          precision = Keyword.get(opts, :precision, 2),
-         true <-
-           orientation in [:aligned, :horizontal, :vertical] and is_number(offset) and
-             is_integer(precision) and precision in 0..6,
          true <- m.source_revision == drawing.source_revision,
          {:ok, frame} <- Plane.frame(drawing.plane),
          points =
@@ -30,14 +33,8 @@ defmodule Smith.Drawing.Dimension do
       label = prefix <> :erlang.float_to_binary(m.value * 1.0, decimals: precision) <> unit
       {:ok, Map.merge(geometry, %{measurement: m, label: label})}
     else
-      false ->
-        if(match?(%Measure{}, m) and m.source_revision != drawing.source_revision,
-          do: {:error, :revision_mismatch},
-          else: {:error, :invalid_options}
-        )
-
-      error ->
-        error
+      false -> {:error, :revision_mismatch}
+      error -> error
     end
   end
 
@@ -105,7 +102,7 @@ defmodule Smith.Drawing.Dimension do
     end
   end
 
-  defp geometry(%{kind: :angle}, _, _, _), do: {:error, :invalid_options}
+  defp geometry(%{kind: :angle}, _, _, _), do: Options.invalid(:offset)
 
   defp geometry(m, [a, b], orientation, offset) do
     {ax, ay} = a

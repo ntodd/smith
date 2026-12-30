@@ -1,13 +1,13 @@
 defmodule Smith.Inspection.Motion do
   @moduledoc false
-  alias Smith.{Geometry, Plane}
+  alias Smith.{Geometry, Options, Plane}
   import Smith.Inspection.RayTree, only: [cross: 2]
 
   def new(shape, opts) do
     cond do
       Geometry.options(opts, [:direction, :distance]) and is_number(opts[:distance]) and
           opts[:distance] > 0 ->
-        with {:ok, direction} <- Geometry.unit(opts[:direction]) do
+        with {:ok, direction} <- Options.value(Geometry.unit(opts[:direction]), :direction) do
           {:ok,
            %{
              unit: :mm,
@@ -20,7 +20,7 @@ defmodule Smith.Inspection.Motion do
 
       Geometry.options(opts, [:axis, :origin, :angle]) and Geometry.point?(opts[:origin]) and
         is_number(opts[:angle]) and opts[:angle] != 0 ->
-        with {:ok, axis} <- Geometry.unit(opts[:axis]),
+        with {:ok, axis} <- Options.value(Geometry.unit(opts[:axis]), :axis),
              {:ok, bounds} <- OCEx.Internal.envelope(shape) do
           {:ok,
            %{
@@ -34,7 +34,30 @@ defmodule Smith.Inspection.Motion do
         end
 
       true ->
-        {:error, :invalid_options}
+        Options.malformed()
+    end
+  end
+
+  # The options that describe a path. Travel along two paths at once has no order,
+  # so a rotation cannot join a translation; `Smith.Motion` coordinates several.
+  def rules do
+    [
+      :direction,
+      :axis,
+      distance: &Options.positive?/1,
+      origin: &Geometry.point?/1,
+      angle: &(Options.number?(&1) and &1 != 0)
+    ]
+  end
+
+  def required(opts) do
+    linear = Enum.any?([:direction, :distance], &Keyword.has_key?(opts, &1))
+    turn = Enum.find([:axis, :origin, :angle], &Keyword.has_key?(opts, &1))
+
+    cond do
+      linear and turn != nil -> Options.conflict(turn)
+      turn != nil -> {:ok, [:axis, :origin, :angle]}
+      true -> {:ok, [:direction, :distance]}
     end
   end
 
@@ -50,7 +73,7 @@ defmodule Smith.Inspection.Motion do
   def place(shape, %{origin: origin, axis: axis, angle: angle}, at) when is_number(at) and at > 0,
     do: OCEx.rotate(shape, origin, axis, if(angle < 0, do: -at, else: at))
 
-  def place(_, _, _), do: {:error, :invalid_options}
+  def place(_, _, _), do: Options.invalid(:at)
 
   defp angular_speed({{lx, ly, lz}, {hx, hy, hz}}, origin, axis) do
     # Distance to a line is convex, so a bounding-box corner attains the maximum.

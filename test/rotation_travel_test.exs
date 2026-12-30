@@ -101,7 +101,8 @@ defmodule Smith.RotationTravelTest do
           rotation ++ [distance: 2],
           rotation ++ [direction: {1, 0, 0}, distance: 2]
         ] do
-      assert {:error, :invalid_options} = Inspection.travel(body, opts ++ invalid)
+      assert {:error, %Smith.Error{reason: :invalid_options}} =
+               Inspection.travel(body, opts ++ invalid)
     end
   end
 end

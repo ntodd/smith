@@ -14,7 +14,7 @@ defmodule Smith.Inspection do
 
   See [inspection and validation](inspection.html) for a complete script.
   """
-  alias Smith.{Assembly, Geometry, Measure, Result}
+  alias Smith.{Assembly, Geometry, Measure, Options, Result}
   alias Smith.Inspection.Rules
   import Smith.Geometry, only: [fetch: 2]
 
@@ -123,11 +123,12 @@ defmodule Smith.Inspection do
   No defaults silently relax geometric requirements.
   """
   @spec run(%{name() => Measure.source()}, keyword()) :: {:ok, t()} | {:error, term()}
-  def run(sources, opts \\ []) do
-    with true <-
-           is_map(sources) and map_size(sources) > 0 and
-             Geometry.options(opts, [:checks, :features, :profile]) and
-             is_list(Keyword.get(opts, :checks, [])),
+  def run(sources, opts \\ []), do: sources |> evaluate(opts) |> Options.label(:run)
+
+  @doc false
+  def evaluate(sources, opts) do
+    with :ok <- if(is_map(sources) and map_size(sources) > 0, do: :ok, else: Options.malformed()),
+         :ok <- Options.check(opts, [:features, :profile, checks: &Options.list?/1]),
          {:ok, pairs} <- Geometry.names(sources),
          {:ok, evaluated} <-
            Geometry.collect(pairs, fn {name, source} ->
@@ -151,12 +152,12 @@ defmodule Smith.Inspection do
                if(geometry, do: Map.put(diagnostics, index, geometry), else: diagnostics)}
 
             {:error, reason} ->
-              failure = %{
-                index: index,
-                status: :error,
-                reason: reason,
-                elapsed_ms: microseconds / 1000
-              }
+              failure =
+                Map.merge(reason(reason), %{
+                  index: index,
+                  status: :error,
+                  elapsed_ms: microseconds / 1000
+                })
 
               {Map.merge(failure, error_context(spec, snapshots)), diagnostics}
           end
@@ -185,11 +186,15 @@ defmodule Smith.Inspection do
          sources: snapshots,
          diagnostics: diagnostics
        }}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   end
+
+  # The check itself is the context here, so keep its reason a plain atom.
+  defp reason(%Smith.Error{step: nil, reason: :invalid_options, option: option}),
+    do: %{reason: :invalid_options, option: option}
+
+  defp reason(:invalid_options), do: %{reason: :invalid_options, option: nil}
+  defp reason(reason), do: %{reason: reason}
 
   @doc """
   Checks the minimum observed material span in a model-space `within: {low, high}`
@@ -202,7 +207,8 @@ defmodule Smith.Inspection do
   Use `Smith.Measure.thickness_at/2` for one specific location.
   """
   @spec thickness(Measure.source(), keyword()) :: {:ok, map()} | {:error, term()}
-  def thickness(source, opts), do: Smith.Inspection.Thickness.inspect_source(source, opts)
+  def thickness(source, opts),
+    do: source |> Smith.Inspection.Thickness.inspect_source(opts) |> Options.label(:thickness)
 
   @doc """
   Checks one model or `Smith.Print` against its print profile (default PLA).
@@ -222,7 +228,8 @@ defmodule Smith.Inspection do
   """
   @spec printability(Measure.source() | Smith.Print.t(), keyword()) ::
           {:ok, t()} | {:error, term()}
-  def printability(source, opts \\ []), do: Smith.Inspection.Printability.run(source, opts)
+  def printability(source, opts \\ []),
+    do: source |> Smith.Inspection.Printability.run(opts) |> Options.label(:printability)
 
   @doc """
   Compares build directions using `printability/2`. `:candidates` defaults to
@@ -238,7 +245,7 @@ defmodule Smith.Inspection do
   @spec orientations(Measure.source() | Smith.Print.t(), keyword()) ::
           {:ok, map()} | {:error, term()}
   def orientations(source, opts \\ []),
-    do: Smith.Inspection.Printability.orientations(source, opts)
+    do: source |> Smith.Inspection.Printability.orientations(opts) |> Options.label(:orientations)
 
   @doc """
   Inspects unsupported spans against `:profile` (default `Smith.PrintProfile.preset(:pla)`).
@@ -257,10 +264,11 @@ defmodule Smith.Inspection do
   defaults to extrusion width in mm, `:max_samples` to 100000 (up to
   1000000). `coverage: :complete` means the requested mesh analysis ran,
   not that a slicer will choose these paths. Incomplete coverage is an error
-  in the report. Malformed options return `{:error, :invalid_options}`.
+  in the report. Malformed options return a `Smith.Error`.
   """
   @spec bridges(Measure.source(), keyword()) :: {:ok, map()} | {:error, term()}
-  def bridges(source, opts \\ []), do: Smith.Inspection.Bridges.inspect_source(source, opts)
+  def bridges(source, opts \\ []),
+    do: source |> Smith.Inspection.Bridges.inspect_source(opts) |> Options.label(:bridges)
 
   @doc """
   Inspects rigid motion against a nonempty `against:` map of named solids.
@@ -309,7 +317,8 @@ defmodule Smith.Inspection do
   Invalid options, invalid geometry and native failures return tagged errors.
   """
   @spec travel(Measure.source(), keyword()) :: {:ok, map()} | {:error, term()}
-  def travel(source, opts), do: Smith.Inspection.Travel.inspect_source(source, opts)
+  def travel(source, opts),
+    do: source |> Smith.Inspection.Travel.inspect_source(opts) |> Options.label(:travel)
 
   @doc """
   Measures the material gap between two bodies without stating a requirement.
@@ -354,7 +363,10 @@ defmodule Smith.Inspection do
   @spec pocket(Measure.source(), Smith.Model.t() | Result.t() | map(), keyword()) ::
           {:ok, map()} | {:error, term()}
   def pocket(stock, reference, opts \\ []),
-    do: Smith.Inspection.Pocket.inspect_source(stock, reference, opts)
+    do:
+      stock
+      |> Smith.Inspection.Pocket.inspect_source(reference, opts)
+      |> Options.label(:pocket)
 
   @doc """
   Replays a travel observation as evaluated `moving`, `obstacle` and
@@ -364,7 +376,8 @@ defmodule Smith.Inspection do
   with multiple obstacles. Missing events return `:no_event` or `:no_interference`.
   """
   @spec travel_pose(map(), keyword()) :: {:ok, map()} | {:error, term()}
-  def travel_pose(travel, opts), do: Smith.Inspection.Travel.pose(travel, opts)
+  def travel_pose(travel, opts),
+    do: travel |> Smith.Inspection.Travel.pose(opts) |> Options.label(:travel_pose)
 
   @doc """
   Inspects a declared `Smith.Motion` of several joints for collisions.
@@ -440,7 +453,8 @@ defmodule Smith.Inspection do
   `{:error, :numerical_failure}`.
   """
   @spec sequence(Measure.source(), Smith.Motion.t(), keyword()) :: {:ok, map()} | {:error, term()}
-  def sequence(assembly, motion, opts), do: Smith.Inspection.Sequence.run(assembly, motion, opts)
+  def sequence(assembly, motion, opts),
+    do: assembly |> Smith.Inspection.Sequence.run(motion, opts) |> Options.label(:sequence)
 
   @doc """
   Returns every part of a `sequence/3` report at one moment of the motion.
@@ -453,7 +467,8 @@ defmodule Smith.Inspection do
   the ones it inspected returns `{:error, :revision_mismatch}`.
   """
   @spec sequence_pose(map(), keyword()) :: {:ok, map()} | {:error, term()}
-  def sequence_pose(report, opts), do: Smith.Inspection.Sequence.pose(report, opts)
+  def sequence_pose(report, opts),
+    do: report |> Smith.Inspection.Sequence.pose(opts) |> Options.label(:sequence_pose)
 
   @doc """
   Returns the common material at a `travel_pose/2` position for rendering.
@@ -461,7 +476,9 @@ defmodule Smith.Inspection do
   """
   @spec interference(map(), keyword()) :: {:ok, Result.t()} | {:error, term()}
   def interference(travel, opts) do
-    with {:ok, pose} <- travel_pose(travel, opts), do: {:ok, pose.intersection}
+    with {:ok, pose} <-
+           travel |> Smith.Inspection.Travel.pose(opts) |> Options.label(:interference),
+         do: {:ok, pose.intersection}
   end
 
   @doc """
@@ -475,14 +492,17 @@ defmodule Smith.Inspection do
   """
   @spec topology(Measure.source(), :faces | :edges, keyword()) :: {:ok, map()} | {:error, term()}
   def topology(source, kind, opts \\ []) do
-    with true <- Geometry.options(opts, [:selector, :offset, :limit]),
-         true <- kind in [:faces, :edges],
+    rules = [:selector, offset: &(is_integer(&1) and &1 >= 0), limit: &(&1 in 1..100)]
+
+    with :ok <- if(kind in [:faces, :edges], do: :ok, else: Options.malformed()),
+         :ok <- Options.check(opts, rules),
          offset = Keyword.get(opts, :offset, 0),
          limit = Keyword.get(opts, :limit, 20),
-         true <- is_integer(offset) and offset >= 0 and is_integer(limit) and limit in 1..100,
          {:ok, result} <- Geometry.result(source),
          {:ok, shapes} <-
-           Smith.Selector.select(result.shape, kind, Keyword.get(opts, :selector, :all)),
+           result.shape
+           |> Smith.Selector.select(kind, Keyword.get(opts, :selector, :all))
+           |> Options.value(:selector),
          {:ok, items} <-
            shapes
            |> Enum.slice(offset, limit)
@@ -499,10 +519,8 @@ defmodule Smith.Inspection do
          items: items,
          next_offset: if(offset + length(items) < length(shapes), do: offset + length(items))
        }}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
+    |> Options.label(:topology)
   end
 
   @doc """
@@ -621,10 +639,12 @@ defmodule Smith.Inspection do
   def write(report, root, opts \\ [])
 
   def write(%__MODULE__{} = report, root, opts) when is_binary(root) do
-    with true <- Geometry.options(opts, [:views, :width, :height, :sections]),
+    views? = &(Options.list?(&1) and Enum.all?(&1, fn view -> Smith.Render.view_plane(view) end))
+    rules = [:width, :height, views: views?, sections: &Options.list?/1]
+
+    with :ok <- Options.check(opts, rules),
          views = Keyword.get(opts, :views, [:isometric]),
          sections = Keyword.get(opts, :sections, []),
-         true <- is_list(views) and is_list(sections),
          directory =
            Path.join(
              root,
@@ -638,10 +658,8 @@ defmodule Smith.Inspection do
          path = Path.join(directory, "report.json"),
          :ok <- File.write(path, JSON.encode!(data)) do
       {:ok, %{directory: directory, report: path, artifacts: artifacts}}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
+    |> Options.label(:inspection_write)
   end
 
   def write(_, _, _), do: {:error, :invalid_argument}
@@ -670,7 +688,7 @@ defmodule Smith.Inspection do
              ),
            file = "view-#{index}.png",
            {:ok, _} <-
-             Smith.Render.write(
+             Smith.Render.save(
                result,
                Path.join(directory, file),
                opts ++
@@ -781,14 +799,12 @@ defmodule Smith.Inspection do
     end
   end
 
-  defp tolerance(opts, extra \\ []) do
-    if Geometry.options(opts, [:tolerance | extra]) and is_number(opts[:tolerance]) and
-         opts[:tolerance] >= 0 do
-      {:ok, opts[:tolerance]}
-    else
-      {:error, :invalid_options}
-    end
+  defp tolerance(opts, extra \\ [], required \\ []) do
+    with :ok <- Options.check(opts, [{:tolerance, &amount?/1} | extra], [:tolerance | required]),
+         do: {:ok, opts[:tolerance]}
   end
+
+  defp amount?(n), do: Options.nonnegative?(n)
 
   defp outcome(kind, names, measured, expected, tolerance, passed, extra),
     do:
@@ -806,9 +822,7 @@ defmodule Smith.Inspection do
 
   defp check({:topology, name, kind, opts}, sources)
        when kind in [:solids, :faces, :edges, :vertices] do
-    with true <-
-           Geometry.options(opts, [:expected]) and is_integer(opts[:expected]) and
-             opts[:expected] >= 0,
+    with :ok <- Options.check(opts, [expected: &(is_integer(&1) and &1 >= 0)], [:expected]),
          {:ok, result} <- fetch(sources, name),
          {:ok, items} <- apply(OCEx, kind, [result.shape]) do
       {:ok,
@@ -821,9 +835,6 @@ defmodule Smith.Inspection do
          length(items) == opts[:expected],
          %{unit: :count, topology: kind}
        ), nil}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   end
 
@@ -850,10 +861,11 @@ defmodule Smith.Inspection do
   end
 
   defp check({:clearance, a, b, opts}, sources) do
-    with {:ok, tol} <- tolerance(opts, [:minimum, :volume_tolerance]),
+    rules = [minimum: &amount?/1, volume_tolerance: &amount?/1]
+
+    with {:ok, tol} <- tolerance(opts, rules, [:minimum]),
          minimum = opts[:minimum],
          vt = Keyword.get(opts, :volume_tolerance, 1.0e-7),
-         true <- is_number(minimum) and minimum >= 0 and is_number(vt) and vt >= 0,
          {:ok, a_result} <- fetch(sources, a),
          {:ok, b_result} <- fetch(sources, b),
          {:ok, distance, volume, _} <- Smith.Inspection.Clearance.between(a_result, b_result) do
@@ -871,9 +883,6 @@ defmodule Smith.Inspection do
          distance.distance + tol >= minimum and volume <= vt,
          extra
        ), nil}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   end
 
@@ -900,8 +909,7 @@ defmodule Smith.Inspection do
   end
 
   defp check({:measurement, name, %Measure{} = m, opts}, sources) do
-    with {:ok, tol} <- tolerance(opts, [:expected]),
-         :ok <- if(is_number(opts[:expected]), do: :ok, else: {:error, :invalid_options}),
+    with {:ok, tol} <- tolerance(opts, [expected: &Options.number?/1], [:expected]),
          {:ok, result} <- fetch(sources, name),
          true <- result.revision == m.source_revision do
       {:ok,
@@ -922,7 +930,7 @@ defmodule Smith.Inspection do
 
   defp check({:thickness, name, opts}, sources) do
     with {:ok, result} <- fetch(sources, name),
-         {:ok, check} <- thickness(result, opts) do
+         {:ok, check} <- Smith.Inspection.Thickness.inspect_source(result, opts) do
       {:ok, Map.put(check, :models, [to_string(name)]), nil}
     end
   end

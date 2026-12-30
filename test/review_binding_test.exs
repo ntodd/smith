@@ -52,7 +52,7 @@ defmodule Smith.ReviewBindingTest do
   end
 
   test "malformed view tails are rejected before opening the file", %{tmp_dir: dir} do
-    assert {:error, :invalid_options} =
+    assert {:error, %Smith.Error{reason: :invalid_options}} =
              Review.export(Smith.box(1, 2, 3),
                path: Path.join(dir, "bad.html"),
                views: [:top | :bad]

@@ -1,6 +1,6 @@
 defmodule Smith.SVG.Inlay do
   @moduledoc false
-  alias Smith.{Geometry, Part, Plane}
+  alias Smith.{Geometry, Options, Part, Plane}
   alias Smith.SVG.Geometry, as: G
 
   # Keep the same transform for every paint. A list selection can differ
@@ -83,36 +83,30 @@ defmodule Smith.SVG.Inlay do
   end
 
   defp options(opts) do
-    unless Geometry.options(opts, [
-             :name,
-             :depth,
-             :direction,
-             :base_material,
-             :materials,
-             :volume_tolerance
-           ]),
-           do: fail(:invalid_options)
+    rules = [
+      :name,
+      :base_material,
+      depth: &(Options.number?(&1) and &1 > 1.0e-7),
+      direction: &(&1 in [:positive, :negative]),
+      materials:
+        &(is_map(&1) and not is_struct(&1) and Enum.all?(Map.keys(&1), fn k -> is_binary(k) end)),
+      volume_tolerance: &Options.nonnegative?/1
+    ]
 
-    depth = opts[:depth]
-    direction = Keyword.get(opts, :direction, :positive)
-    tolerance = Keyword.get(opts, :volume_tolerance, 0)
-    mapping = opts[:materials]
-
-    unless is_number(depth) and depth > 1.0e-7 and direction in [:positive, :negative] and
-             is_number(tolerance) and tolerance >= 0 and is_map(mapping) and
-             not is_struct(mapping) and Keyword.has_key?(opts, :name),
-           do: fail(:invalid_options)
+    with {:error, reason} <-
+           Options.check(opts, rules, [:name, :depth, :base_material, :materials]),
+         do: fail(reason)
 
     background = Part.normalize_material(opts[:base_material]) |> G.unwrap()
-    palette = palette(mapping, background)
-    {depth, direction, tolerance, background, palette}
+
+    {opts[:depth], Keyword.get(opts, :direction, :positive),
+     Keyword.get(opts, :volume_tolerance, 0), background, palette(opts[:materials], background)}
   end
 
   defp palette(paints, background) do
     {mapping, _} =
       Enum.reduce(paints, {%{}, %{background.id => background}}, fn {key, value},
                                                                     {mapping, ids} ->
-        unless is_binary(key), do: fail(:invalid_options)
         m = if value == :base, do: background, else: G.unwrap(Part.normalize_material(value))
         if Map.get(ids, m.id, m) != m, do: fail({:conflicting_material, m.id})
         {Map.put(mapping, key, m), Map.put(ids, m.id, m)}

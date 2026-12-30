@@ -86,9 +86,9 @@ defmodule Smith.SelectorQueryTest do
           S.any_of(nil),
           S.exclude(:bad)
         ] do
-      assert {:error, :invalid_options} = Smith.edges(block, selector)
+      assert {:error, %Smith.Error{reason: :invalid_options}} = Smith.edges(block, selector)
 
-      assert {:error, :invalid_options} =
+      assert {:error, %Smith.Error{reason: :invalid_options}} =
                Smith.edges(block, S.type(:sphere) |> S.any_of([selector]))
     end
   end

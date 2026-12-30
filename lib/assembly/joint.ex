@@ -12,7 +12,7 @@ defmodule Smith.Assembly.Joint do
   recipe after changing a motion parameter. Connections calculate rigid poses;
   they do not detect collisions or solve closed mechanical linkages.
   """
-  alias Smith.{Assembly, Error, Plane}
+  alias Smith.{Assembly, Error, Options, Plane}
   alias Smith.Assembly.{Frame, Result}
   defstruct [:name, :member, :frame]
   @type t :: %__MODULE__{name: String.t(), member: [String.t()], frame: Frame.t()}
@@ -65,28 +65,29 @@ defmodule Smith.Assembly.Joint do
         Enum.any?(result, &(&1.name == name)) ->
           {:halt, failure(:joint, name, :duplicate_joint)}
 
-        not keywords?(opts, [:on, :at]) or not Keyword.has_key?(opts, :on) ->
-          {:halt, failure(:joint, name, :invalid_options)}
-
         true ->
-          member = Assembly.key(opts[:on])
+          case definition(entries, opts) do
+            {:ok, member, frame} ->
+              joint = %__MODULE__{name: name, member: [member], frame: frame}
+              {:cont, {:ok, result ++ [joint]}}
 
-          case Enum.find(entries, &(&1.key == member)) do
-            nil ->
-              {:halt, failure(:joint, name, :unknown_joint_member)}
-
-            _ ->
-              case plane(Keyword.get(opts, :at, :xy)) do
-                {:ok, frame} ->
-                  {:cont,
-                   {:ok, result ++ [%__MODULE__{name: name, member: [member], frame: frame}]}}
-
-                {:error, reason} ->
-                  {:halt, failure(:joint, member, reason)}
-              end
+            {:error, reason} ->
+              {:halt, failure(:joint, name, reason)}
           end
       end
     end)
+  end
+
+  defp definition(entries, opts) do
+    with :ok <- Options.check(opts, [:on, :at], [:on]),
+         member = Assembly.key(opts[:on]),
+         true <- Enum.any?(entries, &(&1.key == member)),
+         {:ok, frame} <- plane(Keyword.get(opts, :at, :xy)) do
+      {:ok, member, frame}
+    else
+      false -> {:error, :unknown_joint_member}
+      error -> error
+    end
   end
 
   defp connections(entries, definitions, connections) do
@@ -195,62 +196,42 @@ defmodule Smith.Assembly.Joint do
     %{definition | frame: Frame.compose(entry.pose, definition.frame)}
   end
 
+  @coordinates %{
+    rigid: [],
+    revolute: [:angle],
+    linear: [:offset],
+    cylindrical: [:angle, :offset],
+    ball: [:angles]
+  }
+
   defp motion(opts) do
-    if is_list(opts) and Keyword.keyword?(opts) do
-      kind = Keyword.get(opts, :kind, :rigid)
-
-      fields =
-        case kind do
-          :rigid -> []
-          :revolute -> [:angle]
-          :linear -> [:offset]
-          :cylindrical -> [:angle, :offset]
-          :ball -> [:angles]
-          _ -> nil
-        end
-
-      limits = Keyword.get(opts, :limits, [])
-
-      valid =
-        fields != nil and keywords?(opts, [:to, :kind, :limits] ++ fields) and
-          Keyword.has_key?(opts, :to)
-
-      if valid do
-        values =
-          Map.new(fields, &{&1, Keyword.get(opts, &1, if(&1 == :angles, do: {0, 0, 0}, else: 0))})
-
-        with {:ok, coordinates} <- coordinates(kind, values),
-             :ok <- limits(coordinates, limits) do
-          {:ok, frame(kind, values), values, kind, Map.new(limits)}
-        end
-      else
-        {:error, :invalid_options}
-      end
-    else
-      {:error, :invalid_options}
+    # An unsupported kind has no coordinates to allow, so check it first.
+    with :ok <- Options.check(opts, [:to, :angle, :offset, :angles, :limits, kind: &kind?/1]),
+         kind = Keyword.get(opts, :kind, :rigid),
+         fields = @coordinates[kind],
+         rules = [:to, :kind, :limits | Enum.map(fields, &{&1, value(&1)})],
+         :ok <- Options.check(opts, rules, [:to]),
+         values = Map.new(fields, &{&1, Keyword.get(opts, &1, zero(&1))}),
+         limits = Keyword.get(opts, :limits, []),
+         :ok <- limits(coordinates(values), limits) do
+      {:ok, frame(kind, values), values, kind, Map.new(limits)}
     end
   end
 
-  defp coordinates(:ball, %{angles: {x, y, z}})
-       when is_number(x) and is_number(y) and is_number(z) do
-    {:ok, %{x: x, y: y, z: z}}
-  end
+  defp kind?(kind), do: is_map_key(@coordinates, kind)
+  defp value(:angles), do: &Options.point?/1
+  defp value(_), do: &Options.number?/1
+  defp zero(:angles), do: {0, 0, 0}
+  defp zero(_), do: 0
 
-  defp coordinates(:ball, _), do: {:error, :invalid_options}
-
-  defp coordinates(_, values) do
-    if Enum.all?(values, fn {_, value} -> is_number(value) end),
-      do: {:ok, values},
-      else: {:error, :invalid_options}
-  end
+  defp coordinates(%{angles: {x, y, z}}), do: %{x: x, y: y, z: z}
+  defp coordinates(values), do: values
 
   defp limits(values, limits) do
     cond do
-      not keywords?(limits, Map.keys(values)) ->
-        {:error, :invalid_options}
-
-      not Enum.all?(limits, fn {_, range} -> valid_range?(range) end) ->
-        {:error, :invalid_options}
+      not Plane.keywords?(limits, Map.keys(values)) or
+          not Enum.all?(limits, fn {_, range} -> valid_range?(range) end) ->
+        Options.invalid(:limits)
 
       Enum.any?(limits, fn {key, {low, high}} -> values[key] < low or values[key] > high end) ->
         {:error, :joint_limit}
@@ -293,7 +274,10 @@ defmodule Smith.Assembly.Joint do
   defp plane(:xz), do: Plane.frame(Plane.xz())
   defp plane(:yz), do: Plane.frame(Plane.yz())
   defp plane(plane), do: Plane.frame(plane)
-  defp keywords?(opts, allowed), do: Plane.keywords?(opts, allowed)
+
+  # An option error carries no position yet; the definition supplies it.
+  defp failure(operation, part, %Error{operation: nil} = error),
+    do: {:error, %{error | operation: operation, part: part}}
 
   defp failure(operation, part, reason),
     do: {:error, %Error{operation: operation, part: part, reason: reason}}

@@ -16,7 +16,7 @@ defmodule Smith.KinoDrawingTest do
     assert before =~ "mm\""
     assert before =~ "60.00 mm"
 
-    assert_raise RuntimeError, ~r/invalid_options/, fn ->
+    assert_raise RuntimeError, ~r/unknown option :view/, fn ->
       Smith.Kino.render(drawing, view: :top)
     end
   end

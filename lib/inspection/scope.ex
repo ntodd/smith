@@ -1,6 +1,6 @@
 defmodule Smith.Inspection.Scope do
   @moduledoc false
-  alias Smith.{Geometry, Inspection, Part, Selector}
+  alias Smith.{Geometry, Inspection, Options, Part, Selector}
   alias Smith.Inspection.{Sampling, TravelPath}
 
   # Pairwise assignment checks use native intersections. Keep this independent
@@ -59,17 +59,19 @@ defmodule Smith.Inspection.Scope do
   end
 
   defp selection(opts) do
-    with true <- Keyword.keyword?(opts),
-         {[{mode, [_ | _] = requested}], limits} <- Keyword.split(opts, [:only, :except]),
-         true <- valid_count?(requested),
-         true <- Enum.all?(requested, &name?/1) do
+    with :ok <- if(Keyword.keyword?(opts), do: :ok, else: Options.malformed()),
+         {[{mode, requested}], limits} <- Keyword.split(opts, [:only, :except]),
+         true <- requested != [] and valid_count?(requested) and Enum.all?(requested, &name?/1) do
       names = Enum.map(requested, &to_string/1)
 
       if Enum.uniq(names) == names,
         do: {:ok, mode, names, limits},
         else: {:error, :duplicate_feature}
     else
-      _ -> {:error, :invalid_options}
+      {:error, _} = error -> error
+      {[{key, _}, {key, _} | _], _} -> Options.duplicate(key)
+      {[_, {key, _} | _], _} -> Options.conflict(key)
+      false -> Options.invalid(if(Keyword.has_key?(opts, :only), do: :only, else: :except))
     end
   end
 
@@ -109,7 +111,7 @@ defmodule Smith.Inspection.Scope do
          :ok <- disjoint(entries) do
       {:ok, Map.new(entries, &{&1.name, &1})}
     else
-      false -> {:error, :invalid_options}
+      false -> Options.invalid(:features)
       error -> error
     end
   rescue

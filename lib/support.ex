@@ -25,7 +25,7 @@ defmodule Smith.Support do
   These are geometric limits, not guarantees of contact, adhesion, layer
   alignment, break force, or access for removal.
   """
-  alias Smith.{Geometry, Plane, PrintProfile, Result}
+  alias Smith.{Geometry, Options, Plane, PrintProfile, Result}
 
   defstruct [:kind, :options]
   @type kind :: :rib | :post | :web | :membrane | :tab | :mouse_ear
@@ -42,6 +42,14 @@ defmodule Smith.Support do
     tab: @wall,
     membrane: [:width, :depth, :width_direction | @sheet],
     mouse_ear: [:diameter | @sheet]
+  }
+  @required %{
+    rib: [:from, :to, :width],
+    post: [:from, :to, :diameter],
+    web: [:from, :to, :width],
+    tab: [:from, :to, :width],
+    membrane: [:at, :width, :depth],
+    mouse_ear: [:at, :diameter]
   }
 
   @doc """
@@ -96,7 +104,7 @@ defmodule Smith.Support do
   @doc "Evaluates a recipe as a solid in world coordinates, without altering a finished model."
   @spec evaluate(recipe()) :: {:ok, Result.t()} | {:error, term()}
   def evaluate(%__MODULE__{kind: kind, options: opts}) do
-    with {:ok, plan} <- dimensions(kind, opts),
+    with {:ok, plan} <- dimensions(kind, opts) |> Options.label(:support),
          {:ok, body} <- section(plan, plan.width, plan.height),
          {:ok, body} <- slots(body, plan),
          {:ok, solid} <- neck(body, plan),
@@ -121,7 +129,8 @@ defmodule Smith.Support do
   print and toolpaths; the planner does not simulate deposition or breakage.
   """
   @spec generate(Smith.Measure.source(), keyword()) :: {:ok, [t()]} | {:error, term()}
-  def generate(source, opts), do: Smith.Support.Plan.generate(source, opts)
+  def generate(source, opts),
+    do: source |> Smith.Support.Plan.generate(opts) |> Options.label(:support_generate)
 
   @doc """
   Checks straight-line extraction after detachment. Supply `:direction` and
@@ -137,30 +146,44 @@ defmodule Smith.Support do
   """
   @spec removal(t() | Smith.Measure.source() | Smith.Print.t(), keyword()) ::
           {:ok, map()} | {:error, term()}
-  def removal(body, opts), do: Smith.Support.Removal.check(body, opts)
+  def removal(body, opts),
+    do: body |> Smith.Support.Removal.check(opts) |> Options.label(:support_removal)
 
   defp new(kind, opts) do
-    with {:ok, _} <- dimensions(kind, opts), do: %__MODULE__{kind: kind, options: opts}
+    with {:ok, _} <- dimensions(kind, opts) |> Options.label(:support),
+         do: %__MODULE__{kind: kind, options: opts}
   end
 
   defp dimensions(kind, opts) do
     with {:ok, allowed} <- Map.fetch(@options, kind),
-         true <- Geometry.options(opts, allowed),
-         %PrintProfile{} = p <-
-           Keyword.get_lazy(opts, :profile, fn -> PrintProfile.preset(:pla) end),
-         :ok <- PrintProfile.validate(p),
+         :ok <- Options.check(opts, allowed, @required[kind]),
+         p = Keyword.get_lazy(opts, :profile, fn -> PrintProfile.preset(:pla) end),
+         :ok <- PrintProfile.check(p),
          line = max(p.minimum_feature, p.extrusion_width),
          round = kind in [:post, :mouse_ear],
          width = if(round, do: opts[:diameter], else: opts[:width]),
-         true <- fits?(width, line),
+         :ok <- Options.ensure(fits?(width, line), if(round, do: :diameter, else: :width)),
          thickness = thickness(kind, opts, line, p.layer_height),
-         true <- fits?(thickness, if(kind == :tab, do: p.layer_height, else: line)),
+         :ok <-
+           Options.ensure(
+             fits?(thickness, if(kind == :tab, do: p.layer_height, else: line)),
+             if(kind == :membrane, do: :depth, else: :thickness)
+           ),
          {:ok, frame, length} <- extent(kind, opts, p),
          {:ok, neck_height} <- neck_height(opts, width, line, p.layer_height),
          height = length - neck_height,
-         true <- fits?(height, p.layer_height - 1.0e-9),
+         :ok <-
+           Options.ensure(
+             fits?(height, p.layer_height - 1.0e-9),
+             cond do
+               opts[:neck_height] != nil and fits?(length, p.layer_height) -> :neck_height
+               Keyword.has_key?(opts, :to) -> :to
+               true -> :thickness
+             end
+           ),
          pillars = Keyword.get(opts, :pillars, 3),
-         true <- kind != :web or web_fits?(pillars, width, thickness, height, line, p) do
+         :ok <-
+           if(kind == :web, do: web(opts, pillars, width, thickness, height, line, p), else: :ok) do
       {:ok,
        %{
          frame: frame,
@@ -174,8 +197,8 @@ defmodule Smith.Support do
          pillars: pillars
        }}
     else
-      {:error, _} = error -> error
-      _ -> {:error, :invalid_options}
+      :error -> {:error, :invalid_support}
+      error -> error
     end
   end
 
@@ -190,8 +213,9 @@ defmodule Smith.Support do
   defp extent(kind, opts, p) when kind in [:membrane, :mouse_ear] do
     height = Keyword.get(opts, :thickness, p.layer_height)
 
-    with true <- point?(opts[:at]) and fits?(height, p.layer_height),
-         {:ok, frame} <- frame(opts[:at], Keyword.get(opts, :normal, {0, 0, 1}), opts),
+    with :ok <- Options.ensure(point?(opts[:at]), :at),
+         :ok <- Options.ensure(fits?(height, p.layer_height), :thickness),
+         {:ok, frame} <- frame(opts[:at], Keyword.get(opts, :normal, {0, 0, 1}), :normal, opts),
          do: {:ok, frame, height}
   end
 
@@ -199,19 +223,39 @@ defmodule Smith.Support do
     default = if kind == :tab or Keyword.has_key?(opts, :neck_width), do: 0, else: p.contact_gap
     gap = Keyword.get(opts, :contact_gap, default)
 
-    with true <- point?(opts[:from]) and point?(opts[:to]),
-         true <- gap == 0 or (fits?(gap, 1.0e-6) and not Keyword.has_key?(opts, :neck_width)),
+    with :ok <- Options.ensure(point?(opts[:from]), :from),
+         :ok <- Options.ensure(point?(opts[:to]), :to),
+         :ok <- Options.ensure(gap == 0 or fits?(gap, 1.0e-6), :contact_gap),
+         :ok <-
+           if(gap != 0 and Keyword.has_key?(opts, :neck_width),
+             do: Options.conflict(:neck_width),
+             else: :ok
+           ),
          axis = Plane.sub(opts[:to], opts[:from]),
-         {:ok, frame} <- frame(opts[:from], axis, opts),
-         do: {:ok, frame, Geometry.norm(axis) - gap}
+         length = Geometry.norm(axis),
+         {:ok, frame} <- frame(opts[:from], axis, :to, opts),
+         :ok <-
+           Options.ensure(
+             gap < length,
+             if(Keyword.has_key?(opts, :contact_gap), do: :contact_gap, else: :to)
+           ),
+         do: {:ok, frame, length - gap}
   end
 
-  defp frame(origin, axis, opts) do
-    with {:ok, n} <- Geometry.unit(axis) do
+  defp frame(origin, axis, key, opts) do
+    with {:ok, n} <- Options.value(Geometry.unit(axis), key) do
       default = if abs(elem(n, 0)) < 0.99, do: {1, 0, 0}, else: {0, 1, 0}
 
-      with {:ok, u} <- Geometry.unit(Keyword.get(opts, :width_direction, default)),
-           true <- not Keyword.has_key?(opts, :width_direction) or abs(Plane.dot(u, n)) < 1.0e-8,
+      with {:ok, u} <-
+             opts
+             |> Keyword.get(:width_direction, default)
+             |> Geometry.unit()
+             |> Options.value(:width_direction),
+           :ok <-
+             Options.ensure(
+               not Keyword.has_key?(opts, :width_direction) or abs(Plane.dot(u, n)) < 1.0e-8,
+               :width_direction
+             ),
            do: Plane.frame(Plane.new(origin: origin, normal: n, x_direction: u))
     end
   end
@@ -221,27 +265,44 @@ defmodule Smith.Support do
       Keyword.has_key?(opts, :neck_width) ->
         h = Keyword.get(opts, :neck_height, layer)
 
-        with true <-
-               fits?(h, layer) and fits?(opts[:neck_width], line) and
-                 opts[:neck_width] < width - 1.0e-6,
+        with :ok <- Options.ensure(fits?(h, layer), :neck_height),
+             :ok <-
+               Options.ensure(
+                 fits?(opts[:neck_width], line) and opts[:neck_width] < width - 1.0e-6,
+                 :neck_width
+               ),
              do: {:ok, h}
 
       Keyword.has_key?(opts, :neck_height) ->
-        false
+        Options.missing(:neck_width)
 
       true ->
         {:ok, 0}
     end
   end
 
-  defp web_fits?(n, width, t, height, line, p) when is_integer(n) and n in 2..64 do
-    gap = (width - n * t) / (n - 1)
+  # The cap across the top is as thick as a pillar.
+  defp web(opts, n, width, t, height, line, p) do
+    with :ok <- Options.ensure(n in 2..64, :pillars),
+         :ok <- Options.ensure(t >= p.layer_height, :thickness),
+         :ok <-
+           Options.ensure(
+             height - t >= p.layer_height - 1.0e-9,
+             if(Keyword.has_key?(opts, :thickness), do: :thickness, else: :to)
+           ) do
+      gap = (width - n * t) / (n - 1)
+      narrow = line > gap + 1.0e-9
 
-    t >= p.layer_height and height - t >= p.layer_height - 1.0e-9 and line <= gap + 1.0e-9 and
-      gap <= p.maximum_bridge + 1.0e-9
+      # Two pillars are the fewest, so then only a wider web helps.
+      Options.ensure(
+        not narrow and gap <= p.maximum_bridge + 1.0e-9,
+        if(Keyword.has_key?(opts, :pillars) and not (narrow and n == 2),
+          do: :pillars,
+          else: :width
+        )
+      )
+    end
   end
-
-  defp web_fits?(_, _, _, _, _, _), do: false
 
   defp fits?(x, minimum), do: is_number(x) and x >= minimum and x > 1.0e-6 and x <= 1_000_000
 

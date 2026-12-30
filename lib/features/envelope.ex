@@ -1,6 +1,6 @@
 defmodule Smith.Features.Envelope do
   @moduledoc false
-  alias Smith.{Geometry, Model, Plane, Result}
+  alias Smith.{Geometry, Model, Options, Plane, Result}
   alias Smith.Features.Draft
   alias Smith.Inspection.{RayTree, TravelPath}
 
@@ -12,17 +12,17 @@ defmodule Smith.Features.Envelope do
                    draft >= 0 and draft < 90
 
   def evaluate(reference, opts, eval) do
-    with true <- Geometry.options(opts, [:direction, :distance, :clearance, :draft]),
-         true <- Keyword.has_key?(opts, :direction),
-         draft = Keyword.get(opts, :draft, 0),
-         true <- valid_extent(opts[:distance], draft),
+    rules = [
+      :direction,
+      :clearance,
+      distance: &valid_extent(&1, 0),
+      draft: &draft?/1
+    ]
+
+    with :ok <- Options.check(opts, rules, [:direction, :distance]),
          {:ok, unit} <- direction(opts[:direction]),
-         {:ok, parts} <- prepare(reference, Keyword.get(opts, :clearance, 0), eval) do
-      build(parts, unit, opts[:distance], draft)
-    else
-      false -> {:error, :invalid_options}
-      error -> error
-    end
+         {:ok, parts} <- prepare(reference, Keyword.get(opts, :clearance, 0), eval),
+         do: build(parts, unit, opts[:distance], Keyword.get(opts, :draft, 0))
   end
 
   def direction(vector) do
@@ -63,7 +63,7 @@ defmodule Smith.Features.Envelope do
          true <- Enum.all?(pairs, fn {_, amount} -> allowance?(amount) end) do
       {:ok, Map.new(pairs)}
     else
-      false -> {:error, :invalid_options}
+      false -> Options.invalid(:clearance)
       error -> error
     end
   end
@@ -71,10 +71,12 @@ defmodule Smith.Features.Envelope do
   defp allowances(refs, amount) do
     if allowance?(amount),
       do: {:ok, Map.new(refs, fn {name, _} -> {name, amount} end)},
-      else: {:error, :invalid_options}
+      else: Options.invalid(:clearance)
   end
 
-  defp allowance?(value), do: is_number(value) and (value == 0 or value > @epsilon)
+  defp allowance?(value), do: Options.number?(value) and (value == 0 or value > @epsilon)
+
+  def draft?(value), do: valid_extent(1, value)
 
   defp shape(%Model{} = model, eval), do: eval.(model)
 

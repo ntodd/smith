@@ -12,7 +12,7 @@ defmodule Smith.Print do
   touches the part. The support color and material name distinguish regions,
   not slicer settings or a requirement for another filament.
   """
-  alias Smith.{Export, Geometry, Material, Part, PrintProfile, Result, Support}
+  alias Smith.{Export, Geometry, Material, Options, Part, PrintProfile, Result, Support}
 
   defstruct [:source, :profile, supports: []]
   @type support :: Support.t() | Result.t()
@@ -29,7 +29,6 @@ defmodule Smith.Print do
   @max_supports 128
   @export_options [
     :name,
-    :formats,
     :tolerance,
     :angular_tolerance,
     :build_direction,
@@ -48,14 +47,12 @@ defmodule Smith.Print do
   """
   @spec new(term(), keyword()) :: recipe()
   def new(source, opts \\ []) do
-    with true <- Geometry.options(opts, [:profile]),
+    with :ok <- Options.check(opts, [:profile]),
          profile = Keyword.get_lazy(opts, :profile, fn -> PrintProfile.preset(:pla) end),
-         :ok <- PrintProfile.validate(profile) do
+         :ok <- PrintProfile.check(profile) do
       %__MODULE__{source: source, profile: profile}
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
+    |> Options.label(:print)
   end
 
   @doc """
@@ -126,10 +123,11 @@ defmodule Smith.Print do
   regions. Export the original result separately for installed geometry.
   """
   @spec export(recipe(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
-  def export(print, root, opts) do
-    with true <- Geometry.options(opts, @export_options),
+  def export(print, root, opts), do: print |> write(root, opts) |> Options.label(:export)
+
+  defp write(print, root, opts) do
+    with :ok <- Options.check(opts, [{:formats, &print_formats?/1} | @export_options], [:name]),
          formats = Keyword.get(opts, :formats, [:stl, :three_mf]),
-         true <- print_formats?(formats),
          {:ok, metadata} <- metadata(Keyword.get(opts, :metadata, %{})),
          {:ok, prepared} <- prepare(print) do
       report = %{
@@ -146,9 +144,6 @@ defmodule Smith.Print do
         |> Keyword.put(:metadata, Map.put(metadata, :print, report))
 
       Export.write(prepared.result, root, opts)
-    else
-      false -> {:error, :invalid_options}
-      error -> error
     end
   end
 
