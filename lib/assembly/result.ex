@@ -5,7 +5,7 @@ defmodule Smith.Assembly.Result do
     * `:name` — the original assembly recipe name.
     * `:shape` — an unfused compound of installed manufactured parts.
     * `:revision` — SHA-256 of that compound's serialized BREP.
-    * `:configuration` — fingerprint of the evaluated joints, constraints and member placements.
+    * `:configuration` — fingerprint of the evaluated shape, joints, constraints and members.
     * `:entries` — immediate members in insertion order, including subassemblies, references
       and uninstalled extras.
     * `:joints` — this level's evaluated attachment frames.
@@ -33,16 +33,17 @@ defmodule Smith.Assembly.Result do
           connections: [map()]
         }
 
-  # The installed BREP omits references, skipped branches and joint constraints.
+  # The installed BREP alone omits references, skipped branches and joint constraints.
   @doc false
   def configuration(result) do
     members =
       for entry <- result.entries do
         {entry.key, entry.kind, Keyword.get(entry.options, :installed, true), entry.pose,
-         entry.result.revision, Map.get(entry.result, :configuration)}
+         entry.result.revision, Map.get(entry.result, :configuration),
+         get_in(entry, [:local, Access.key(:revision)])}
       end
 
-    {result.connections, result.joints, members}
+    {result.revision, result.connections, result.joints, members}
     |> :erlang.term_to_binary([:deterministic])
     |> Smith.Geometry.hash()
   end

@@ -84,7 +84,12 @@ that was measured. It is within `resolution:` of the true one unless `analysis.e
 says that `max_evaluations:` ran out. Between measurements the parts cannot come
 closer than `analysis.clearance_lower_bound`. Name an event in
 `Smith.Inspection.sequence_pose/2`, as in `at: :first_interference`, to get the parts at
-that moment. A [travel](inspection.md#inspect-motion) has the same events.
+that moment. A [travel](inspection.md#inspect-motion) has the same events. For the whole
+assembly at that moment, pass the event's `pose` to `Smith.Assembly.pose/2`:
+
+```elixir
+{:ok, jammed} = Assembly.pose(cabinet, collision.first_interference.pose)
+```
 
 Moves that overlap in time need one phase for each stretch. Here the drawer starts to move
 once the door is out of its way:

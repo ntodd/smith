@@ -36,6 +36,7 @@ defmodule Smith.Motion do
   defstruct phases: []
 
   @type coordinate :: atom() | String.t() | [atom() | String.t()]
+  @type targets :: keyword() | map() | [{coordinate(), number()}]
   @type pair :: {coordinate(), coordinate()}
   @opaque t :: %__MODULE__{phases: [map()]}
 
@@ -61,7 +62,7 @@ defmodule Smith.Motion do
   `contact: [{"door/leaf", :frame}]`. See `Smith.Inspection.sequence/3` for what
   each one means. Targets, limits and names are checked against the assembly there.
   """
-  @spec move(t(), keyword() | map() | [{coordinate(), number()}], keyword()) :: t()
+  @spec move(t(), targets(), keyword()) :: t()
   def move(%__MODULE__{phases: phases} = motion, targets, opts \\ []) do
     phase = %{index: length(phases) + 1, targets: targets, opts: opts}
     %{motion | phases: phases ++ [phase]}
@@ -92,10 +93,8 @@ defmodule Smith.Motion do
 
   defp phase(%{index: index, targets: targets, opts: opts}, kinematics) do
     with :ok <- Options.check(opts, [{:name, &Options.text?/1} | @policies]),
-         {:ok, targets} <- entries(targets),
-         name = Keyword.get(opts, :name, "Phase #{index}"),
-         {:ok, [_ | _] = targets} <- Geometry.collect(targets, &target(&1, kinematics)),
-         :ok <- distinct(targets) do
+         {:ok, [_ | _] = targets} <- targets(targets, kinematics),
+         name = Keyword.get(opts, :name, "Phase #{index}") do
       policies = for key <- @policies, into: %{}, do: {key, Keyword.get(opts, key, [])}
       {:ok, %{index: index, name: String.trim(name), targets: targets, policies: policies}}
     else
@@ -105,6 +104,15 @@ defmodule Smith.Motion do
     end
   end
 
+  # Coordinates with their new values, or `{:error, {coordinate, reason}}`.
+  @doc false
+  def targets(targets, kinematics) do
+    with {:ok, targets} <- entries(targets),
+         {:ok, targets} <- Geometry.collect(targets, &target(&1, kinematics)),
+         :ok <- distinct(targets),
+         do: {:ok, targets}
+  end
+
   defp entries(targets) when is_list(targets) and length(targets) >= 0, do: {:ok, targets}
 
   defp entries(targets) when is_map(targets) and not is_struct(targets),
@@ -112,22 +120,24 @@ defmodule Smith.Motion do
 
   defp entries(_), do: {:error, :invalid_options}
 
-  defp target({name, value}, kinematics) when is_number(value) do
-    case Kinematics.coordinate(kinematics, name) do
-      {:ok, %{id: id, limit: {low, high}}} when value < low or value > high ->
-        {:error, {id, :joint_limit}}
+  defp target({name, value}, kinematics) do
+    with true <- Options.number?(value),
+         {:ok, coordinate} <- Kinematics.coordinate(kinematics, name) do
+      case coordinate do
+        %{id: id, limit: {low, high}} when value < low or value > high ->
+          {:error, {id, :joint_limit}}
 
-      {:ok, coordinate} ->
-        {:ok, {coordinate, value}}
+        _ ->
+          {:ok, {coordinate, value}}
+      end
+    else
+      false ->
+        {:error, reason} = Options.invalid(name)
+        {:error, {label(name), reason}}
 
       {:error, reason} ->
         {:error, {label(name), reason}}
     end
-  end
-
-  defp target({name, _}, _) do
-    {:error, reason} = Options.invalid(name)
-    {:error, {label(name), reason}}
   end
 
   defp target(_, _), do: {:error, :invalid_options}
@@ -148,7 +158,13 @@ defmodule Smith.Motion do
       else: {:error, :duplicate_name}
   end
 
-  defp label(name), do: Assembly.path_key(name) || inspect(name)
+  defp label(name) do
+    case Assembly.path_key(name) do
+      path when path != nil -> path
+      _ when is_atom(name) and name != nil -> to_string(name)
+      _ -> if is_binary(name) and String.valid?(name), do: name, else: inspect(name)
+    end
+  end
 
   defp error(index, part, %Error{operation: nil} = error),
     do: {:error, %{error | operation: :move, step: index, part: part}}

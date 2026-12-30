@@ -4,6 +4,7 @@ defmodule Smith.Assembly.Kinematics do
   # Every frame maps a point of the evaluated snapshot to its moved position.
   alias Smith.{Assembly, Geometry, Plane}
   alias Smith.Assembly.{Frame, Joint, MotionGraph}
+  alias Smith.Inspection.Clearance
 
   @radian :math.pi() / 180
 
@@ -39,26 +40,28 @@ defmodule Smith.Assembly.Kinematics do
     for {key, value} <- values(connection), do: {key, value, connection.limits[key]}
   end
 
-  defp split(name) when is_atom(name) or is_binary(name) or is_list(name) do
-    case Assembly.path_key(name) do
-      nil when is_binary(name) ->
-        case String.split(name, ".") do
-          [path, key] when key in ["offset", "angle", "x", "y", "z"] ->
-            with {:ok, path, nil} <- split(path), do: {:ok, path, String.to_existing_atom(key)}
-
-          _ ->
-            {:error, :unknown_joint}
-        end
-
-      nil ->
-        {:error, :unknown_joint}
-
-      path ->
-        {:ok, path, nil}
+  defp split(name) do
+    with nil <- Assembly.path_key(name),
+         [path, key] when key in ["offset", "angle", "x", "y", "z"] <- suffix(name),
+         path when path != nil <- Assembly.path_key(path) do
+      {:ok, path, String.to_existing_atom(key)}
+    else
+      path when is_binary(path) -> {:ok, path, nil}
+      _ -> {:error, :unknown_joint}
     end
   end
 
-  defp split(_), do: {:error, :unknown_joint}
+  # Any spelling of a path can end in a suffix: "pin.angle", :"pin.angle" or
+  # [:stage, "pin.angle"].
+  defp suffix(name) when is_binary(name), do: String.split(name, ".")
+  defp suffix(name) when is_atom(name) and name != nil, do: suffix(Atom.to_string(name))
+
+  defp suffix(name) when is_list(name) and length(name) > 0 do
+    if Enum.all?(name, &(is_binary(&1) or (is_atom(&1) and &1 != nil))),
+      do: name |> Enum.map_join("/", &to_string/1) |> suffix()
+  end
+
+  defp suffix(_), do: nil
 
   defp fetch(%{tree: tree, result: result}, path), do: MotionGraph.fetch(tree, result, path)
 
@@ -169,9 +172,16 @@ defmodule Smith.Assembly.Kinematics do
 
   # How far rounding can move a point of these groups, in mm. It grows with the
   # distances that are added up, and with the angles that turn them.
-  def rounding(kinematics, groups, poses, reach \\ 0) do
+  def rounding(kinematics, groups, poses) do
     by_joint = Map.new(kinematics.links, &{&1.joint, &1})
+    {lengths, turns} = extent(by_joint, groups, poses)
+    drift(lengths, turns)
+  end
 
+  defp drift(lengths, turns), do: 2.2e-16 * lengths * (4 + @radian * turns)
+
+  # The lengths and the turns that add up in the joints that carry these groups.
+  defp extent(by_joint, groups, poses) do
     links =
       for id <- groups |> Enum.flat_map(&ancestors(by_joint, &1)) |> Enum.uniq(), do: by_joint[id]
 
@@ -189,7 +199,22 @@ defmodule Smith.Assembly.Kinematics do
       for link <- links, frame <- [link.from, link.inverse], do: Geometry.norm(frame.origin)
 
     total = fn values -> values |> Enum.map(&elem(&1, 1)) |> Enum.sum() end
-    2.2e-16 * (reach + Enum.sum(origins) + total.(slides)) * (4 + @radian * total.(turns))
+    {Enum.sum(origins) + total.(slides), total.(turns)}
+  end
+
+  # Clearance bounds leave a margin of epsilon. Refuse a mechanism whose rounding could
+  # use it up. `reach` is how far out a point is before it is placed: placing drops turns
+  # below 1e-12 radians, which matters at 50 m. `parts` is 1 for the place of one part,
+  # and 2 for how two of them relate, where both chains of joints count.
+  def precise(kinematics, reach, poses, parts) do
+    by_joint = Map.new(kinematics.links, &{&1.joint, &1})
+    extents = for link <- kinematics.links, do: extent(by_joint, [link.joint], poses)
+    {lengths, turns} = Enum.unzip([{0, 0} | extents])
+
+    rounding =
+      drift(reach + parts * Enum.max(lengths), parts * Enum.max(turns)) + 1.0e-12 * reach
+
+    if rounding < Clearance.epsilon() / 2, do: :ok, else: {:error, :numerical_failure}
   end
 
   # Upper bound on how fast the distance between two bodies can change, in mm per
@@ -238,6 +263,9 @@ defmodule Smith.Assembly.Kinematics do
     end)
     |> Enum.max()
   end
+
+  def reach(boxes),
+    do: for(box <- boxes, corner <- corners(box), do: Geometry.norm(corner)) |> Enum.max()
 
   def corners({{lx, ly, lz}, {hx, hy, hz}}),
     do: for(x <- [lx, hx], y <- [ly, hy], z <- [lz, hz], do: {x, y, z})

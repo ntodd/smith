@@ -330,7 +330,7 @@ defmodule Smith.SequenceTest do
       for {targets, part, reason} <- [
             {[left_travel: 51], "left-travel", :joint_limit},
             {[left_travle: 1], "left-travle", :unknown_part},
-            {[{"left_travel.angle", 1}], "\"left_travel.angle\"", :unsupported_joint_motion},
+            {[{"left_travel.angle", 1}], "left_travel.angle", :unsupported_joint_motion},
             {[{:left_travel, 1}, {"left-travel", 2}], "left-travel", :duplicate_coordinate},
             {[left_travel: "1"], "left-travel", :invalid_options},
             {[], nil, :invalid_options},
@@ -651,6 +651,47 @@ defmodule Smith.SequenceTest do
       )
     end
 
+    test "a tiny turn after a long way out is refused" do
+      # The turn is rounded away 10 km out, although it brings the parts together.
+      apart = 2
+
+      result =
+        Assembly.new(:far)
+        |> Assembly.reference(:base, Smith.box(1, 1, 1, at: {0, 0, -9}))
+        |> Assembly.part(:cart, Smith.box(2, 2, 2, at: {2, 0, 0}))
+        |> Assembly.part(:stop, Smith.box(2, 2, 2, at: {0, -2, 0}))
+        |> Assembly.joint(:rail, on: :base, at: Plane.yz())
+        |> Assembly.joint(:drive, on: :cart, at: Plane.yz())
+        |> Assembly.joint(:pin, on: :base)
+        |> Assembly.joint(:hinge, on: :stop)
+        |> Assembly.connect(:drive, to: :rail, kind: :linear, offset: apart)
+        |> Assembly.connect(:hinge, to: :pin, kind: :revolute)
+        |> Smith.Case.evaluate!()
+
+      far = moves([[drive: 10_000_000], [drive: 0, hinge: 5.0e-11]])
+      assert {:error, :numerical_failure} = Inspection.sequence(result, far, resolution: 1)
+
+      near = moves([[drive: 100], [drive: 0, hinge: -5]])
+      assert {:ok, _} = Inspection.sequence(result, near, resolution: 1)
+    end
+
+    test "an angle that stays the same is no turn, however it is written" do
+      result =
+        Assembly.new(:pin)
+        |> Assembly.part(:base, Smith.box(1, 1, 1, at: {0, 0, -9}))
+        |> Assembly.part(:pin, Smith.box(1, 1, 1))
+        |> Assembly.joint(:bore, on: :base)
+        |> Assembly.joint(:pin, on: :pin)
+        |> Assembly.connect(:pin, to: :bore, kind: :cylindrical)
+        |> Smith.Case.evaluate!()
+
+      for angle <- [0, 0.0] do
+        motion = moves([%{"pin.offset" => 30_000, "pin.angle" => angle}])
+
+        assert {:ok, %{status: :passed}} = Inspection.sequence(result, motion, resolution: 1)
+      end
+    end
+
     test "numbers so large that rounding moves a part are refused" do
       huge = 10_000_000_000_000_002
       ball = &Smith.sphere(1, at: &1)
@@ -659,9 +700,13 @@ defmodule Smith.SequenceTest do
       refused =
         &assert({:error, :numerical_failure} = Inspection.sequence(&1, moves([&2]), @opts))
 
-      for {start, target} <- [{huge, huge + 1}, {0, huge}, {huge, 0}, {0, Integer.pow(10, 400)}] do
+      for {start, target} <- [{huge, huge + 1}, {0, huge}, {huge, 0}] do
         refused.(wheel.(start), turn: target)
       end
+
+      # Too large for a float, so a connection would not take it either.
+      assert {:error, %{part: "turn", option: {:invalid, :turn}}} =
+               Inspection.sequence(wheel.(0), moves([[turn: 10 ** 400]]), @opts)
 
       # A hundred turns are nothing special. The balls meet in each of them.
       assert run!(wheel.(0), moves([[turn: 36_000]]), resolution: 5).status == :failed

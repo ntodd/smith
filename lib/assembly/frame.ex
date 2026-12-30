@@ -56,6 +56,14 @@ defmodule Smith.Assembly.Frame do
     %{inverse | origin: vector(inverse, Plane.scale(f.origin, -1))}
   end
 
+  @doc "Restores unit, perpendicular axes, so that rounding cannot build up."
+  @spec normalize(t()) :: t()
+  def normalize(f) do
+    n = unit(f.n)
+    u = unit(Plane.sub(f.u, Plane.scale(n, Plane.dot(f.u, n))))
+    %{f | u: u, v: cross(n, u), n: n}
+  end
+
   @doc "Converts a rigid frame to OCEx-compatible rotation-then-translation options."
   @spec options(t()) :: keyword()
   def options(f) do
@@ -96,7 +104,7 @@ defmodule Smith.Assembly.Frame do
     do: Plane.add(Plane.add(Plane.scale(f.u, x), Plane.scale(f.v, y)), Plane.scale(f.n, z))
 
   defp rotate(v, axis, degrees) do
-    unit = Plane.scale(axis, 1 / :math.sqrt(Plane.dot(axis, axis)))
+    unit = unit(axis)
     angle = degrees * :math.pi() / 180
 
     Plane.add(
@@ -105,5 +113,6 @@ defmodule Smith.Assembly.Frame do
     )
   end
 
+  defp unit(v), do: Plane.scale(v, 1 / :math.sqrt(Plane.dot(v, v)))
   defp cross({a, b, c}, {x, y, z}), do: {b * z - c * y, c * x - a * z, a * y - b * x}
 end

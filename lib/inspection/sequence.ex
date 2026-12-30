@@ -22,7 +22,7 @@ defmodule Smith.Inspection.Sequence do
          {:ok, phases} <- Geometry.collect(phases, &declare(&1, shared, names)),
          {:ok, bodies} <- bodies(kinematics.members),
          poses = Enum.flat_map(phases, &[&1.from, &1.to]),
-         :ok <- precise(kinematics, bodies, poses) do
+         :ok <- Kinematics.precise(kinematics, reach(kinematics, bodies, poses), poses, 2) do
       pairs = pairs(names)
       context = %{kinematics: kinematics, bodies: bodies, settings: settings, ids: coordinates}
 
@@ -51,20 +51,14 @@ defmodule Smith.Inspection.Sequence do
          do: {:ok, Map.new(bodies)}
   end
 
-  # Bounds leave a margin of epsilon. Refuse a mechanism whose rounding could use it
-  # up. Placing a part drops turns below 1e-12 radians, which matters 50 m out.
-  defp precise(kinematics, bodies, poses) do
-    reach =
-      for(
-        {_, %{box: box}} <- bodies,
-        corner <- Kinematics.corners(box),
-        do: Geometry.norm(corner)
-      )
-      |> Enum.max()
-
-    joints = Enum.map(kinematics.links, & &1.joint)
-    rounding = Kinematics.rounding(kinematics, joints, poses, reach) + 1.0e-12 * reach
-    if rounding < Clearance.epsilon() / 2, do: :ok, else: {:error, :numerical_failure}
+  # A phase turns the parts from where the phases before it have left them.
+  defp reach(kinematics, bodies, poses) do
+    boxes = for {_, body} <- bodies, do: body.box
+    turns = for {{_, key} = turn, start} <- hd(poses), key != :offset, do: {turn, start}
+    turning = Enum.any?(turns, fn {turn, start} -> Enum.any?(poses, &(&1[turn] != start)) end)
+    frames = if turning, do: Enum.flat_map(poses, &Kinematics.frames(kinematics, &1)), else: []
+    moved = for {_, frame} <- frames, do: Geometry.norm(frame.origin)
+    Kinematics.reach(boxes) + 2 * Enum.max(moved, fn -> 0 end)
   end
 
   defp pairs(names),
