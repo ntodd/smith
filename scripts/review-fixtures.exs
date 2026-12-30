@@ -33,6 +33,37 @@ tool = Smith.box(4, 4, 3, at: {7, 7, 3})
     views: [:isometric, :top, :right]
   )
 
+roof = Smith.box(30, 12, 1.5, at: {0, 0, 10})
+
+arch =
+  roof
+  |> Smith.fuse(Smith.box(3, 12, 10))
+  |> Smith.fuse(Smith.box(3, 12, 10, at: {27, 0, 0}))
+  |> Smith.clean()
+
+profile = Smith.PrintProfile.new(:bench, maximum_bridge: 16)
+{:ok, build} = Smith.Inspection.printability(arch, profile: profile, checks: [:bridges])
+
+{:ok, details} =
+  Smith.Inspection.run(%{model: arch},
+    profile: profile,
+    features: %{model: %{"<rim>" => {:solid, roof}}},
+    checks: [
+      {:wall_thickness, :model, only: ["<rim>"], minimum: 2},
+      {:overhang, :model,
+       build_direction: {0, 0, 1}, reference_point: {0, 0, 0}, contact_tolerance: 1.0e-6}
+    ]
+  )
+
+{:ok, _} =
+  Smith.Review.export(arch,
+    title: "Bridge inspection",
+    path: Path.join(dir, "Printability.html"),
+    views: [:isometric, :top],
+    inspections: %{build: build, details: details},
+    variants: [{"Blank", Smith.box(3, 3, 3)}]
+  )
+
 alias Smith.Assembly
 
 base =

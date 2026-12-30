@@ -135,6 +135,16 @@ defmodule Smith.Support.Plan do
   end
 
   defp add_footprints(%{lanes: [_ | _] = lanes} = f, c, acc) do
+    # A tapered strip can exceed the profile only at its extreme edge, while
+    # every sampled center would produce zero ribs or the wrong spacing.
+    if Enum.any?(lanes, &(Geometry.norm(Plane.sub(&1.finish, &1.start)) + 1.0e-9 >= f.span_mm)),
+      do: lane_footprints(lanes, f, c, acc),
+      else: {:error, :inconclusive_coverage}
+  end
+
+  defp add_footprints(_, _, _), do: {:error, :inconclusive_coverage}
+
+  defp lane_footprints(lanes, f, c, acc) do
     across = RayTree.cross(c.up, f.direction)
     strips = Enum.sort_by(lanes, &Plane.dot(&1.start, across))
 
@@ -167,8 +177,9 @@ defmodule Smith.Support.Plan do
       span = Geometry.norm(Plane.sub(first.finish, first.start))
       start = Plane.add(last.start, Plane.scale(across, (width - last.width) / 2))
       pitch = c.profile.maximum_bridge
-      left = if elem(f.anchor_lengths_mm, 0) >= c.profile.bridge_anchor, do: 0, else: 1
-      right = if elem(f.anchor_lengths_mm, 1) >= c.profile.bridge_anchor, do: 0, else: 1
+      {a, b} = f.anchor_lengths_mm
+      left = missing_anchor(a, c.profile)
+      right = missing_anchor(b, c.profile)
       available = span - (left + right) * c.landing
       count = max(0, ceil((available - pitch) / (pitch + c.landing)))
       n = count + left + right
@@ -194,7 +205,9 @@ defmodule Smith.Support.Plan do
     end)
   end
 
-  defp add_footprints(_, _, _), do: {:error, :inconclusive_coverage}
+  defp missing_anchor(length, p) do
+    if Smith.Inspection.LayerCoverage.anchored?(length, p.bridge_anchor), do: 0, else: 1
+  end
 
   defp rib({point, across, width}, c) do
     {_, _, height} = PrintPlacement.point(c.placement, point)

@@ -233,3 +233,12 @@ true = File.exists?(artifacts.report)
 {:ok, svg} = Smith.Drawing.svg(drawing)
 true = String.contains?(svg, "20.00 mm")
 IO.puts("Verified archive-installed text-only inspection, headless PNGs, and measured drawings without Kino")
+
+profile = Smith.PrintProfile.preset(:pla)
+ladder = Smith.Calibration.coupon(:bridge, profile: profile, range: [10, 22])
+{:ok, sample} = Smith.evaluate(ladder.model)
+{:ok, report} = Smith.Inspection.printability(sample, profile: profile, checks: [:bridges])
+:failed = report.status
+{:ok, [_]} = Smith.Support.generate(sample, from: report)
+{:ok, _} = Smith.Review.export(sample, path: "Bridges.html", inspections: %{spans: report})
+IO.puts("Verified archive-installed calibration, bridge evidence and support generation")

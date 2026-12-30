@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Check walls, lettering, local thickness, bridges, overhangs and unsupported
+  starts against a calibrated print profile. Compare orientations and open
+  failed measurements in an offline review. Add breakaway supports to STL
+  and 3MF separately from the finished design, and check rigid removal.
+
 - Share an offline model with `Smith.Review.export/2`. Move connected parts,
   inspect named poses and design variants, replay checked interference and
   include ray-traced stills in one HTML file. See the [review guide](guides/reviews.md).

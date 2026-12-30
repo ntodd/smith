@@ -169,10 +169,32 @@ defmodule Smith.Inspection.Printability do
             {Map.merge(check, %{
                kind: kind,
                inspected_revision: input.finished.revision,
+               placement: placement,
                source_revision: input.printable.revision,
                profile_revision: input.profile.revision
              }), remaining}
         end)
+
+      checks =
+        if compare? and layers.coverage != :complete and
+             not Enum.any?(input.checks, &(&1 in @layers)) do
+          checks ++
+            [
+              %{
+                kind: :layer_coverage,
+                status: :error,
+                models: ["model"],
+                source_revision: layers.source_revision,
+                placement: placement,
+                profile_revision: input.profile.revision,
+                sampling: layers.sampling,
+                coverage: layers.coverage,
+                errors: Enum.map(layers.errors, &%{reason: &1})
+              }
+            ]
+        else
+          checks
+        end
 
       indexed = Enum.with_index(checks, 1) |> Enum.map(fn {c, i} -> Map.put(c, :index, i) end)
 
@@ -265,7 +287,7 @@ defmodule Smith.Inspection.Printability do
       sampling: a.sampling,
       errors: Enum.map(a.errors, &%{reason: &1}),
       findings: Enum.map(findings, &Map.drop(&1, [:lanes, :triangle])),
-      measured: measured,
+      measured: if(a.coverage == :complete, do: measured),
       expected: expected,
       unit: unit
     }
@@ -281,7 +303,8 @@ defmodule Smith.Inspection.Printability do
   defp fallback(_, _, _), do: false
 
   defp max_value(findings, key) do
-    for f <- findings, is_number(f[key]), reduce: 0.0 do
+    for f <- findings, is_number(f[key]), reduce: nil do
+      nil -> f[key]
       acc -> max(acc, f[key])
     end
   end

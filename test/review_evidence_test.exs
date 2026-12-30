@@ -33,6 +33,79 @@ defmodule Smith.ReviewEvidenceTest do
     {Map.new(scene["inspections"], &{&1["name"], &1}), data["meshes"]}
   end
 
+  test "print evidence retains measurements and rejects stale process context", %{tmp_dir: dir} do
+    model = Smith.box(3, 4, 2, at: {1, 2, 3})
+    profile = Smith.PrintProfile.preset(:petg)
+
+    {:ok, r} =
+      Inspection.printability(model,
+        profile: profile,
+        checks: [:unsupported_islands],
+        on_bed: false
+      )
+
+    {reports, _} = export(model, dir, %{print: r})
+    report = reports["print"]
+    assert report["profile"]["revision"] == profile.revision
+    assert report["placement"]["on_bed"] == false
+    assert [%{"findings" => [finding]}] = report["checks"]
+    assert finding["status"] == "failed"
+    assert finding["supported_ends"] == 0
+    assert_in_delta finding["area_mm2"], 12, 1.0e-6
+    refute Map.has_key?(finding, "lanes")
+
+    for stale <- [
+          %{r | profile: Smith.PrintProfile.preset(:pla)},
+          %{r | placement: nil},
+          %{r | profile: %{profile | maximum_bridge: 75}}
+        ] do
+      assert {:error, :revision_mismatch} =
+               Review.export(model,
+                 path: Path.join(dir, "wrong.html"),
+                 inspections: %{print: stale}
+               )
+    end
+  end
+
+  test "whole-print evidence survives a region named model but not a swapped placement", %{
+    tmp_dir: dir
+  } do
+    part =
+      Smith.Part.new(:coupon)
+      |> Smith.Part.region(:model, Smith.box(3, 4, 0.4),
+        material: Smith.Material.new(:ink, color: "#336699")
+      )
+
+    {:ok, r} = Inspection.printability(part, checks: [:floor_thickness])
+    {reports, _} = export(part, dir, %{check: r})
+    assert [%{"status" => "failed"}] = reports["check"]["checks"]
+
+    {:ok, rotated} =
+      Inspection.printability(part, checks: [:floor_thickness], build_direction: {1, 0, 0})
+
+    assert {:error, :revision_mismatch} =
+             Review.export(part,
+               path: Path.join(dir, "swapped.html"),
+               inspections: %{print: %{r | placement: rotated.placement}}
+             )
+  end
+
+  test "a known thickness failure survives incomplete coverage", %{tmp_dir: dir} do
+    model = Smith.box(1, 1, 1)
+
+    {:ok, r} =
+      Inspection.run(%{part: model},
+        checks: [{:thickness, :part, minimum: 2, resolution: 2, max_samples: 2}]
+      )
+
+    {reports, _} = export(model, dir, %{probe: r})
+    [check] = reports["probe"]["checks"]
+    assert check["status"] == "error"
+    assert check["measurement_status"] == "failed"
+    assert_in_delta check["measured"], 1, 1.0e-6
+    assert check["point_a"] != check["point_b"]
+  end
+
   test "descending joint events preserve absolute coordinates and native world intersections", %{
     tmp_dir: dir
   } do

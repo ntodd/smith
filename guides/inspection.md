@@ -6,6 +6,9 @@ These tools work in ordinary Elixir scripts; neither vision nor Livebook is requ
 The complete script is `examples/inspection.exs`; `examples/inspection.livemd`
 provides an interactive version.
 
+For local probes, named feature rules, supported spans and print orientation,
+see [Inspect a print before slicing](printability.md).
+
 ## Named inspection inputs
 
 Names refer to snapshots you supply. They can describe complete parts, intermediate

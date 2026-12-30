@@ -75,13 +75,19 @@ defmodule Smith.Review.Evidence do
   defp summarize(%Inspection{} = run, ctx)
        when is_map(run.sources) and is_map(run.models) and is_list(run.checks) do
     with true <- map_size(run.sources) > 0 and map_size(run.sources) == map_size(run.models),
-         {:ok, models} <- Geometry.collect(Enum.sort(run.sources), &model(&1, run.models, ctx)),
+         model_ctx = model_context(run, ctx),
+         {:ok, models} <-
+           Geometry.collect(Enum.sort(run.sources), &model(&1, run.models, model_ctx)),
          true <- revision(models) == run.revision,
+         true <- is_nil(run.profile) or Smith.PrintProfile.validate(run.profile) == :ok,
+         true <- Enum.all?(run.checks, &print_context?(&1, run)),
          {:ok, checks} <- Geometry.collect(run.checks, &check(&1, ctx, run.sources)) do
       data = %{
         kind: :run,
         status: run.status,
         revision: run.revision,
+        profile: run.profile && Map.take(run.profile, [:name, :material, :revision]),
+        placement: run.placement && Map.take(run.placement, [:rotation, :offset, :on_bed]),
         models: models,
         checks: Enum.map(checks, &elem(&1, 0))
       }
@@ -182,6 +188,13 @@ defmodule Smith.Review.Evidence do
 
   defp summarize(_, _), do: @invalid
 
+  # Printability always binds "model" to the entire part, even when a
+  # material region has that name. Ordinary named runs use region identity.
+  defp model_context(%{placement: %{}}, %{result: %Part.Result{revision: rev}} = ctx),
+    do: %{ctx | leaves: Map.put(ctx.leaves, "model", rev)}
+
+  defp model_context(_, ctx), do: ctx
+
   defp model({name, %{revision: rev} = source}, models, ctx) when is_binary(name) do
     with true <- text?(name) and matches?(name, rev, ctx),
          %{revision: ^rev} = summary <- models[name],
@@ -211,6 +224,32 @@ defmodule Smith.Review.Evidence do
     models |> Enum.map(&{&1.name, &1.revision}) |> :erlang.term_to_binary() |> Geometry.hash()
   end
 
+  defp print_context?(%{} = check, run) do
+    (is_nil(check[:profile_revision]) or
+       (not is_nil(run.profile) and check.profile_revision == run.profile.revision)) and
+      (is_nil(check[:placement]) or check.placement == run.placement)
+  end
+
+  defp print_context?(_, _), do: false
+
+  defp check(
+         %{
+           kind: :measurement,
+           measurement: %Smith.Measure{
+             kind: :thickness,
+             points: [a, b],
+             source_revision: revision
+           }
+         } = c,
+         ctx,
+         sources
+       ) do
+    c
+    |> Map.delete(:measurement)
+    |> Map.merge(%{point_a: a, point_b: b, source_revision: revision})
+    |> check(ctx, sources)
+  end
+
   defp check(%{kind: kind, motion: %{}} = check, ctx, sources)
        when kind in [:travel, :first_contact],
        do: travel(check, ctx, sources)
@@ -230,6 +269,10 @@ defmodule Smith.Review.Evidence do
           :point,
           :point_a,
           :point_b,
+          :feature,
+          :mode,
+          :within,
+          :coverage,
           :topology,
           :excess_mm,
           :region,
@@ -241,15 +284,32 @@ defmodule Smith.Review.Evidence do
 
       data = if is_atom(c[:reason]), do: Map.put(data, :reason, c[:reason]), else: data
 
-      case c do
-        %{sampling: stats} when is_map(stats) ->
-          sampling = Map.take(stats, [:samples, :deflection_mm, :subdivisions, :excluded_samples])
-          errors = for error <- c.errors, do: Map.take(error, [:reason, :region, :solid_index])
-          {:ok, {Map.merge(data, %{sampling: sampling, errors: errors}), []}}
+      data =
+        if is_map(c[:sampling]) do
+          sampling =
+            Map.take(c.sampling, [
+              :samples,
+              :resolution,
+              :resolution_mm,
+              :deflection_mm,
+              :subdivisions,
+              :excluded_samples
+            ])
 
-        _ ->
-          {:ok, {data, []}}
-      end
+          Map.put(data, :sampling, sampling)
+        else
+          data
+        end
+
+      data =
+        if c[:errors], do: Map.put(data, :errors, Enum.map(c.errors, &sample_error/1)), else: data
+
+      data =
+        if c[:findings],
+          do: Map.put(data, :findings, Enum.map(c.findings, &finding/1)),
+          else: data
+
+      {:ok, {with_scope(data, c), []}}
     else
       false -> @mismatch
     end
@@ -257,8 +317,40 @@ defmodule Smith.Review.Evidence do
 
   defp check(_, _, _), do: @invalid
 
+  defp sample_error(reason) when is_atom(reason), do: %{reason: reason}
+  defp sample_error(error), do: Map.take(error, [:reason, :region, :solid_index, :feature])
+
+  defp with_scope(data, %{scope: %{mode: mode, names: names}}),
+    do: Map.put(data, :scope, %{mode: mode, names: names})
+
+  defp with_scope(data, _), do: data
+
+  defp finding(finding) do
+    finding
+    |> Map.take([
+      :classification,
+      :status,
+      :reason,
+      :layer,
+      :span_mm,
+      :maximum_span_mm,
+      :angle,
+      :maximum_angle,
+      :point,
+      :start,
+      :finish,
+      :area_mm2,
+      :supported_ends,
+      :anchor_lengths_mm,
+      :feature
+    ])
+    |> with_scope(finding)
+  end
+
   defp valid_check_source?(%{source_revision: rev, models: [name]}, sources),
     do: match?(%{revision: ^rev}, sources[name])
+
+  defp valid_check_source?(%{findings: _}, _), do: false
 
   defp valid_check_source?(%{status: :error}, _), do: true
 
