@@ -7,7 +7,8 @@ The complete script is `examples/inspection.exs`; `examples/inspection.livemd`
 provides an interactive version.
 
 For local probes, named feature rules, supported spans and print orientation,
-see [Inspect a print before slicing](printability.md).
+see [Inspect a print before slicing](printability.md). To keep requirements in a
+test suite, see [Executable requirements](requirements.md).
 
 ## Named inspection inputs
 
@@ -112,6 +113,7 @@ For mating parts, use `{:clearance, :pin, :socket_body, minimum: 0.1,
 tolerance: 1.0e-6}`. It measures material distance and also checks common volume.
 A pin contained inside solid material has zero distance, but that is interference,
 not a successful zero-clearance fit. Linear and volume tolerances are separate.
+Use `Smith.Inspection.clearance/2` to measure a gap without stating a requirement.
 
 ## Inspect motion
 

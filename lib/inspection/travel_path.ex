@@ -1,10 +1,9 @@
 defmodule Smith.Inspection.TravelPath do
   @moduledoc false
   alias Smith.Plane
-  alias Smith.Inspection.Motion
+  alias Smith.Inspection.{Clearance, Motion}
 
-  # OCCT's linear confusion, independent of the design allowance and the path step.
-  @epsilon 1.0e-7
+  @epsilon Clearance.epsilon()
 
   def inspect_pair(moving, fixed, motion, opts) do
     with {:ok, box} <- OCEx.Internal.envelope(moving),
@@ -96,7 +95,8 @@ defmodule Smith.Inspection.TravelPath do
 
   defp sample(path, at) do
     with {:ok, shape} <- Motion.place(path.moving, path.motion, at),
-         {:ok, nearest, volume, bounds} <- measure(shape, path.fixed, envelope(path, at, at)) do
+         {:ok, nearest, volume, bounds} <-
+           Clearance.measure(shape, path.fixed, envelope(path, at, at)) do
       d = nearest.distance
       interference = volume > path.opts.volume_tolerance
 
@@ -112,29 +112,6 @@ defmodule Smith.Inspection.TravelPath do
          interference: interference,
          violation: d + path.opts.tolerance < path.opts.minimum or interference
        }}
-    end
-  end
-
-  defp measure(a, b, gap) when gap > @epsilon do
-    with {:ok, nearest} <- OCEx.closest_points(a, b), do: {:ok, nearest, 0.0, nil}
-  end
-
-  # Compound boundary distance can miss containment. A common vertex is
-  # a material witness on both bodies, even with no boundary crossing.
-  defp measure(a, b, _) do
-    with {:ok, common} <- OCEx.common(a, b), {:ok, volume} <- OCEx.volume(common) do
-      if volume > 0 do
-        with {:ok, bounds} <- OCEx.bounds(common),
-             {:ok, [vertex | _]} <- OCEx.vertices(common),
-             {:ok, point} <- OCEx.point(vertex) do
-          {:ok, %{distance: 0.0, point_a: point, point_b: point}, volume, bounds}
-        else
-          {:ok, []} -> {:error, :empty_shape}
-          error -> error
-        end
-      else
-        with {:ok, nearest} <- OCEx.closest_points(a, b), do: {:ok, nearest, 0.0, nil}
-      end
     end
   end
 
@@ -209,14 +186,12 @@ defmodule Smith.Inspection.TravelPath do
     from = Plane.scale(dir, a)
     to = Plane.scale(dir, b)
 
-    Enum.reduce(0..2, 0.0, fn i, sum ->
-      low = elem(lo, i) + min(elem(from, i), elem(to, i))
-      high = elem(hi, i) + max(elem(from, i), elem(to, i))
-      d = max(0, max(low - elem(v, i), elem(u, i) - high))
-      sum + d * d
-    end)
-    |> :math.sqrt()
+    swept = {corner(lo, from, to, &min/2), corner(hi, from, to, &max/2)}
+    Clearance.separation(swept, {u, v})
   end
 
   defp envelope(_, _, _), do: 0.0
+
+  defp corner({x, y, z}, {ax, ay, az}, {bx, by, bz}, pick),
+    do: {x + pick.(ax, bx), y + pick.(ay, by), z + pick.(az, bz)}
 end

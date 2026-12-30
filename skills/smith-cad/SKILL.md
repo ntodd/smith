@@ -31,6 +31,16 @@ Build → evaluate → inspect → check → revise:
 - For a slide, turn or joint, use `Smith.Inspection.travel/2`. Inspect each
   obstacle and the coverage: a sampled pass does not establish clearance
   between poses. Use a `:first_contact` requirement for an intentional stop.
+- When a design has requirements to keep, write them as ExUnit tests with
+  `use Smith.Case` before editing the model. Run `mix test` after every change.
+  Do not add `async: true`: native calls run one at a time, so it causes timeouts
+  without saving time.
+  `Requirement failed` calls for a design change. `Requirement not established`
+  means the check could not decide: fix the check first. Read `report.json` for
+  the pose and witness points. Never relax a requirement to get a pass; report
+  one that looks wrong.
+- `assert_first_contact/2` only locates a stop. Use `assert_blocked/2` to show
+  that rigid material is in the way. Neither covers flex or strength.
 - Use `Smith.Inspection.write/3` for JSON and revision-linked PNG observations.
   Text-only agents should read the JSON. Vision-capable agents can also inspect
   the referenced images. Never claim to have inspected an image you did not read.

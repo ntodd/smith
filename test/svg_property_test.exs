@@ -1,5 +1,7 @@
 defmodule Smith.SVGPropertyTest do
-  use ExUnit.Case, async: true
+  # OCEx serializes kernel calls. The grid property makes thousands of short ones,
+  # and beside other geometry tests each would wait its turn until the timeout.
+  use ExUnit.Case, async: false
   use ExUnitProperties
   alias Smith.{Inspection, Material, SVG}
 

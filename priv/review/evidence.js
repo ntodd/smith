@@ -155,7 +155,8 @@ export function mountEvidence(api) {
     const body = guarded(parent, valid, path.joint && !control && !inRange(path.joint.initial)
       ? "The installed pose is outside the checked range."
       : "Restore the installed pose and checked range.");
-    const pass = firstContact ? "Contact observed in range" : continuous ? "Travel verified" : "No violations at samples";
+    const blocked = path.kind === "blocked";
+    const pass = blocked ? "Blocked" : firstContact ? "Contact observed in range" : continuous ? "Travel verified" : "No violations at samples";
     outcome(body, path, pass);
     add(body, "span", sampled ? "Sampled only" : continuous ? "Continuous" : "Inconclusive intervals", "ev-coverage");
     range(body, path, current, valid);
@@ -168,6 +169,7 @@ export function mountEvidence(api) {
       field(body, "Gap lower bound", `${lower > 0 && lower <= bound ? lower : bound} mm`);
     }
     if (firstContact) field(body, "Contact target (progress)", `${q(path.expected)} ± ${q(path.tolerance)}`);
+    else if (blocked) field(body, "Required", "Material in the way");
     else field(body, "Required gap", `≥ ${quantity(path.minimum)}`);
     const details = add(body, "details");
     add(details, "summary", `${analysis.evaluations} evaluations · ${words(analysis.method)}`);
@@ -317,7 +319,7 @@ export function mountEvidence(api) {
   for (const report of scene.inspections) {
     const block = add(root, "div", null, "ev-report");
     add(block, "h3", report.name);
-    if (report.kind === "travel") {
+    if (report.kind === "travel" || report.kind === "blocked") {
       travel(block, report);
     } else if (report.kind === "run") {
       if (report.profile) {

@@ -12,6 +12,7 @@ browser or GPU. Check report.status, not just the outer {:ok, report} tuple.
 - [Livebook catalog](https://hexdocs.pm/smith/livebook.md): lessons ordered by topic and complexity.
 - [Agent modeling guide](https://hexdocs.pm/smith/agent-modeling.md): workflow, tool selection, and limits.
 - [Inspection and validation](https://hexdocs.pm/smith/inspection.md): runnable reporting and measurement examples.
+- [Executable requirements](https://hexdocs.pm/smith/requirements.md): write requirements as ExUnit tests and read their failures.
 - [Full API index](https://hexdocs.pm/smith/llms.txt): ExDoc-generated Markdown documentation.
 - [Smith CAD skill](skills/smith-cad/SKILL.md): optional instructions for skill-aware coding harnesses.
 
@@ -19,6 +20,7 @@ browser or GPU. Check report.status, not just the outer {:ok, report} tuple.
 
 - [Smith](https://hexdocs.pm/smith/Smith.md): modeling recipes and snapshot reuse.
 - [Inspection](https://hexdocs.pm/smith/Smith.Inspection.md): named sources, checks, topology pages, and artifacts.
+- [Requirement assertions](https://hexdocs.pm/smith/Smith.Case.md): clearance, travel, stops, retention and printability in ExUnit.
 - [Measurements](https://hexdocs.pm/smith/Smith.Measure.md): geometry-derived values and anchors.
 - [Headless rendering](https://hexdocs.pm/smith/Smith.Render.md): standard PNG views and colored stages.
 - [Drawings](https://hexdocs.pm/smith/Smith.Drawing.md): orthographic SVG/DXF and measured SVG annotations.

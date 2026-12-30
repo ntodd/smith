@@ -6,6 +6,8 @@ defmodule Smith.MixProject do
       app: :smith,
       version: "0.5.0",
       elixir: "~> 1.18",
+      # Smith.Case runs only inside a consumer's test suite, which has loaded ExUnit.
+      elixirc_options: [no_warn_undefined: [ExUnit.AssertionError]],
       name: "Smith",
       description:
         "Composable, native Elixir CAD with sketches, assemblies, and verified printable exports",
@@ -55,6 +57,7 @@ defmodule Smith.MixProject do
           "guides/forming.md",
           "guides/projection.md",
           "guides/inspection.md",
+          "guides/requirements.md",
           "guides/printability.md",
           "guides/reviews.md",
           "guides/drawings.md",
@@ -90,7 +93,7 @@ defmodule Smith.MixProject do
           Modeling:
             ~r/guides\/(modeling|sketches|mechanical-parts|pockets|extrusion|paths-and-shells|forming|projection)\.md/,
           "Inspect and deliver":
-            ~r/guides\/(inspection|printability|reviews|drawings|exporting)\.md/,
+            ~r/guides\/(inspection|requirements|printability|reviews|drawings|exporting)\.md/,
           Assemblies: ~r/guides\/(assemblies|joints)\.md/,
           "Livebook lessons": ~r/examples\/(?!raspberry-pi|iphone)/,
           "Complete projects and studies": ~r/examples\/(raspberry-pi|iphone)/,
@@ -117,6 +120,7 @@ defmodule Smith.MixProject do
           ],
           Selection: [Smith.Selector],
           Inspection: [Smith.Inspection, Smith.Measure, Smith.Render],
+          Verification: [Smith.Case],
           Printing: [
             Smith.PrintProfile,
             Smith.PrintPlacement,
