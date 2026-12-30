@@ -504,6 +504,9 @@ defmodule Smith do
   including where members overlap. An empty list evaluates to an empty
   compound. Use `fuse/2` to unite material, or `Smith.Assembly` to name
   parts and export them separately.
+
+  Do not cut or fuse a compound whose solids overlap. The result can be wrong
+  without an error. Fuse the members first, or cut each one.
   """
   @doc group: "Modeling"
   @spec compound([Model.t()]) :: Model.t()
@@ -982,6 +985,31 @@ defmodule Smith do
     do: shape |> Smith.Selector.inspect(:faces, selector) |> Options.label(:inspect_faces)
 
   @doc """
+  Splits an evaluated result into one result per solid.
+
+  Use this to take an imported assembly or a `compound/1` apart. Pass each
+  solid to `from_result/1` to model with it, or to give it a name in a
+  `Smith.Assembly`. Every solid stays where it was and has its own revision.
+
+  Solids come in the native order of the shape. That order can change when the
+  shape does, so tell them apart by position or size. A result without solids,
+  such as a face, returns an empty list.
+
+      iex> kit = Smith.compound([Smith.box(20, 10, 4), Smith.box(2, 2, 12, at: {30, 0, 0})])
+      iex> {:ok, result} = Smith.evaluate(kit)
+      iex> {:ok, [plate, pin]} = Smith.solids(result)
+      iex> drilled = Smith.from_result(plate) |> Smith.hole(on: :top, diameter: 3, through: :all)
+      iex> {:ok, _} = Smith.evaluate(drilled)
+      iex> OCEx.bounds(pin.shape)
+      {:ok, {{30.0, 0.0, 0.0}, {32.0, 2.0, 12.0}}}
+  """
+  @doc group: "Topology"
+  @spec solids(Result.t()) :: {:ok, [Result.t()]} | {:error, atom()}
+  def solids(%Result{shape: shape}) do
+    with {:ok, solids} <- OCEx.solids(shape), do: Geometry.collect(solids, &Geometry.snapshot/1)
+  end
+
+  @doc """
   Appends a world-coordinate translation in millimeters.
 
   The source recipe remains unchanged. Transformation order matters:
@@ -1297,7 +1325,10 @@ defmodule Smith do
 
   A file with several solids or an assembly arrives as one combined shape, with
   each instance in place. Product names, the assembly tree, colors and materials
-  are not read. `OCEx.solids/1` lists the solids of the evaluated shape.
+  are not read. Take the evaluated shape apart with `solids/1` to work on its parts.
+  Do that before you cut or fuse an assembly whose parts overlap, such as a press
+  fit or a screw in its thread. On the combined shape the result can be wrong
+  without an error.
 
   A file that is missing, truncated or not STEP returns
   `%Smith.Error{operation: :from_step, reason: :io_error}`. One that can be read

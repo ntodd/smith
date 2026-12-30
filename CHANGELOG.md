@@ -36,6 +36,8 @@
   `Smith.from_step("part.step") |> Smith.cut(tool)`. Sizes are converted to millimeters,
   and an edited file is picked up by the next evaluation. An assembly arrives as one
   combined shape. See [importing](guides/exporting.md#import-a-step-file).
+- Split an evaluated result into one result per solid with `Smith.solids/1`, for
+  example to name the parts of an imported assembly.
 - State a design's requirements as ExUnit tests with `Smith.Case`. Check gaps,
   containment, travel, stops, retention and printability. A failure reports the
   measurement, the shortfall and the offending pose, and writes a JSON report

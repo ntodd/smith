@@ -250,7 +250,7 @@ large file, evaluate the import once and place `Smith.from_result(result)` inste
   the wrong unit. Check a known dimension with `Smith.Measure.extent/2`.
 - **Assemblies.** A file with several solids or an assembly arrives as one combined
   shape, with every instance in place. Product names, the assembly tree, colors and
-  materials are dropped. `OCEx.solids/1` lists the solids of the evaluated shape.
+  materials are dropped. See [below](#take-an-imported-assembly-apart) for its parts.
 - **Failures.** A missing, truncated or non-STEP file gives a `Smith.Error` with
   `operation: :from_step` and `reason: :io_error`. A file that can be read but holds no
   valid geometry gives `:invalid_shape`.
@@ -258,6 +258,45 @@ large file, evaluate the import once and place `Smith.from_result(result)` inste
   parser takes the VM down with it. Read files you don't trust in a separate OS process.
 
 STL, 3MF and OBJ files hold triangles rather than CAD surfaces and cannot be imported.
+
+### Take an imported assembly apart
+
+One shape is enough when the assembly is a fixed object, such as a motor that you
+make room for. To name its parts, move them or change one of them, split the evaluated
+import with `Smith.solids/1`:
+
+```elixir
+{:ok, kit} =
+  Smith.compound([Smith.box(20, 10, 4), Smith.box(2, 2, 12, at: {30, 4, 0})])
+  |> Smith.evaluate()
+
+{:ok, _} = Smith.export(kit, "kit.step")
+
+{:ok, imported_kit} = Smith.from_step("kit.step") |> Smith.evaluate()
+{:ok, [plate, pin]} = Smith.solids(imported_kit)
+
+drilled_plate =
+  Smith.from_result(plate) |> Smith.hole(on: :top, diameter: 2.4, through: :all)
+
+parts =
+  Smith.Assembly.new(:kit)
+  |> Smith.Assembly.part(:plate, drilled_plate)
+  |> Smith.Assembly.part(:pin, Smith.from_result(pin))
+```
+
+<div class="smith-doc-preview" data-preview="exporting-import-parts" data-model="parts" data-label="Imported kit with named parts">
+<p>Interactive preview available in HexDocs.</p>
+</div>
+
+The solids have no names and their order can change with the file, so check a size or
+position before you rely on it.
+
+> #### Overlapping parts {: .warning}
+>
+> Parts of a vendor assembly often overlap a little, as in a press fit or a screw in
+> its thread. Do not cut or fuse the combined shape then. The result can be wrong
+> without an error, for example a hole that is not there. Split it first, and cut
+> each solid or fuse them one by one.
 
 ## Two-dimensional views
 
