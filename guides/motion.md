@@ -19,12 +19,13 @@ cabinet =
   )
   |> Assembly.part(:drawer, Smith.box(36, 53, 17, at: {-36.5, 3.5, 3.5}))
   |> Assembly.part(:door, Smith.box(3, 60, 24, at: {0.5, 0, 0}))
-  |> Assembly.joint(:rail, on: :case, at: Plane.yz())
-  |> Assembly.joint(:hinge, on: :case, at: Plane.new(normal: {0, 0, -1}, origin: {0.5, 0, 0}))
-  |> Assembly.joint(:slide, on: :drawer, at: Plane.yz())
-  |> Assembly.joint(:door, on: :door, at: Plane.new(normal: {0, 0, -1}, origin: {0.5, 0, 0}))
-  |> Assembly.connect(:slide, to: :rail, kind: :linear, limits: [offset: {-1.5, 30}])
-  |> Assembly.connect(:door, to: :hinge, kind: :revolute, limits: [angle: {0, 110}])
+  |> Assembly.attach(:drawer, on: :case, name: :slide,
+    at: Plane.yz(), kind: :linear, limits: [offset: {-1.5, 30}]
+  )
+  |> Assembly.attach(:door, on: :case,
+    at: Plane.new(normal: {0, 0, -1}, origin: {0.5, 0, 0}),
+    kind: :revolute, limits: [angle: {0, 110}]
+  )
   |> Smith.Case.evaluate!()
 
 opening =

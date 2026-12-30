@@ -23,17 +23,20 @@ lid =
   |> Assembly.part(:shell, shell)
   |> Assembly.part(:insert, insert, exploded_offset: {0, 0, 31})
   |> Assembly.part(:lid, lid, exploded_offset: {0, 0, 62})
-  |> Assembly.joint(:guide, on: :shell, at: Plane.yz())
-  |> Assembly.joint(:lid_travel, on: :lid, at: Plane.yz())
-  |> Assembly.connect(:lid_travel,
-    to: :guide,
+  |> Assembly.attach(:lid,
+    on: :shell,
+    name: :lid_travel,
+    at: Plane.yz(),
     kind: :linear,
     offset: 54,
     limits: [offset: {0, 114}]
   )
-  |> Assembly.joint(:seat, on: :shell)
-  |> Assembly.joint(:insert_height, on: :insert)
-  |> Assembly.connect(:insert_height, to: :seat, kind: :linear, limits: [offset: {0, 35}])
+  |> Assembly.attach(:insert,
+    on: :shell,
+    name: :insert_height,
+    kind: :linear,
+    limits: [offset: {0, 35}]
+  )
   |> Smith.evaluate()
 
 {:ok, travel} =
