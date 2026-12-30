@@ -11,4 +11,5 @@ defmodule Smith.DocumentationTest do
   doctest Smith.Drawing
   doctest Smith.Mesh
   doctest Smith.Kino
+  doctest Smith.Inspection
 end

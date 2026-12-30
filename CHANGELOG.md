@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- State a design's requirements as ExUnit tests with `Smith.Case`. Check gaps,
+  containment, travel, stops, retention and printability. A failure reports the
+  measurement, the shortfall and the offending pose, and writes a JSON report
+  and an offline review. Follow [executable requirements](guides/requirements.md)
+  and the sliding box example.
+- Measure the gap between two bodies with `Smith.Inspection.clearance/2`.
+  Serialize `Smith.Inspection.travel/2` reports with `Smith.Inspection.json/1`.
+- Clearance checks report 0 mm for a part buried inside a compound. The check
+  already failed on overlap, but reported the distance to the nearest surface.
 - Check walls, lettering, local thickness, bridges, overhangs and unsupported
   starts against a calibrated print profile. Compare orientations and open
   failed measurements in an offline review. Add breakaway supports to STL

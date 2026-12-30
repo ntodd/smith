@@ -202,6 +202,18 @@ test('joint travel without controls checks the installed pose against range and 
   assert.equal(await report('between').locator('.ev-current').isVisible(), true);
 });
 
+test('retention shows a collision as the wanted outcome', async t => {
+  const page = await open(t, 'Retention');
+  const report = page.locator('.ev-report').filter({has: page.getByRole('heading', {name: 'retention'})});
+  assert.match(await report.innerText(), /Blocked/);
+  assert.match(await report.innerText(), /Material in the way/);
+  assert.doesNotMatch(await report.innerText(), /Failed|Required gap|Travel verified|No violations/);
+  // The rod meets the stop at 3 mm; samples are 0.15 mm apart from 2 mm.
+  const collision = report.getByRole('button', {name: 'First collision · 3.05 mm'});
+  await collision.click();
+  assert.match(await report.innerText(), /0.05 mm³ overlap/);
+});
+
 test('pocket, failed thickness checks and material differences remain inspectable offline', async t => {
   const page = await open(t, 'Pocket');
   const panel = page.locator('.evidence');

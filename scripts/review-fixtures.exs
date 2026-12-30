@@ -198,6 +198,15 @@ latch =
     path: Path.join(dir, "FixedEvidence.html")
   )
 
+held = Smith.Case.assert_blocked(latch, joint: :pin, offset: {2, 5}, against: :stop)
+
+{:ok, _} =
+  Smith.Review.export(latch,
+    controls: [pin: [step: 1]],
+    inspections: %{retention: held},
+    path: Path.join(dir, "Retention.html")
+  )
+
 {:ok, _} =
   Smith.Review.export(slide,
     path: Path.join(dir, "Studio.html"),

@@ -312,6 +312,23 @@ defmodule Smith.Inspection do
   def travel(source, opts), do: Smith.Inspection.Travel.inspect_source(source, opts)
 
   @doc """
+  Measures the material gap between two bodies without stating a requirement.
+
+  Returns `:measured` (mm), the nearest points `:point_a` and `:point_b`,
+  `:interference_mm3`, the `:bounds` of any overlap and both `:revisions`.
+  Overlapping bodies measure 0.0 mm, as do bodies in contact: read the
+  interference volume to tell them apart. A distance says nothing about how
+  deep the parts intersect. Overlapping members within one input count once.
+  Both inputs need solids, otherwise returns `:wrong_shape_type`.
+
+      iex> {:ok, gap} = Smith.Inspection.clearance(Smith.box(2, 2, 2), Smith.box(2, 2, 2, at: {2.5, 0, 0}))
+      iex> {gap.measured, gap.interference_mm3}
+      {0.5, 0.0}
+  """
+  @spec clearance(Measure.source(), Measure.source()) :: {:ok, map()} | {:error, term()}
+  def clearance(a, b), do: Smith.Inspection.Clearance.query(a, b)
+
+  @doc """
   Inspects a proposed `Smith.pocket/3` in the original, uncut stock.
 
   Accepts the modeling options plus `travel/2` analysis settings: `minimum:`
@@ -441,8 +458,11 @@ defmodule Smith.Inspection do
   Includes schema version 1, millimeter units, status, source revisions, model
   summaries, and check outcomes. Coordinates become arrays. The report revision
   identifies its named geometry set, not its checks or artifact options.
+
+  Also accepts a `travel/2` report. Its JSON has `"kind": "travel"` and omits
+  the native snapshots needed by `travel_pose/2`.
   """
-  @spec json(t()) :: {:ok, String.t()} | {:error, term()}
+  @spec json(t() | map()) :: {:ok, String.t()} | {:error, term()}
   def json(%__MODULE__{} = report) do
     data = %{
       schema_version: 1,
@@ -455,6 +475,15 @@ defmodule Smith.Inspection do
 
     data = if report.profile, do: Map.put(data, :profile, report.profile), else: data
     data = if report.placement, do: Map.put(data, :placement, report.placement), else: data
+    {:ok, data |> Geometry.json() |> JSON.encode!()}
+  end
+
+  def json(%{motion: %{}, obstacles: %{}, analysis: %{}, status: _} = travel) do
+    data =
+      travel
+      |> Map.delete(:sources)
+      |> Map.merge(%{schema_version: 1, units: "mm", kind: Map.get(travel, :kind, :travel)})
+
     {:ok, data |> Geometry.json() |> JSON.encode!()}
   end
 
@@ -716,11 +745,7 @@ defmodule Smith.Inspection do
          true <- is_number(minimum) and minimum >= 0 and is_number(vt) and vt >= 0,
          {:ok, a_result} <- fetch(sources, a),
          {:ok, b_result} <- fetch(sources, b),
-         :ok <- solids(a_result.shape),
-         :ok <- solids(b_result.shape),
-         {:ok, distance} <- OCEx.closest_points(a_result.shape, b_result.shape),
-         {:ok, common} <- OCEx.common(a_result.shape, b_result.shape),
-         {:ok, volume} <- OCEx.volume(common) do
+         {:ok, distance, volume, _} <- Smith.Inspection.Clearance.between(a_result, b_result) do
       extra =
         Map.merge(distance, %{unit: :mm, interference_mm3: volume, volume_tolerance: vt})
         |> Map.delete(:distance)

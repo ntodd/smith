@@ -91,7 +91,7 @@ defmodule Smith.Geometry do
 
   def inspection_result(source), do: result(source)
 
-  def fetch(sources, name) when is_atom(name) or is_binary(name) do
+  def fetch(sources, name) when (is_atom(name) and not is_nil(name)) or is_binary(name) do
     case Map.fetch(sources, to_string(name)) do
       {:ok, r} -> {:ok, r}
       :error -> {:error, :unknown_model}

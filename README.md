@@ -100,6 +100,29 @@ explains the script workflow. ExDoc publishes [llms.txt](https://hexdocs.pm/smit
 and Markdown API pages; the package also includes an optional
 [Smith CAD skill](skills/smith-cad/SKILL.md).
 
+## Test that the design still works
+
+```elixir
+ExUnit.start(autorun: false)
+
+defmodule MountTest do
+  use Smith.Case
+
+  test "an M8 bolt clears the hole" do
+    plate = Smith.box(60, 40, 5) |> Smith.hole(on: :top, diameter: 8.6, through: :all)
+    bolt = Smith.cylinder(4, 20, at: {30, 20, -5})
+    assert_clearance %{bolt: bolt, plate: plate}, :bolt, :plate, minimum: 0.25
+  end
+end
+
+%{failures: 0} = ExUnit.run()
+```
+
+`Smith.Case` states requirements as ExUnit tests: gaps, travel, stops, retention
+and printability. A failure prints the measurement, the shortfall and the pose,
+and writes an offline review of the problem. See
+[executable requirements](guides/requirements.md).
+
 ## Check a print before slicing
 
 ```elixir

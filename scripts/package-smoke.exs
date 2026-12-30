@@ -33,6 +33,21 @@ tag = Smith.Sketch.slot(40,16) |> Smith.extrude(2) |> Smith.fuse(Smith.extrude(t
 IO.puts("Verified archive-installed font snapshots, measured text, previews and raised-letter export")
 
 false = Code.ensure_loaded?(Kino)
+true = Code.ensure_loaded?(Smith.Case)
+false = List.keymember?(Application.started_applications(), :ex_unit, 0)
+ExUnit.start(autorun: false)
+defmodule PackagedRequirement do
+  use Smith.Case
+  test "a requirement can fail and explain itself", %{tmp_dir: dir} do
+    parts = %{a: Smith.box(1, 1, 1), b: Smith.box(1, 1, 1, at: {1.1, 0, 0})}
+    assert_clearance(parts, :a, :b, minimum: 0.1)
+    error = assert_raise(ExUnit.AssertionError, fn -> assert_clearance(parts, :a, :b, minimum: 1) end)
+    assert error.message =~ "Requirement failed"
+    assert [_] = Path.wildcard(Path.join(dir, "*/review.html"))
+  end
+end
+%{failures: 0, total: 1} = ExUnit.run()
+IO.puts("Verified archive-installed requirement assertions without a runtime ExUnit dependency")
 {:ok, review} = Smith.Review.export(inlay, path: "output/Review.html")
 true = File.stat!(review.path).size == review.bytes
 true = review.revision == inlay.revision

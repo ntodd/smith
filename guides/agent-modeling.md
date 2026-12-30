@@ -17,7 +17,9 @@ vision are optional. Start with the [inspection guide](inspection.html).
 5. Write a revision-linked report with `Smith.Inspection.write/3`. Read the JSON;
    inspect its PNGs when vision is available. Use sections and stage differences
    to investigate a failure, then rerun the same requirements after the edit.
-6. Export printable geometry with `Smith.export/3`, which runs mesh and STEP
+6. Keep lasting requirements as tests with `Smith.Case`, so the next edit is checked
+   against them. See [executable requirements](requirements.md#work-with-a-coding-agent).
+7. Export printable geometry with `Smith.export/3`, which runs mesh and STEP
    readback checks. A valid CAD solid alone does not establish printability.
 
 ## Measurements and checks
@@ -33,6 +35,9 @@ vision are optional. Start with the [inspection guide](inspection.html).
 | Do mating parts clear? | A clearance check, including its interference volume |
 | Does a moving part clear its neighbors? | `Smith.Inspection.travel/2`; check `analysis.coverage` and unresolved intervals |
 | Can a tool lift out of an insert? | Use [pockets](pockets.md) and `Smith.Inspection.pocket/3` on the original stock. Check each tool's travel coverage. |
+| How far apart are two bodies? | `Smith.Inspection.clearance/2`; read the overlap volume when the gap is 0 |
+| Does the design still meet its requirements? | `mix test` with [`Smith.Case`](requirements.md) assertions |
+| Does a latch hold? | `Smith.Case.assert_blocked/2` along each escape direction; rigid geometry only |
 | Where does a stop engage? | A `:first_contact` check. For replay, keep a separate `Smith.Inspection.travel/2` result. |
 | What did this operation change? | `Smith.Inspection.compare/2` |
 | What is inside this part? | `Smith.section/2`, then inspect, measure, draw, or render the result |
