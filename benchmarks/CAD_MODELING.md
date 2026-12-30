@@ -22,12 +22,14 @@ final values are ten-sample medians after warmup, in
 are outside the timers. These are approximately 2.0× and 4.4× improvements.
 The public model files are unchanged.
 
-The internal evaluation plan groups runs of three or more compatible cuts or
-fusions. Tools must contain only whitelisted, self-contained geometry operations.
-Selectors, callbacks, retained snapshots and unknown operations are barriers.
-Nodes retain their original indices; preparation or native batch failure falls
-back to the original operations to recover the original error context. Older
-OCEx releases without batching support evaluate those nodes sequentially.
+The internal evaluation plan groups runs of three or more cuts or fusions. Tools
+with callbacks are barriers. Every tool is built once, in recipe order. A run
+ends at a tool that overlaps two others in it, because intersections between
+tools cost more than batching saves, and at an empty tool. Tools retain their
+original indices. A tool that cannot be built is reported after the run before
+it, and a native batch that fails is applied tool by tool, which recovers the
+original error context. Older OCEx releases without batching support evaluate
+the tools sequentially.
 Two-operation groups remain sequential: batching the clip's pairs did not help
 in the follow-up measurements.
 
@@ -144,7 +146,7 @@ fixtures to ignored `output/benchmarks/` for the measurements script. All timed
 model evaluations create new shapes. Setup, functional verification, and geometry
 comparisons are outside the timer. The batching rewrite in the benchmark accesses
 internal recipe data only for controlled experiments; it is not a supported API.
-Use the public `cut_many`/`fuse_many` functions in actual recipes.
+Use `Smith.cut/2` and `Smith.fuse/2` with a list of tools in actual recipes.
 
 The original Smith source can be replayed in a separate VM:
 

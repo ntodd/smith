@@ -1020,8 +1020,9 @@ defmodule Smith do
   Unites a model with one tool recipe or an ordered list of recipes.
 
   Tools are evaluated in order and united with the body with same-domain
-  cleanup. Compatible consecutive operations are automatically grouped.
-  An empty list returns the original recipe. Disjoint
+  cleanup. Three or more in a row can become one native operation. Tools with a
+  callback, such as a selector function, and tools that crowd the same place are
+  applied one at a time. An error still names the step of the tool that caused it. An empty list returns the original recipe. Disjoint
   inputs can leave multiple solids; this does not fail evaluation.
 
       iex> base = Smith.box(10, 10, 2)
@@ -1045,8 +1046,10 @@ defmodule Smith do
   @doc """
   Subtracts one tool recipe or an ordered list from the current body.
 
-  Subtractions include same-domain cleanup; compatible consecutive operations
-  are automatically grouped. An empty list returns
+  Subtractions include same-domain cleanup. Three or more in a row can become one
+  native operation. Tools with a callback, such as a selector function, and tools
+  that crowd the same place are applied one at a time. An error still names the
+  step of the tool that caused it. An empty list returns
   the original recipe. A missed tool can leave the geometry unchanged, and
   removing all material can produce an empty compound. Use `hole/2` when
   a missed circular through-cut should fail explicitly.
@@ -1064,14 +1067,15 @@ defmodule Smith do
   @doc """
   Subtracts a list of tool recipes in one native Boolean operation.
 
-  This explicitly requests a single batch; ordinary `cut/2` recipes are
-  already optimized automatically when compatible. Tools
+  Use `cut/2`, which takes a list as well, groups the tools itself and reports the step
+  of the tool that failed. This function is one step, so its errors name no tool. Tools
   are evaluated in list order; overlapping tools are subtracted once. Cleanup
   runs once on the final result. Empty lists leave the recipe unchanged.
   Intermediate topology and failure step numbers can differ from sequential
   operations. Requires an OCEx version providing `OCEx.cut_many/2`; otherwise
   evaluation returns an error with reason `:unsupported_operation`.
   """
+  @deprecated "Use Smith.cut/2 with a list of tools"
   @spec cut_many(Model.t(), [Model.t()]) :: Model.t()
   def cut_many(%Model{} = model, []), do: model
   def cut_many(model, tools), do: append(model, :cut_many, [tools])
@@ -1079,12 +1083,13 @@ defmodule Smith do
   @doc """
   Unites a body and tool recipes in one native Boolean operation.
 
-  Tools are evaluated in list order and may overlap each other. Cleanup runs
-  once, and disconnected solids remain separate. Empty lists leave the recipe
-  unchanged. Ordinary `fuse/2` recipes are optimized automatically and retain
-  original recipe-step errors. Requires an OCEx version providing `OCEx.fuse_many/2`;
+  Use `fuse/2`, which takes a list as well, groups the tools itself and reports the step
+  of the tool that failed. This function is one step, so its errors name no tool. Tools
+  are evaluated in list order and may overlap each other. Cleanup runs once, and disconnected solids remain separate. Empty lists leave the recipe
+  unchanged. Requires an OCEx version providing `OCEx.fuse_many/2`;
   otherwise evaluation returns reason `:unsupported_operation`.
   """
+  @deprecated "Use Smith.fuse/2 with a list of tools"
   @spec fuse_many(Model.t(), [Model.t()]) :: Model.t()
   def fuse_many(%Model{} = model, []), do: model
   def fuse_many(model, tools), do: append(model, :fuse_many, [tools])
@@ -1307,7 +1312,7 @@ defmodule Smith do
 
   Evaluation is synchronous. Compatible Boolean runs are grouped automatically;
   repeated self-contained geometry is reused within the call, including copies
-  with different placements. Callback-containing recipes are not memoized.
+  with different placements. Recipes with callbacks or sketches are not memoized.
   Native shape reuse ends with the evaluation. A bounded, expiring cache of
   serialized pure prefixes can also avoid rebuilding unchanged work across edits.
   Adjacent rigid transforms are composed before transforming the geometry.
@@ -1456,23 +1461,91 @@ defmodule Smith do
     recover_group(result, nodes, context)
   end
 
-  defp evaluate_group([{{operation, _}, _} | _] = nodes, {:ok, body, _} = context) do
-    native = if operation == :cut, do: :cut_many, else: :fuse_many
-    tools = Enum.map(nodes, fn {{_, [tool]}, _} -> tool end)
+  defp evaluate_group([{{operation, _}, _} | _] = nodes, context),
+    do: evaluate_tools(nodes, operation, [], context)
 
-    result =
-      speculative(fn ->
-        if Code.ensure_loaded?(OCEx) and function_exported?(OCEx, native, 2) do
-          with {:ok, shapes} <- evaluate_edges(tools),
-               {:ok, result} <- apply(OCEx, native, [body, shapes]),
-               {:ok, result} <- OCEx.clean(result),
-               do: {:ok, result, nil}
+  # Every tool is built once, in recipe order, and joins the run in front of it unless
+  # it is crowded there. A tool that cannot be built waits for that run, because a step
+  # in it may fail first.
+  defp evaluate_tools([], operation, run, context), do: apply_run(run, operation, context)
+
+  defp evaluate_tools([{{_, [tool]}, index} | rest], operation, run, context) do
+    case prepare_tool(tool) do
+      {:ok, shape, nil} ->
+        with {:ok, _, _} = context <- apply_run(run, operation, context),
+             {:ok, _, _} = context <- apply_run([{index, shape, nil}], operation, context),
+             do: evaluate_tools(rest, operation, [], context)
+
+      {:ok, shape, box} ->
+        if Smith.EvaluationPlan.crowded?(box, run) do
+          with {:ok, _, _} = context <- apply_run(run, operation, context),
+               do: evaluate_tools(rest, operation, [{index, shape, box}], context)
         else
-          :sequential
+          evaluate_tools(rest, operation, [{index, shape, box} | run], context)
         end
-      end)
 
-    recover_group(result, nodes, context)
+      {:error, reason} ->
+        with {:ok, _, _} <- apply_run(run, operation, context),
+             do: {:error, step_error(reason, operation, index)}
+
+      {:raised, exception, stacktrace} ->
+        with {:ok, _, _} <- apply_run(run, operation, context),
+             do: reraise(exception, stacktrace)
+    end
+  end
+
+  defp prepare_tool(tool) do
+    with {:ok, shape} <- evaluate_shape(tool) do
+      case Geometry.envelope(shape) do
+        {:ok, box} -> {:ok, shape, box}
+        # An empty tool has no box, and is applied alone. See apply_run/3.
+        _ -> {:ok, shape, nil}
+      end
+    end
+  rescue
+    exception -> {:raised, exception, __STACKTRACE__}
+  end
+
+  # The run is newest first. Two tools cost more in a batch than one after the other.
+  defp apply_run([_, _, _ | _] = run, operation, {:ok, body, _} = context) do
+    native = if operation == :cut, do: :cut_many, else: :fuse_many
+    tools = run |> Enum.reverse() |> Enum.map(fn {_, shape, _} -> shape end)
+
+    # A native batch leaves a mark on an empty shape, which changes the revision of a
+    # result that the caller may still hold.
+    batch = fn ->
+      with {:ok, _} <- Geometry.envelope(body), do: boolean_batch(native, body, tools)
+    end
+
+    case speculative(batch) do
+      {:ok, shape} -> {:ok, shape, nil}
+      _ -> apply_tools(run, operation, context)
+    end
+  end
+
+  defp apply_run(run, operation, context), do: apply_tools(run, operation, context)
+
+  defp apply_tools(run, operation, context) do
+    run
+    |> Enum.reverse()
+    |> Enum.reduce_while(context, fn {index, tool, _}, {:ok, body, _} ->
+      case boolean(operation, body, tool) do
+        {:ok, shape} -> {:cont, {:ok, shape, nil}}
+        {:error, reason} -> {:halt, {:error, step_error(reason, operation, index)}}
+      end
+    end)
+  end
+
+  defp boolean(operation, body, tool) do
+    with {:ok, shape} <- apply(OCEx, operation, [body, tool]), do: OCEx.clean(shape)
+  end
+
+  defp boolean_batch(native, body, tools) do
+    if Code.ensure_loaded?(OCEx) and function_exported?(OCEx, native, 2) do
+      with {:ok, shape} <- apply(OCEx, native, [body, tools]), do: OCEx.clean(shape)
+    else
+      {:error, :unsupported_operation}
+    end
   end
 
   defp transform_steps(nodes) do
@@ -1495,7 +1568,7 @@ defmodule Smith do
   defp speculative(fun) do
     fun.()
   rescue
-    # Only callback-free optimization attempts run here. Replay outside this
+    # Only attempts without callbacks run here. Replay outside this
     # rescue so the original first failure (including an exception) survives.
     _ -> :sequential
   end
@@ -1548,7 +1621,9 @@ defmodule Smith do
   `.step` and `.stp` write STEP; `.stl` writes binary STL. Other extensions,
   including `.3mf`, return `{:error, :unsupported_format}`.
 
-  Returns `{:ok, :ok}` on success. Existing files are overwritten and the
+  Returns `{:ok, file}`: the `path` as you gave it, the size of the file in `bytes`,
+  and the `revision` of the geometry in it. A result with another shape or revision than
+  it was evaluated with returns `:revision_mismatch`. Existing files are overwritten and the
   parent directory must already exist. STL uses OCEx defaults of 0.1 mm
   linear and 0.5 rad angular deflection. This function does not perform the
   bundle's mesh/STEP checks or update a manifest.
@@ -1556,12 +1631,21 @@ defmodule Smith do
   For 3MF, configurable mesh settings, and print placement, use `export/3`.
   """
   @doc group: "Evaluation and export"
-  @spec export(Result.t(), String.t()) :: {:ok, :ok} | {:error, atom()}
-  def export(%Result{shape: shape}, path) do
+  @spec export(Result.t(), String.t()) ::
+          {:ok, %{path: String.t(), bytes: pos_integer(), revision: String.t()}}
+          | {:error, atom()}
+  def export(%Result{shape: shape} = result, path) do
+    with {:ok, write} <- writer(path),
+         {:ok, %{revision: revision}} <- Geometry.result(result),
+         {:ok, :ok} <- write.(shape, path),
+         {:ok, %{size: bytes}} <- File.stat(path),
+         do: {:ok, %{path: path, bytes: bytes, revision: revision}}
+  end
+
+  defp writer(path) do
     case String.downcase(Path.extname(path)) do
-      ".step" -> OCEx.write_step(shape, path)
-      ".stp" -> OCEx.write_step(shape, path)
-      ".stl" -> OCEx.write_stl(shape, path)
+      step when step in [".step", ".stp"] -> {:ok, &OCEx.write_step/2}
+      ".stl" -> {:ok, &OCEx.write_stl/2}
       _ -> {:error, :unsupported_format}
     end
   end
@@ -1803,19 +1887,11 @@ defmodule Smith do
     do: apply(OCEx, op, [body | args])
 
   defp apply_operation(op, body, [%Model{} = tool]) when op in [:fuse, :cut, :common] do
-    with {:ok, tool_shape} <- evaluate_shape(tool),
-         {:ok, shape} <- apply(OCEx, op, [body, tool_shape]),
-         do: OCEx.clean(shape)
+    with {:ok, tool} <- evaluate_shape(tool), do: boolean(op, body, tool)
   end
 
   defp apply_operation(op, body, [tools]) when op in [:cut_many, :fuse_many] and is_list(tools) do
-    if Code.ensure_loaded?(OCEx) and function_exported?(OCEx, op, 2) do
-      with {:ok, shapes} <- evaluate_edges(tools),
-           {:ok, shape} <- apply(OCEx, op, [body, shapes]),
-           do: OCEx.clean(shape)
-    else
-      {:error, :unsupported_operation}
-    end
+    with {:ok, tools} <- evaluate_edges(tools), do: boolean_batch(op, body, tools)
   end
 
   defp apply_operation(op, body, opts) when op in [:fillet, :chamfer] do
@@ -1896,14 +1972,7 @@ defmodule Smith do
     end
   end
 
-  defp evaluate_edges(edges) do
-    Enum.reduce_while(edges, {:ok, []}, fn edge, {:ok, acc} ->
-      case evaluate_shape(edge) do
-        {:ok, shape} -> {:cont, {:ok, acc ++ [shape]}}
-        error -> {:halt, error}
-      end
-    end)
-  end
+  defp evaluate_edges(edges), do: Geometry.collect(edges, &evaluate_shape/1)
 
   defp selection_count(_, nil), do: :ok
 

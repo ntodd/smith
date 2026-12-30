@@ -36,16 +36,21 @@ cases = [
    end, nil}
 ]
 
+# Tools that take work themselves. A different place for each one defeats reuse.
+detailed = [
+  filleted: &(Smith.box(4, 4, 9, at: &1) |> Smith.fillet(edges: {:parallel, :z}, radius: 1)),
+  drilled: &(Smith.box(4, 4, 9, at: &1) |> Smith.hole(on: :top, diameter: 2, through: :all)),
+  sketched: fn {x, y, z} ->
+    Smith.Sketch.circle(2, at: {x, y}, on: Smith.Plane.xy(z: z)) |> Smith.extrude(9)
+  end
+]
+
 cases =
-  if function_exported?(Smith, :cut_many, 2),
-    do:
-      cases ++
-        [
-          {"cut32/batch", fn -> base |> Smith.cut_many(cutters) |> Smith.evaluate() end,
-           25600 - 512 * :math.pi()},
-          {"fuse32/batch", fn -> base |> Smith.fuse_many(ribs) |> Smith.evaluate() end, 30720}
-        ],
-    else: cases
+  cases ++
+    for {name, tool} <- detailed do
+      tools = for x <- 0..5, y <- 0..1, do: tool.({3 + 12 * x, 5 + 14 * y, -1})
+      {"cut12/#{name}", fn -> base |> Smith.cut(tools) |> Smith.evaluate() end, nil}
+    end
 
 {:ok, file} = File.open(Keyword.fetch!(opts, :output), [:write])
 IO.write(file, "case,sample,total_us\n")
@@ -57,6 +62,8 @@ for {name, fun, expected} <- cases do
   if expected && abs(volume - expected) > 1.0e-5, do: raise("wrong volume for #{name}")
 
   for sample <- 1..samples do
+    # Otherwise the sample before this one has left most of the work in the cache.
+    Smith.IncrementalCache.clear()
     :erlang.garbage_collect()
     {us, {:ok, result}} = :timer.tc(fun)
     {:ok, true} = OCEx.valid?(result.shape)

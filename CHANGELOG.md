@@ -17,6 +17,19 @@
   Exports check every option before they mesh, so `Smith.Export.write_many/2` returns
   a bad placement or tolerance with the bundle name in `part` instead of as
   `:export_failed`. An invalid joint frame names the joint instead of its member.
+- **Breaking:** `Smith.export/2` returns `{:ok, %{path: path, bytes: bytes, revision:
+  revision}}` instead of `{:ok, :ok}`, and refuses a result that was edited after
+  evaluation. `Smith.Export.publish/2` returns the `path` and `bytes` of the manifest.
+- `Smith.cut/2` and `Smith.fuse/2` with three or more tools use one native operation
+  for every kind of tool, unless it has a callback. Filleted, drilled and sketched
+  tools and earlier results used to be applied one by one. Tools that crowd the same
+  place are now applied one by one instead. The geometry is the same, but revisions
+  change and faces and edges can be listed in another order. Check selectors that end
+  in `Smith.Selector.take/2` on a tie.
+- A list of tools is no longer evaluated again when one of them fails, which took
+  exponential time for nested recipes.
+- Deprecated `Smith.cut_many/2` and `Smith.fuse_many/2`. Pass the list to `Smith.cut/2`
+  or `Smith.fuse/2`, which group the tools themselves and name the one that failed.
 - Malformed values that used to raise, such as an improper list of formats, return
   the same error. No option accepts a number beyond 1.0e100.
 - State a design's requirements as ExUnit tests with `Smith.Case`. Check gaps,

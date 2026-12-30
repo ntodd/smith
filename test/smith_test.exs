@@ -102,11 +102,24 @@ defmodule SmithTest do
   test "exports can be reopened and measured", %{tmp_dir: dir} do
     assert {:ok, result} = Smith.evaluate(plate())
     path = Path.join(dir, "plate.step")
-    assert {:ok, :ok} = Smith.export(result, path)
+    assert {:ok, file} = Smith.export(result, path)
+    assert file == %{path: path, bytes: File.stat!(path).size, revision: result.revision}
     assert {:ok, reopened} = OCEx.read_step(path)
     assert {:ok, expected} = OCEx.volume(result.shape)
     assert {:ok, actual} = OCEx.volume(reopened)
     assert_in_delta actual, expected, 1.0e-5
     assert {:error, :unsupported_format} = Smith.export(result, Path.join(dir, "plate.obj"))
+
+    stl = Path.join(dir, "plate.STL")
+    assert {:ok, %{path: ^stl, bytes: bytes}} = Smith.export(result, stl)
+    assert bytes == byte_size(File.read!(stl))
+
+    # A file must not be reported under the revision of another shape.
+    {:ok, other} = Smith.evaluate(Smith.box(1, 1, 1))
+    edited = %{result | shape: other.shape}
+    missing = Path.join(dir, "edited.step")
+    assert {:error, :revision_mismatch} = Smith.export(edited, missing)
+    refute File.exists?(missing)
+    assert {:error, _} = Smith.export(result, Path.join([dir, "nowhere", "plate.step"]))
   end
 end

@@ -90,7 +90,7 @@ defmodule Smith.Export do
   def write(result, root, opts)
       when is_binary(root) and (is_struct(result, Result) or is_struct(result, Part.Result)) do
     with {:ok, record} <- write_files(result, root, opts) |> Options.label(:export),
-         {:ok, :ok} <- publish(record, root),
+         {:ok, _} <- publish(record, root),
          do: {:ok, record}
   end
 
@@ -112,7 +112,7 @@ defmodule Smith.Export do
   @spec write_many([{source(), keyword()}], String.t()) :: {:ok, [map()]} | {:error, term()}
   def write_many(entries, root) when is_list(entries) and is_binary(root) do
     with {:ok, records} <- stage_many(entries, root),
-         {:ok, :ok} <- publish(records, root),
+         {:ok, _} <- publish(records, root),
          do: {:ok, records}
   end
 
@@ -347,7 +347,8 @@ defmodule Smith.Export do
   Updates `current.json` with existing export records.
 
   Accepts one record map or a nonempty list of records with distinct string
-  `:name` values and string `:revision` values. Returns `{:ok, :ok}`.
+  `:name` values and string `:revision` values. Returns `{:ok, manifest}` with
+  the `path` of `current.json` and its size in `bytes`.
   Records with matching names are replaced; unrelated models and assemblies
   remain. Standalone records cannot overwrite assembly-owned part names.
 
@@ -361,7 +362,8 @@ defmodule Smith.Export do
   The manifest is replaced through a temporary file; writers to one root
   must run sequentially.
   """
-  @spec publish(map() | [map()], String.t()) :: {:ok, :ok} | {:error, term()}
+  @spec publish(map() | [map()], String.t()) ::
+          {:ok, %{path: String.t(), bytes: pos_integer()}} | {:error, term()}
   def publish(record, root) when is_map(record), do: publish([record], root)
 
   def publish(records, root) when is_list(records) and is_binary(root),
@@ -400,10 +402,12 @@ defmodule Smith.Export do
           if(assembly, do: replace_named(assemblies, [assembly]), else: assemblies)
         )
 
+      json = encode(manifest)
+
       with :ok <- File.mkdir_p(root),
-           :ok <- File.write(path <> ".tmp", encode(manifest)),
+           :ok <- File.write(path <> ".tmp", json),
            :ok <- File.rename(path <> ".tmp", path),
-           do: {:ok, :ok}
+           do: {:ok, %{path: path, bytes: IO.iodata_length(json)}}
     end
   end
 

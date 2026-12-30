@@ -257,13 +257,8 @@ defmodule Smith.Features.Hole do
     end
   end
 
-  defp envelope(body, nil) do
-    # Exact extrema are unnecessary for cutter reach. Older OCEx releases
-    # retain the precise-bounds path without changing recipe behavior.
-    if Code.ensure_loaded?(OCEx.Internal) and function_exported?(OCEx.Internal, :envelope, 1),
-      do: apply(OCEx.Internal, :envelope, [body]),
-      else: OCEx.bounds(body)
-  end
+  # Exact extrema are unnecessary for cutter reach.
+  defp envelope(body, nil), do: Smith.Geometry.envelope(body)
 
   defp envelope(body, bounds) do
     # Complete removal must still report the same empty-shape failure that

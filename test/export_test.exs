@@ -38,9 +38,11 @@ defmodule Smith.ExportTest do
   test "publishing one model preserves the other current records", %{tmp_dir: root} do
     first = %{name: "clip", revision: "one"}
     other = %{name: "stand", revision: "two"}
-    assert {:ok, :ok} = Smith.Export.publish(first, root)
-    assert {:ok, :ok} = Smith.Export.publish(other, root)
-    assert {:ok, :ok} = Smith.Export.publish(%{first | revision: "three"}, root)
+    manifest = Path.join(root, "current.json")
+    assert {:ok, %{path: ^manifest, bytes: bytes}} = Smith.Export.publish(first, root)
+    assert bytes == File.stat!(manifest).size
+    assert {:ok, _} = Smith.Export.publish(other, root)
+    assert {:ok, _} = Smith.Export.publish(%{first | revision: "three"}, root)
     manifest = root |> Path.join("current.json") |> File.read!() |> JSON.decode!()
 
     assert manifest["models"] == [
@@ -227,7 +229,7 @@ defmodule Smith.ExportTest do
   @tag :tmp_dir
   test "invalid publication returns errors without changing the manifest", %{tmp_dir: root} do
     valid = %{name: "part", revision: "one"}
-    assert {:ok, :ok} = Smith.Export.publish(valid, root)
+    assert {:ok, _} = Smith.Export.publish(valid, root)
     before = File.read!(Path.join(root, "current.json"))
 
     assert {:error, :invalid_argument} =
