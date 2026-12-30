@@ -556,15 +556,12 @@ defmodule Smith.CaseTest do
       refute message =~ "next"
 
       assert %{"kind" => "sequence", "status" => "failed"} = report(dir)
-      assert [%{"scenes" => [first | steps], "controls" => controls}] = review(dir)["variants"]
-      assert first["name"] == "Catch and lid collide"
-      assert Enum.sort(first["highlight"]) == ["catch", "lid"]
+      assert [%{"sequence" => sequence, "controls" => controls}] = review(dir)["variants"]
+      assert [%{"name" => "Catch and lid collide", "phase" => 1} = event | _] = sequence["events"]
+      assert Enum.sort(event["highlight"]) == ["catch", "lid"]
 
-      assert Enum.map(steps, & &1["name"]) == [
-               "1. Press the catch",
-               "2. Slide the lid",
-               "3. Lift the tray"
-             ]
+      assert Enum.map(sequence["phases"], & &1["name"]) ==
+               ["Press the catch", "Slide the lid", "Lift the tray"]
 
       assert Enum.map(controls, & &1["id"]) |> Enum.sort() == ["lift", "press", "slide"]
     end
@@ -583,9 +580,9 @@ defmodule Smith.CaseTest do
       motion = opening(-2)
       message = message(fn -> assert_sequence(latch(), motion, minimum: 0.5, resolution: 0.5) end)
       assert message =~ ~r/gap 0\.\d+ mm.*then overlap/s
-      assert [%{"scenes" => [first | _]}] = review(dir)["variants"]
+      assert [%{"sequence" => %{"events" => [first | _]}}] = review(dir)["variants"]
       assert first["name"] == "Catch and lid collide"
-      assert_in_delta first["pose"]["slide"], 1.1, 0.1
+      assert_in_delta 25 * first["at"], 1.1, 0.1
     end
 
     test "following the suggested resolution settles the question" do

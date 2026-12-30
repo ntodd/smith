@@ -1,6 +1,7 @@
 defmodule Smith.Case.Message do
   @moduledoc false
   alias Smith.Assembly
+  alias Smith.Inspection.Sequence
 
   @units %{mm: " mm", mm2: " mm²", mm3: " mm³", degrees: "°", count: ""}
   @lower [:clearance, :wall_thickness, :feature_width, :floor_thickness, :thickness]
@@ -303,7 +304,7 @@ defmodule Smith.Case.Message do
   end
 
   def sequence(report) do
-    [{phase, check} | more] = sequence_problems(report)
+    [{phase, check} | more] = Sequence.problems(report)
     [a, b] = check.models
     count = length(report.phases)
     event = sequence_event(check)
@@ -323,29 +324,11 @@ defmodule Smith.Case.Message do
      )}
   end
 
-  # Known violations come first, in the order the motion reaches them.
-  def sequence_problems(report) do
-    for(
-      phase <- report.phases,
-      check <- phase.checks,
-      check.status in [:failed, :error],
-      do: {phase, check}
-    )
-    |> Enum.sort_by(fn {phase, check} ->
-      event = check.first_violation || check.first_interference
-      {check.status == :error, phase.index, if(event, do: event.at, else: 1)}
-    end)
-  end
-
   # What settled the check: its first problem, or else the pose that says most.
-  def sequence_event(%{reason: :not_engaged} = check), do: check.end
+  defp sequence_event(%{reason: :not_engaged} = check), do: check.end
 
-  def sequence_event(check),
+  defp sequence_event(check),
     do: check.first_violation || check.first_interference || check.minimum_clearance
-
-  # A picture of the collision says more than the moment the gap became too small.
-  def sequence_scene(check),
-    do: (check.reason != :not_engaged && check.first_interference) || sequence_event(check)
 
   defp gap(nil), do: {"measured", nil}
 
@@ -398,7 +381,7 @@ defmodule Smith.Case.Message do
   defp resolution(report) do
     finer =
       for {_, %{reason: :inconclusive_travel, first_contact: nil} = c} <-
-            sequence_problems(report),
+            Sequence.problems(report),
           spare = c.minimum_clearance.measured + report.tolerance - report.minimum,
           step = Float.floor(2.0 * spare + 1.0e-9, 3),
           step > 0,

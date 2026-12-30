@@ -6,9 +6,12 @@ function mountMotion(rail, scene, values, changed) {
       const current = !input.disabled && Object.hasOwn(pose, id) ? pose[id] : value;
       values[id] = current;
       input.value = current;
-      const text = `${current}${unit === '°' ? '' : ' '}${unit}`;
-      input.setAttribute('aria-valuetext', text);
-      output.textContent = text;
+      const text = number => `${number}${unit === '°' ? '' : ' '}${unit}`;
+      input.setAttribute('aria-valuetext', text(current));
+      // Playback passes through long decimals that would not fit the row.
+      const short = Math.abs(current) < 0.001 ? current.toPrecision(3) : current.toFixed(3);
+      output.textContent = text(Number(short));
+      output.title = text(current);
     }
   }
   if (scene.controls.length) {

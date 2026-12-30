@@ -8,11 +8,11 @@ defmodule Smith.Review do
   A mesh is a visual approximation, not a measurement or a clearance check.
   """
   alias Smith.Geometry
-  alias Smith.Review.{Evidence, HTML, Motion, Presets, Scene, Studio}
+  alias Smith.Review.{Evidence, HTML, Motion, Presets, Scene, Sequence, Studio}
 
   @cameras [:isometric, :top, :bottom, :front, :back, :left, :right]
   @views [:installed, :display, :exploded | @cameras]
-  @presentation [:controls, :scenes, :annotations, :inspections, :studio]
+  @presentation [:controls, :scenes, :annotations, :inspections, :sequence, :studio]
   @options [:path, :title, :views, :edges, :references, :tolerance, :angular_tolerance, :variants] ++
              @presentation
 
@@ -29,7 +29,8 @@ defmodule Smith.Review do
   in the tree to hide it, isolate it or make it translucent.
   Set `edges: true` to show native edges. `:tolerance`
   and `:angular_tolerance` control tessellation as in `Smith.Kino.render/2`.
-  Assembly references are excluded unless `references: true`.
+  Assembly references are excluded unless you set `references: true` or pass a
+  `sequence:`, which was checked against them.
 
   * `controls: [:slide, "head/turn"]` enables connected joints by their source
     path. Supply `controls: [slide: [label: "Lift", range: {0, 30}, step: 1]]`
@@ -55,6 +56,13 @@ defmodule Smith.Review do
     Sampled results do not certify the gaps between samples. Reports can
     include extractable difference and interference meshes. Stale geometry
     or motion settings return `{:error, :revision_mismatch}`.
+  * `sequence: report` plays a `Smith.Inspection.sequence/3` report. It adds a
+    timeline, a button for every phase and either the problems found or the
+    closest approach, and pauses at each problem. Pairs you ignored are listed.
+    The joints it moves get controls unless you list them in `:controls`; a range
+    that is too short for the motion returns `:joint_limit`. References are
+    included unless `references: false`, which still leaves their names in the
+    report. It must come from this evaluated design (`:revision_mismatch`).
   * `studio: [views: [:installed, :exploded], quality: :final]` adds selectable
     ray-traced stills of the exported pose. Accepts `:width`, `:height`,
     `:threads` and `:timeout` as in `Smith.Render.png/2`. Without `:studio`,
@@ -108,10 +116,12 @@ defmodule Smith.Review do
   end
 
   defp design(result, opts) do
-    with {:ok, scene} <- Scene.build(result, opts),
+    with {:ok, opts} <- Sequence.options(result, opts),
+         {:ok, scene} <- Scene.build(result, opts),
          {:ok, motion} <- Motion.build(result, Keyword.get(opts, :controls, []), scene.items),
          {:ok, stills} <- Studio.build(result, scene, opts),
          scene = Map.merge(scene, motion) |> Map.put(:stills, stills),
+         {:ok, sequence} <- Sequence.build(scene, opts[:sequence]),
          {:ok, presets} <-
            Presets.build(result, scene, Keyword.take(opts, [:scenes, :annotations])),
          {:ok, evidence} <-
@@ -125,7 +135,7 @@ defmodule Smith.Review do
 
       {:ok,
        Map.merge(scene, presets)
-       |> Map.merge(%{meshes: meshes, inspections: evidence.inspections})}
+       |> Map.merge(%{meshes: meshes, inspections: evidence.inspections, sequence: sequence})}
     end
   end
 

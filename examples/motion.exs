@@ -1,6 +1,6 @@
 # Run from the Smith checkout with `mix run examples/motion.exs`.
 Code.require_file("sliding_box.exs", __DIR__)
-alias Smith.{Inspection, Motion}
+alias Smith.{Inspection, Motion, Review}
 
 File.mkdir_p!("output")
 {:ok, box} = Smith.evaluate(SlidingBox.assembly())
@@ -26,7 +26,10 @@ show.(opening)
 IO.puts("  Closest: #{a} and #{b}, #{Float.round(opening.closest.measured, 3)} mm")
 
 # The same three movements at once, to the same end position.
-together = Motion.move(Motion.new(), catch_travel: -2, lid_travel: 74, tray_lift: 30)
+together =
+  Motion.move(Motion.new(), [catch_travel: -2, lid_travel: 74, tray_lift: 30],
+    name: "Press, slide and lift"
+  )
 {:ok, hasty} = Inspection.sequence(box, together, question)
 IO.puts("All at once: #{hasty.status}")
 show.(hasty)
@@ -36,4 +39,13 @@ for {name, report} <- [opening: opening, hasty: hasty] do
   File.write!("output/Motion-#{name}.json", json)
 end
 
+{:ok, review} =
+  Review.export(box,
+    path: "output/Motion.html",
+    title: "Opening the sliding box",
+    sequence: opening,
+    variants: [{"All at once", {box, sequence: hasty}}]
+  )
+
 IO.puts("Reports: output/Motion-opening.json, output/Motion-hasty.json")
+IO.puts("Play it: #{review.path}")
