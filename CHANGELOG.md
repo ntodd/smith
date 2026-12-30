@@ -32,6 +32,10 @@
   or `Smith.fuse/2`, which group the tools themselves and name the one that failed.
 - Malformed values that used to raise, such as an improper list of formats, return
   the same error. No option accepts a number beyond 1.0e100.
+- Start a recipe from a STEP file with `Smith.from_step/1`, as in
+  `Smith.from_step("part.step") |> Smith.cut(tool)`. Sizes are converted to millimeters,
+  and an edited file is picked up by the next evaluation. An assembly arrives as one
+  combined shape. See [importing](guides/exporting.md#import-a-step-file).
 - State a design's requirements as ExUnit tests with `Smith.Case`. Check gaps,
   containment, travel, stops, retention and printability. A failure reports the
   measurement, the shortfall and the offending pose, and writes a JSON report

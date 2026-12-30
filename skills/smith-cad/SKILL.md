@@ -17,6 +17,8 @@ Build → evaluate → inspect → check → revise:
 
 - Evaluate expensive stages once. `Smith.from_result/1` branches from a native
   snapshot without rebuilding its source; rerun upstream stages after edits.
+- Start from a vendor's STEP file with `Smith.from_step/1`. An assembly arrives as one
+  shape without names. Sizes are converted to mm, so measure a known dimension first.
 - When a call fails, read `Smith.Error.message/1`. For `:invalid_options` the
   error's `option` says which option is missing, unknown or wrong.
 - Name relevant snapshots in `Smith.Inspection.run/2`. Inspect topology through
