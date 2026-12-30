@@ -507,4 +507,138 @@ defmodule Smith.CaseTest do
     assert [%{"name" => "First interference" <> _} | _] = scene["scenes"]
     assert scene["controls"] != []
   end
+
+  describe "assert_tolerance/3" do
+    @fit [rail: {12, 0.1}, slot: {12.6, 0.15}]
+
+    defp fit(minimum, extra \\ []) do
+      gap = fn d ->
+        %{gap: %Measure{kind: :linear, value: (d.slot - d.rail) / 2, unit: :mm, points: []}}
+      end
+
+      assert_tolerance(
+        @fit,
+        gap,
+        [assume: :worst_at_limits, requirements: [gap: [minimum: minimum]]] ++ extra
+      )
+    end
+
+    defp slot_and_rail(d) do
+      slot =
+        Smith.box(20, 14, 5)
+        |> Smith.cut(Smith.box(20, d.slot, 5, at: {0, (14 - d.slot) / 2, 0}))
+
+      %{slot: slot, rail: Smith.box(20, d.rail, 5, at: {0, (14 - d.rail) / 2, 0})}
+    end
+
+    test "returns the report when the fit holds", %{tmp_dir: dir} do
+      assert %Smith.Tolerance{status: :passed, coverage: :worst_case} = fit(0.15)
+      assert artifacts(dir) == []
+    end
+
+    test "names the worst design and what would fix it", %{tmp_dir: dir} do
+      message = message(fn -> fit(0.25) end)
+      assert message =~ "Requirement failed: gap across tolerances"
+      assert message =~ "worst 0.175 mm at rail 12.1, slot 12.45"
+      assert message =~ "required at least 0.25 mm"
+      assert message =~ "short by 0.075 mm"
+      assert message =~ "nominal 0.3 mm"
+      assert message =~ "coverage all combinations of limits, 9 designs"
+
+      assert message =~
+               "slot moves it 0.15 mm; about +0.15 on its nominal would fix it (estimate)"
+
+      assert message =~ "rail moves it 0.1 mm; about -0.15 on its nominal would fix it (estimate)"
+      # Numbers alone have nothing to draw, which is not a problem to report.
+      assert artifacts(dir) == ["report.json"]
+      refute message =~ "Review"
+      assert report(dir)["kind"] == "tolerance"
+    end
+
+    test "draws the nominal beside the worst design when given a model", %{tmp_dir: dir} do
+      message = message(fn -> fit(0.25, model: &slot_and_rail/1) end)
+      assert message =~ "review.html"
+
+      assert ["Nominal", "Worst gap: rail 12.1, slot 12.45"] =
+               Enum.map(review(dir)["variants"], & &1["name"])
+    end
+
+    test "a model that cannot be drawn does not hide the failure" do
+      message = message(fn -> fit(0.25, model: fn _ -> raise "no" end) end)
+      assert message =~ "short by 0.075 mm"
+      assert message =~ "Review not written: "
+    end
+
+    test "overlap is reported by volume without an invented shortfall" do
+      message =
+        message(fn ->
+          assert_tolerance(
+            [rail: {12, 0.1}, slot: {12.1, 0.15}],
+            fn d ->
+              parts = slot_and_rail(d)
+              %{gap: Inspection.clearance(parts.rail, parts.slot)}
+            end,
+            assume: :worst_at_limits,
+            requirements: [gap: [minimum: 0]]
+          )
+        end)
+
+      assert message =~ "worst overlap 15 mm³ at rail 12.1, slot 11.95"
+      refute message =~ "short by"
+      refute message =~ "estimate"
+    end
+
+    test "an undecided analysis is not reported as a bad design" do
+      dip = fn d -> %{gap: 0.2 + (d.x - 0.02) ** 2} end
+      opts = [assume: :worst_at_limits, requirements: [gap: [minimum: 0.2]]]
+      message = message(fn -> assert_tolerance([x: {0, 0.1}], dip, opts) end)
+      assert message =~ "Requirement not established: gap across tolerances"
+      assert message =~ "reason :assumption_contradicted"
+      assert message =~ "next use assume: :nothing"
+
+      broken = fn d -> if d.x > 0, do: {:error, :empty_shape}, else: %{gap: 1} end
+      message = message(fn -> assert_tolerance([x: {0, 0.1}], broken, opts) end)
+      assert message =~ "Requirement not established: gap across tolerances"
+      assert message =~ "could not evaluate x 0.1: :empty_shape"
+
+      message = message(fn -> assert_tolerance([x: {0, nil}], dip, opts) end)
+      assert message =~ "Requirement not established: tolerance analysis"
+      assert message =~ ":unmeasured_variation"
+      assert message =~ "Smith.Calibration.spread/2"
+
+      message =
+        message(fn -> assert_tolerance([x: {0, 1}], dip, Keyword.delete(opts, :assume)) end)
+
+      assert message =~ ":missing_assumption"
+    end
+
+    test "a spread wider than the requirement asks for tighter parts, not a shift" do
+      message =
+        message(fn ->
+          assert_tolerance([x: {0, 1}], &%{r: &1.x},
+            assume: :worst_at_limits,
+            requirements: [r: [minimum: 0, maximum: 1]]
+          )
+        end)
+
+      assert message =~ "x moves it 2"
+      refute message =~ "estimate"
+      assert message =~ "next reduce the variation; results span 2 and the requirement allows 1"
+    end
+
+    test "several problems are listed together" do
+      message =
+        message(fn ->
+          assert_tolerance(@fit, &%{gap: &1.slot - &1.rail, width: &1.slot, ok: 1},
+            assume: :worst_at_limits,
+            requirements: [gap: [minimum: 0.5], width: [maximum: 12.7], ok: [minimum: 0]]
+          )
+        end)
+
+      assert message =~ "2 of 3 responses across tolerances"
+      assert message =~ "gap"
+      assert message =~ "required at most 12.7"
+      assert message =~ "over by 0.05"
+    end
+  end
 end

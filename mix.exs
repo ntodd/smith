@@ -58,6 +58,7 @@ defmodule Smith.MixProject do
           "guides/projection.md",
           "guides/inspection.md",
           "guides/requirements.md",
+          "guides/tolerances.md",
           "guides/printability.md",
           "guides/reviews.md",
           "guides/drawings.md",
@@ -93,7 +94,7 @@ defmodule Smith.MixProject do
           Modeling:
             ~r/guides\/(modeling|sketches|mechanical-parts|pockets|extrusion|paths-and-shells|forming|projection)\.md/,
           "Inspect and deliver":
-            ~r/guides\/(inspection|requirements|printability|reviews|drawings|exporting)\.md/,
+            ~r/guides\/(inspection|requirements|tolerances|printability|reviews|drawings|exporting)\.md/,
           Assemblies: ~r/guides\/(assemblies|joints)\.md/,
           "Livebook lessons": ~r/examples\/(?!raspberry-pi|iphone)/,
           "Complete projects and studies": ~r/examples\/(raspberry-pi|iphone)/,
@@ -120,7 +121,7 @@ defmodule Smith.MixProject do
           ],
           Selection: [Smith.Selector],
           Inspection: [Smith.Inspection, Smith.Measure, Smith.Render],
-          Verification: [Smith.Case],
+          Verification: [Smith.Case, Smith.Tolerance],
           Printing: [
             Smith.PrintProfile,
             Smith.PrintPlacement,

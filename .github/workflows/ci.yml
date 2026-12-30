@@ -71,6 +71,7 @@ jobs:
         if: runner.os == 'Linux' && matrix.beam.elixir == '1.20.1'
         run: |
           mix run examples/requirements.exs
+          mix run examples/tolerances.exs
       - name: Exercise the WebGL viewer in Chromium
         if: runner.os == 'Linux' && matrix.beam.elixir == '1.20.1'
         env:

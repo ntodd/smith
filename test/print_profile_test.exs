@@ -19,6 +19,39 @@ defmodule Smith.PrintProfileTest do
         do: assert(:ok == PrintProfile.validate(PrintProfile.preset(material)))
   end
 
+  test "print variation is unknown until measured and belongs to one process" do
+    pla = PrintProfile.preset(:pla)
+    assert {nil, nil, nil} == {pla.hole_variation, pla.shaft_variation, pla.xy_variation}
+
+    measured = PrintProfile.override(pla, hole_compensation: 0.12, hole_variation: 0.06)
+    assert measured.hole_variation == 0.06
+    assert measured.shaft_variation == nil
+    refute measured.revision == pla.revision
+
+    # Design limits do not affect how repeatable the printer is.
+    assert PrintProfile.override(measured, minimum_wall: 1.2).hole_variation == 0.06
+    assert PrintProfile.override(measured, layer_height: 0.2).hole_variation == 0.06
+
+    for change <- [material: :petg, nozzle_diameter: 0.6, extrusion_width: 0.5, layer_height: 0.3] do
+      changed = PrintProfile.override(measured, [change])
+      assert changed.hole_variation == nil, "kept after #{inspect(change)}"
+      # The compensation is still the best starting point for the next coupon.
+      assert changed.hole_compensation == 0.12
+      assert :ok = PrintProfile.validate(changed)
+      again = PrintProfile.override(measured, [change, hole_variation: 0.09])
+      assert again.hole_variation == 0.09
+    end
+
+    for bad <- [-0.1, "0.1", :unknown] do
+      assert {:error, :invalid_options} = PrintProfile.override(pla, hole_variation: bad)
+    end
+  end
+
+  test "an unmeasured profile keeps its revision from earlier releases" do
+    assert PrintProfile.preset(:pla).revision ==
+             "63844be731514de3e535b9dbf3099bfb6ffa58de0dfb2041967452fd68d8499a"
+  end
+
   test "invalid process data is rejected before analysis" do
     for opts <- [
           [nozzle_diameter: 0],

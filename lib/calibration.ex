@@ -48,6 +48,12 @@ defmodule Smith.Calibration do
       first-layer lip without leaving an undersized edge.
 
   These are process-specific measurements, not predictions of fit or strength.
+
+  ## Measuring repeatability
+
+  A ladder finds the best average setting. To learn how much parts differ from
+  each other, print the same feature several times and give the readings to
+  `spread/2`. `Smith.Tolerance` can then check a design against that variation.
   """
   alias Smith.{Geometry, PrintProfile}
 
@@ -62,6 +68,13 @@ defmodule Smith.Calibration do
     elephant_foot: {:elephant_foot, 0, 2, {0, 0.4, 0.05}}
   }
   @limit 32
+
+  # Two-sided normal tolerance factors for 95% of parts with 95% confidence and
+  # 3 to 30 samples, by exact integration over the sample mean, rounded up.
+  @factors [9.789, 6.342, 5.077, 4.423, 4.020, 3.746, 3.546, 3.394, 3.273, 3.175] ++
+             [3.094, 3.025, 2.965, 2.914, 2.869, 2.829, 2.793, 2.761, 2.732, 2.705] ++
+             [2.681, 2.659, 2.638, 2.619, 2.602, 2.585, 2.570, 2.555]
+  @factor @factors |> Enum.with_index(3) |> Map.new(fn {k, n} -> {n, k} end)
 
   defstruct [:kind, :profile_revision, :model, :samples, :revision]
 
@@ -145,6 +158,81 @@ defmodule Smith.Calibration do
   end
 
   def apply_sample(_, _, _), do: {:error, :invalid_options}
+
+  @doc """
+  Estimates a radius correction and the remaining variation from repeated prints.
+
+  `readings` are measured diameters in mm of at least three separately printed
+  copies of one feature. `:modeled` is the diameter that was drawn, including any
+  compensation already in the model. `:resolution` is the smallest step of the
+  instrument (default 0.01 mm).
+
+      iex> {:ok, spread} = Smith.Calibration.spread([5.86, 5.9, 5.88, 5.84, 5.92], modeled: 6)
+      iex> {Float.round(spread.compensation, 3), Float.round(spread.variation, 3)}
+      {0.06, 0.08}
+
+  `:compensation` is the absolute per-side setting that centers the average on the
+  nominal. `:variation` is the ± per-side band expected to hold 95% of parts, with
+  95% confidence, once that correction is applied. A full width or height varies by
+  twice as much. Store both for the measured process:
+
+      Smith.PrintProfile.override(profile,
+        hole_compensation: spread.compensation,
+        hole_variation: spread.variation
+      )
+
+  The result also has the `:mean`, the standard `:deviation`, the number of
+  `:samples` and the `:factor` applied to the deviation. With three samples that
+  factor is 9.8; with ten it is 3.4, so a few more prints usually tighten the band
+  more than better calipers do. The deviation is at least the rounding error of the
+  instrument, so identical readings do not claim a perfect printer.
+
+  The band assumes normally distributed parts from an unchanged process. Repeated
+  readings of one part measure your calipers instead, and copies from one plate do
+  not show how prints differ between days, spools and bed positions. It covers this
+  feature, size and axis, and 1 part in 20 can still fall outside.
+
+  Fewer than three readings, nonpositive values or unknown options return
+  `{:error, :invalid_options}`.
+  """
+  @spec spread([number()], keyword()) ::
+          {:ok,
+           %{
+             compensation: float(),
+             variation: float(),
+             mean: float(),
+             deviation: float(),
+             samples: pos_integer(),
+             factor: float()
+           }}
+          | {:error, :invalid_options}
+  def spread([_, _, _ | _] = readings, opts) do
+    with true <- Geometry.options(opts, [:modeled, :resolution]),
+         modeled = opts[:modeled],
+         resolution = Keyword.get(opts, :resolution, 0.01),
+         true <- Enum.all?([modeled, resolution | readings], &(is_number(&1) and &1 > 0)) do
+      n = length(readings)
+      mean = Enum.sum(readings) / n
+      squares = readings |> Enum.map(&((&1 - mean) ** 2)) |> Enum.sum()
+      # A rounded reading has at least a uniform error over one step.
+      deviation = max(:math.sqrt(squares / (n - 1)), resolution / :math.sqrt(12))
+      factor = Map.fetch!(@factor, min(n, 30))
+
+      {:ok,
+       %{
+         compensation: (modeled - mean) / 2,
+         variation: factor * deviation / 2,
+         mean: mean,
+         deviation: deviation,
+         samples: n,
+         factor: factor
+       }}
+    else
+      _ -> {:error, :invalid_options}
+    end
+  end
+
+  def spread(_, _), do: {:error, :invalid_options}
 
   defp build(kind, opts) do
     profile = Keyword.get_lazy(opts, :profile, fn -> PrintProfile.preset(:pla) end)

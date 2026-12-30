@@ -41,6 +41,13 @@ Build → evaluate → inspect → check → revise:
   one that looks wrong.
 - `assert_first_contact/2` only locates a stop. Use `assert_blocked/2` to show
   that rigid material is in the way. Neither covers flex or strength.
+- For a fit that must survive part variation, use `Smith.Tolerance.analyze/3` or
+  `assert_tolerance/3`. Take tolerances from the user, a drawing or measured
+  `*_variation` settings in the print profile. If they are `nil`, ask; never
+  fill in a typical value. Make each independent cause one input, so a shared
+  printer error appears once. Use `assume: :worst_at_limits` only when each
+  input pushes the result one way, otherwise `assume: :nothing` and report the
+  result as sampled. Treat `estimated_shift` as a hint: apply it and analyze again.
 - Use `Smith.Inspection.write/3` for JSON and revision-linked PNG observations.
   Text-only agents should read the JSON. Vision-capable agents can also inspect
   the referenced images. Never claim to have inspected an image you did not read.

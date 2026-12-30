@@ -106,3 +106,5 @@ ladder = Calibration.clearance_ladder(profile: profile, range: {0.1, 0.4, 0.05})
 ```
 
 Print unscaled in the given orientation, without automatic rearrangement. Number samples from the left starting at 1. If the third sample is the smallest free-running fit, use `Calibration.apply_sample(profile, ladder, 3)` and generate the next coupon from that new profile. Calibrate hole and shaft radii before fits. `Smith.Calibration.coupon/2` also offers lettering, bridge spans, support gaps and first-layer insets. Repeat marginal tests with the production material and slicer settings.
+
+A ladder finds the best average setting. To learn how much parts still differ from each other, print one feature several times and use `Smith.Calibration.spread/2`. [Tolerances and print variation](tolerances.md#measure-your-printer) shows how to check a design against the result.

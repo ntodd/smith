@@ -460,9 +460,10 @@ defmodule Smith.Inspection do
   identifies its named geometry set, not its checks or artifact options.
 
   Also accepts a `travel/2` report. Its JSON has `"kind": "travel"` and omits
-  the native snapshots needed by `travel_pose/2`.
+  the native snapshots needed by `travel_pose/2`. A `Smith.Tolerance` report has
+  `"kind": "tolerance"` and lists its responses and errors with their inputs.
   """
-  @spec json(t() | map()) :: {:ok, String.t()} | {:error, term()}
+  @spec json(t() | Smith.Tolerance.t() | map()) :: {:ok, String.t()} | {:error, term()}
   def json(%__MODULE__{} = report) do
     data = %{
       schema_version: 1,
@@ -483,6 +484,21 @@ defmodule Smith.Inspection do
       travel
       |> Map.delete(:sources)
       |> Map.merge(%{schema_version: 1, units: "mm", kind: Map.get(travel, :kind, :travel)})
+
+    {:ok, data |> Geometry.json() |> JSON.encode!()}
+  end
+
+  def json(%Smith.Tolerance{} = report) do
+    # A callback can return any term as its reason.
+    errors =
+      for %{reason: reason} = error <- report.errors do
+        if is_atom(reason) or is_struct(reason, Smith.Error),
+          do: error,
+          else: %{error | reason: inspect(reason)}
+      end
+
+    data =
+      Map.merge(%{report | errors: errors}, %{schema_version: 1, units: "mm", kind: "tolerance"})
 
     {:ok, data |> Geometry.json() |> JSON.encode!()}
   end

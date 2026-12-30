@@ -53,7 +53,7 @@ defmodule Smith.Case do
 
   See [executable requirements](requirements.html) for a worked example.
   """
-  alias Smith.{Assembly, Geometry, Inspection}
+  alias Smith.{Assembly, Geometry, Inspection, Tolerance}
   alias Smith.Case.{Artifacts, Message}
 
   @type member :: atom() | String.t() | [atom() | String.t()]
@@ -288,6 +288,40 @@ defmodule Smith.Case do
     case Inspection.printability(source, opts) do
       {:ok, report} -> verdict(report, "printability with profile #{report.profile.name}", nil)
       {:error, reason} -> unresolved("printability", reason)
+    end
+  end
+
+  @doc """
+  Requires a fit to hold across the variation of its dimensions.
+
+  Takes the arguments of `Smith.Tolerance.analyze/3` and returns its report. The
+  message names the worst design and estimates which nominal to change.
+
+  The function you analyze is evaluated many times, so prefer arithmetic when the
+  fit is a simple stack of dimensions. Add `model:`, a function from the same
+  inputs to a recipe, an assembly or a map of named parts, to draw the nominal
+  design beside the worst one when the requirement fails. It illustrates the
+  result and is not part of the check.
+
+      assert_tolerance [rail: {12, 0.1}, slot: {12.6, 0.15}],
+                       &%{gap: (&1.slot - &1.rail) / 2},
+                       assume: :worst_at_limits,
+                       requirements: [gap: [minimum: 0.15]]
+  """
+  @spec assert_tolerance(Tolerance.inputs(), (map() -> term()), keyword()) :: Tolerance.t()
+  def assert_tolerance(inputs, fun, opts) do
+    {model, opts} = if Keyword.keyword?(opts), do: Keyword.pop(opts, :model), else: {nil, opts}
+
+    case Tolerance.analyze(inputs, fun, opts) do
+      {:ok, %{status: :passed} = report} ->
+        report
+
+      {:ok, report} ->
+        {title, lines} = Message.tolerance(report)
+        fail(report.status, title, lines, Artifacts.tolerance(report, model))
+
+      {:error, reason} ->
+        unresolved("tolerance analysis", reason)
     end
   end
 

@@ -96,6 +96,7 @@ make it go away hides the question.
 | A part reaches its stop at the right place | `Smith.Case.assert_first_contact/2` |
 | A latch, wall or lip holds a part in | `Smith.Case.assert_blocked/2` |
 | A part suits the printer profile | `Smith.Case.assert_printability/2` |
+| A fit holds when every part is slightly off | `Smith.Case.assert_tolerance/3`; see [tolerances](tolerances.md) |
 | Bounds, topology, measured dimensions, or several checks at once | `Smith.Case.assert_inspection/2` |
 
 Pass a map of named models, or one assembly and its member paths. Evaluate a shared
@@ -158,7 +159,8 @@ whether the part escapes in another direction. Add an `assert_blocked/2` for eac
 is a printable box with a sliding lid, a push-down catch on a foam strip and a lift-out tray.
 [`sliding_box_test.exs`](https://github.com/ntodd/smith/blob/main/examples/sliding_box_test.exs)
 states how it has to work: the design gaps, a clear path for the lid once the catch is down,
-at most 0.5 mm of play while it is up, and walls that suit the nozzle.
+at most 0.5 mm of play while it is up, a lid gap and catch height that survive print
+variation, and walls that suit the nozzle.
 
 Try breaking it. A `catch_height` of 11.9 mm leaves the catch below the lid. Every
 clearance still passes, because nothing touches, but the retention test fails.

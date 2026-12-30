@@ -123,6 +123,10 @@ and printability. A failure prints the measurement, the shortfall and the pose,
 and writes an offline review of the problem. See
 [executable requirements](guides/requirements.md).
 
+Parts never come out at exactly their drawn size. `Smith.Tolerance` checks a fit
+at every combination of its limits and names the dimension to change. See
+[tolerances and print variation](guides/tolerances.md).
+
 ## Check a print before slicing
 
 ```elixir

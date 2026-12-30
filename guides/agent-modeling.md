@@ -36,6 +36,8 @@ vision are optional. Start with the [inspection guide](inspection.html).
 | Does a moving part clear its neighbors? | `Smith.Inspection.travel/2`; check `analysis.coverage` and unresolved intervals |
 | Can a tool lift out of an insert? | Use [pockets](pockets.md) and `Smith.Inspection.pocket/3` on the original stock. Check each tool's travel coverage. |
 | How far apart are two bodies? | `Smith.Inspection.clearance/2`; read the overlap volume when the gap is 0 |
+| Does a fit survive part variation? | [`Smith.Tolerance.analyze/3`](tolerances.md); read `coverage`, `errors` and `worst` |
+| How repeatable is this printer? | `Smith.Calibration.spread/2` on at least three separately printed copies |
 | Does the design still meet its requirements? | `mix test` with [`Smith.Case`](requirements.md) assertions |
 | Does a latch hold? | `Smith.Case.assert_blocked/2` along each escape direction; rigid geometry only |
 | Where does a stop engage? | A `:first_contact` check. For replay, keep a separate `Smith.Inspection.travel/2` result. |
