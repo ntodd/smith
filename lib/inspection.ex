@@ -15,8 +15,9 @@ defmodule Smith.Inspection do
   See [inspection and validation](inspection.html) for a complete script.
   """
   alias Smith.{Assembly, Geometry, Measure, Result}
+  alias Smith.Inspection.Rules
   import Smith.Geometry, only: [fetch: 2]
-  defstruct [:status, :revision, :models, :checks, sources: %{}, diagnostics: %{}]
+  defstruct [:status, :revision, :models, :checks, :profile, sources: %{}, diagnostics: %{}]
 
   @opaque t :: %__MODULE__{
             status: :passed | :failed | :error,
@@ -39,7 +40,20 @@ defmodule Smith.Inspection do
   @doc """
   Inspects a nonempty map of named sources and evaluates ordered checks.
 
-  Options: `checks: []`. Supported checks (all tolerances are explicit):
+  `:checks` defaults to `[]`. With a `Smith.PrintProfile` in `:profile`,
+  wall thickness, feature width and overhang checks inherit the corresponding
+  limit and a numerical tolerance of 1.0e-6. Explicit limits take precedence.
+  Without a profile the existing explicit limits and tolerances are required.
+
+  To inspect a detail separately, supply `features: %{model_name => %{name => definition}}`
+  and select `only: [name]` or `except: [name]` on one of those three checks.
+  Use `{:added, before, target_revision}` for an additive operation, or
+  `{:added, before, after_stage, target_revision}` for an intermediate addition.
+  Other definitions include `{:region, name}`, `{:solid, reference}`,
+  `{:bounds, {low, high}}` and `{:face, selector}`. An absent or ambiguous
+  binding is a check error; names are not persistent topology identifiers.
+
+  Supported checks:
 
     * `{:bounds, name, {low, high}, tolerance: mm}` — the model's native
       bounding box must stay inside that envelope, allowing the stated margin.
@@ -97,24 +111,25 @@ defmodule Smith.Inspection do
   @spec run(%{name() => Measure.source()}, keyword()) :: {:ok, t()} | {:error, term()}
   def run(sources, opts \\ []) do
     with true <-
-           is_map(sources) and map_size(sources) > 0 and Geometry.options(opts, [:checks]) and
+           is_map(sources) and map_size(sources) > 0 and
+             Geometry.options(opts, [:checks, :features, :profile]) and
              is_list(Keyword.get(opts, :checks, [])),
          {:ok, pairs} <- Geometry.names(sources),
          {:ok, evaluated} <-
            Geometry.collect(pairs, fn {name, source} ->
              with {:ok, result} <- Geometry.inspection_result(source), do: {:ok, {name, result}}
            end),
+         snapshots = Map.new(evaluated),
+         {:ok, config} <- Rules.options(opts, snapshots),
          {:ok, summaries} <-
            Geometry.collect(evaluated, fn {name, result} ->
              with {:ok, summary} <- summary(result), do: {:ok, {name, summary}}
            end) do
-      snapshots = Map.new(evaluated)
-
       {checks, diagnostics} =
         Keyword.get(opts, :checks, [])
         |> Enum.with_index(1)
         |> Enum.map_reduce(%{}, fn {spec, index}, diagnostics ->
-          {microseconds, outcome} = :timer.tc(fn -> check(spec, snapshots) end)
+          {microseconds, outcome} = :timer.tc(fn -> inspect_check(spec, snapshots, config) end)
 
           case outcome do
             {:ok, value, geometry} ->
@@ -151,6 +166,7 @@ defmodule Smith.Inspection do
          status: status,
          revision: revision,
          models: Map.new(summaries),
+         profile: config.profile,
          checks: checks,
          sources: snapshots,
          diagnostics: diagnostics
@@ -365,6 +381,7 @@ defmodule Smith.Inspection do
       checks: report.checks
     }
 
+    data = if report.profile, do: Map.put(data, :profile, report.profile), else: data
     {:ok, data |> Geometry.json() |> JSON.encode!()}
   end
 
@@ -701,11 +718,13 @@ defmodule Smith.Inspection do
     end
   end
 
-  defp check({kind, name, opts}, sources)
+  defp check(_, _), do: {:error, :invalid_check}
+
+  defp inspect_check({kind, name, opts}, sources, config)
        when kind in [:wall_thickness, :feature_width, :overhang] do
     with {:ok, result} <- fetch(sources, name),
-         {:ok, %{measured: measured} = extra} <-
-           Smith.Inspection.Sampling.measure(result, kind, opts) do
+         {:ok, %{measured: measured} = extra, opts} <-
+           Rules.measure(result, name, kind, opts, config) do
       tolerance = opts[:tolerance]
 
       target = if kind == :overhang, do: opts[:maximum], else: opts[:minimum]
@@ -724,7 +743,7 @@ defmodule Smith.Inspection do
     ArithmeticError -> {:error, :numerical_failure}
   end
 
-  defp check(_, _), do: {:error, :invalid_check}
+  defp inspect_check(spec, sources, _), do: check(spec, sources)
 
   defp sampled_status(check) do
     status =
