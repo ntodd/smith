@@ -1,46 +1,67 @@
 defmodule Smith.Inspection.TravelPath do
   @moduledoc false
   alias Smith.Plane
+  alias Smith.Assembly.Kinematics
   alias Smith.Inspection.{Clearance, Motion}
 
   @epsilon Clearance.epsilon()
 
   def inspect_pair(moving, fixed, motion, opts) do
     with {:ok, box} <- OCEx.Internal.envelope(moving),
-         {:ok, target} <- OCEx.Internal.envelope(fixed) do
-      path = %{
-        moving: moving,
-        fixed: fixed,
-        motion: motion,
-        box: box,
-        target: target,
-        opts: opts
+         {:ok, target} <- OCEx.Internal.envelope(fixed),
+         do: inspect_path(path(moving, box, fixed, target, motion, opts))
+  end
+
+  def path(moving, box, fixed, target, motion, opts),
+    do: %{moving: moving, fixed: fixed, motion: motion, box: box, target: target, opts: opts}
+
+  def inspect_path(%{motion: motion, opts: opts} = path) do
+    with {:ok, a} <- sample(path, 0) do
+      state = %{
+        points: [a],
+        evaluations: 1,
+        best: a.measured,
+        lower: nil,
+        unresolved: [],
+        possible_contact: nil,
+        limited: false
       }
 
-      with {:ok, a} <- sample(path, 0) do
-        state = %{
-          points: [a],
-          evaluations: 1,
-          best: a.measured,
-          lower: nil,
-          unresolved: [],
-          possible_contact: nil,
-          limited: false
-        }
+      if opts.max_evaluations == 1 do
+        {:ok, %{state | limited: true, unresolved: [{0, motion.length}]}}
+      else
+        with {:ok, b} <- sample(path, motion.length) do
+          state = %{state | evaluations: 2, best: min(a.measured, b.measured)}
 
-        if opts.max_evaluations == 1 do
-          {:ok, %{state | limited: true, unresolved: [{0, motion.length}]}}
-        else
-          with {:ok, b} <- sample(path, motion.length) do
-            state = %{state | evaluations: 2, best: min(a.measured, b.measured)}
-
-            case opts.method do
-              :sampled -> grid(path, b, state)
-              :adaptive -> refine(path, a, b, state)
-            end
+          case opts.method do
+            :sampled -> grid(path, b, state)
+            :adaptive -> refine(path, a, b, state)
           end
         end
       end
+    end
+  end
+
+  # Boxes alone can prove that a pair stays apart. Returns the bound, or nil when
+  # it takes the real shapes to tell.
+  def certify(path), do: certify(path, 0, path.motion.length, 6)
+
+  defp certify(path, a, b, depth) do
+    lower = envelope(path, a, b) - @epsilon
+
+    cond do
+      lower > @epsilon and lower + path.opts.tolerance >= path.opts.minimum ->
+        lower
+
+      depth == 0 ->
+        nil
+
+      true ->
+        mid = a + (b - a) / 2
+
+        with left when left != nil <- certify(path, a, mid, depth - 1),
+             right when right != nil <- certify(path, mid, b, depth - 1),
+             do: min(left, right)
     end
   end
 
@@ -181,13 +202,20 @@ defmodule Smith.Inspection.TravelPath do
   defp merge(intervals, a, b), do: [{a, b} | intervals]
 
   # The swept box is often tight along straight guide rails. It cannot be used
-  # between rotated poses: corners can leave the hull of the endpoint boxes.
+  # between rotated poses: corners can leave the hull of the endpoint boxes. There,
+  # take the gap at the middle and what the motion can remove from it on each side.
   defp envelope(%{motion: %{unit: :mm, direction: dir}, box: {lo, hi}, target: {u, v}}, a, b) do
     from = Plane.scale(dir, a)
     to = Plane.scale(dir, b)
 
     swept = {corner(lo, from, to, &min/2), corner(hi, from, to, &max/2)}
     Clearance.separation(swept, {u, v})
+  end
+
+  defp envelope(%{motion: %{relative: relative, speed: speed}} = path, a, b) do
+    frame = relative.(a + (b - a) / 2)
+    box = path.motion.corners |> Enum.map(&Kinematics.point(frame, &1)) |> Kinematics.box()
+    max(0.0, Clearance.separation(box, path.target) - speed * (b - a) / 2)
   end
 
   defp envelope(_, _, _), do: 0.0

@@ -24,6 +24,31 @@ defmodule Smith.ExampleRequirementsTest do
     assert_raise ArgumentError, fn -> SlidingBox.params(lid_thicknes: 2) end
   end
 
+  test "the opening sequence rejects a wrong order and a lid that will not clear" do
+    box = evaluate!(SlidingBox.assembly())
+    opts = [minimum: 0.2, resolution: 0.3]
+    alias Smith.Motion
+
+    forgot = Motion.move(Motion.new(), [lid_travel: 74], name: "Slide the lid out")
+    message = failure(fn -> assert_sequence(box, forgot, opts) end)
+    assert message =~ ~s(motion of catch and lid in phase 1 of 1, "Slide the lid out")
+    assert message =~ ~r/then +overlap [\d.]+ mm³/
+
+    impatient = Motion.move(Motion.new(), catch_travel: -2, lid_travel: 74, tray_lift: 30)
+    message = failure(fn -> assert_sequence(box, impatient, opts) end)
+    assert message =~ "Requirement failed: motion of"
+    assert message =~ "also failed"
+  end
+
+  test "an undecided gap suggests a resolution that settles every pair" do
+    box = evaluate!(SlidingBox.assembly())
+    question = [minimum: 0.2, resolution: 1]
+    message = failure(fn -> assert_sequence(box, SlidingBox.opening(), question) end)
+    assert message =~ "Requirement not established: motion of catch and lid in phase 1 of 3"
+    # The lid and shell are 0.25 mm apart, closer than the pair in the headline.
+    assert message =~ "try resolution: 0.1 or less"
+  end
+
   test "the engagement formula agrees with the modeled catch and lid" do
     for change <- [[], [groove_height: 2.7, lid_thickness: 1.8, catch_height: 13.1]] do
       p = SlidingBox.params(change)

@@ -26,6 +26,11 @@ defmodule SlidingBoxTest do
     assert_clearance(box, :tray, :lid, minimum: 1)
   end
 
+  test "press, slide, lift: every part stays clear of every other", %{closed: box} do
+    report = assert_sequence(box, SlidingBox.opening(), minimum: 0.2, resolution: 0.1)
+    assert report.analysis.coverage == :continuous
+  end
+
   test "the lid slides out once the catch is down", %{released: box} do
     travel =
       assert_travel(box,

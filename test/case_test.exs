@@ -2,7 +2,7 @@ defmodule Smith.CaseTest do
   # OCEx serializes kernel calls, so running this beside other geometry tests
   # only spends its timeouts, and theirs, waiting for each other.
   use Smith.Case, async: false
-  alias Smith.{Assembly, Inspection, Measure, Plane}
+  alias Smith.{Assembly, Inspection, Measure, Motion, Plane}
   alias ExUnit.AssertionError
 
   # Opens the packaged payload, so a review is checked by content and not just by existence.
@@ -506,6 +506,147 @@ defmodule Smith.CaseTest do
     assert [scene] = review(dir)["variants"]
     assert [%{"name" => "First interference" <> _} | _] = scene["scenes"]
     assert scene["controls"] != []
+  end
+
+  describe "assert_sequence/3" do
+    # A lid held by a catch, over a tray that lifts out.
+    defp latch(opts \\ []) do
+      up = Plane.xy()
+
+      Assembly.new(:latch)
+      |> Assembly.part(:base, Smith.box(40, 10, 1))
+      |> Assembly.part(:lid, Smith.box(20, 10, 2, at: {0, 0, 10}))
+      |> Assembly.part(:catch, Smith.box(2, 10, 4, at: {opts[:catch] || 21, 0, 9}))
+      |> Assembly.part(:tray, Smith.box(18, 8, 6, at: {1, 1, 2}))
+      |> Assembly.joint(:rail, on: :base, at: Plane.yz())
+      |> Assembly.joint(:floor, on: :base, at: up)
+      |> Assembly.joint(:slide, on: :lid, at: Plane.yz())
+      |> Assembly.joint(:press, on: :catch, at: up)
+      |> Assembly.joint(:lift, on: :tray, at: up)
+      |> Assembly.connect(:slide, to: :rail, kind: :linear, limits: [offset: {0, 40}])
+      |> Assembly.connect(:press, to: :floor, kind: :linear, limits: [offset: {-5, 0}])
+      |> Assembly.connect(:lift, to: :floor, kind: :linear, limits: [offset: {0, 30}])
+    end
+
+    defp opening(press \\ -4) do
+      Motion.new()
+      |> Motion.move([press: press], name: "Press the catch")
+      |> Motion.move([slide: 25], name: "Slide the lid")
+      |> Motion.move([lift: 20], name: "Lift the tray")
+    end
+
+    test "returns the report when every phase is clear", %{tmp_dir: dir} do
+      report = assert_sequence(latch(), opening(), minimum: 0.5, resolution: 0.5)
+      assert %{kind: :sequence, status: :passed} = report
+      assert report.analysis.coverage == :continuous
+      assert artifacts(dir) == []
+    end
+
+    test "names the pair, phase and pose that collide, and opens the review there", %{
+      tmp_dir: dir
+    } do
+      message = message(fn -> assert_sequence(latch(), opening(-2), resolution: 0.5) end)
+
+      assert message =~
+               ~s(Requirement failed: motion of catch and lid in phase 2 of 3, "Slide the lid")
+
+      assert message =~ ~r/overlap [\d.]+ mm³, \d+(\.\d+)?% into the phase/
+      assert message =~ ~r/pose lift 0 mm, press -2 mm, slide 1\.\d+ mm/
+      assert message =~ "required no overlap"
+      refute message =~ "next"
+
+      assert %{"kind" => "sequence", "status" => "failed"} = report(dir)
+      assert [%{"scenes" => [first | steps], "controls" => controls}] = review(dir)["variants"]
+      assert first["name"] == "Catch and lid collide"
+      assert Enum.sort(first["highlight"]) == ["catch", "lid"]
+
+      assert Enum.map(steps, & &1["name"]) == [
+               "1. Press the catch",
+               "2. Slide the lid",
+               "3. Lift the tray"
+             ]
+
+      assert Enum.map(controls, & &1["id"]) |> Enum.sort() == ["lift", "press", "slide"]
+    end
+
+    test "a tight gap reports its shortfall and other problems", %{tmp_dir: _} do
+      message =
+        message(fn -> assert_sequence(latch(), opening(), minimum: 1.5, resolution: 0.5) end)
+
+      # The tray stands 1 mm above the base, and the lid starts 1 mm from the catch.
+      assert message =~ "gap 1 mm"
+      assert message =~ "required at least 1.5 mm"
+      assert message =~ "also failed"
+    end
+
+    test "the review shows the overlap, not the moment the gap became too small", %{tmp_dir: dir} do
+      motion = opening(-2)
+      message = message(fn -> assert_sequence(latch(), motion, minimum: 0.5, resolution: 0.5) end)
+      assert message =~ ~r/gap 0\.\d+ mm.*then overlap/s
+      assert [%{"scenes" => [first | _]}] = review(dir)["variants"]
+      assert first["name"] == "Catch and lid collide"
+      assert_in_delta first["pose"]["slide"], 1.1, 0.1
+    end
+
+    test "following the suggested resolution settles the question" do
+      # A cube passes a ball at a distance of 10√2 - 10 mm, about 4.142 mm.
+      stage =
+        Assembly.new(:stage)
+        |> Assembly.part(:rail, Smith.box(1, 1, 1, at: {0, 0, -99}))
+        |> Assembly.part(:cube, Smith.box(2, 2, 2))
+        |> Assembly.part(:ball, Smith.sphere(10, at: {1, 12, 12}))
+        |> Assembly.joint(:guide, on: :rail, at: Plane.yz())
+        |> Assembly.joint(:slide, on: :cube, at: Plane.yz())
+        |> Assembly.connect(:slide, to: :guide, kind: :linear)
+
+      motion = Motion.move(Motion.new(), slide: 10)
+
+      for {minimum, tolerance} <- [{4.1, 0.05}, {4.15, 0.05}, {4, 1.0e-6}] do
+        ask = [minimum: minimum, tolerance: tolerance]
+        message = message(fn -> assert_sequence(stage, motion, [resolution: 1] ++ ask) end)
+        assert [_, finer] = Regex.run(~r/next try resolution: ([\d.]+) or less/, message)
+        {finer, ""} = Float.parse(finer)
+        assert assert_sequence(stage, motion, [resolution: finer] ++ ask)
+      end
+
+      exact = [minimum: 4.1421354, tolerance: 0, resolution: 1]
+      message = message(fn -> assert_sequence(stage, motion, exact) end)
+      assert message =~ "next the gap is at the minimum; lower minimum: or widen the gap"
+    end
+
+    test "touching parts are undecided until they are declared" do
+      touching = latch(catch: 35) |> Assembly.part(:shim, Smith.box(4, 10, 1, at: {4, 0, 12}))
+      motion = Motion.move(Motion.new(), slide: 10)
+
+      message = message(fn -> assert_sequence(touching, motion, resolution: 1) end)
+      assert message =~ "Requirement not established: motion of lid and shim in phase 1 of 1"
+      assert message =~ "reason :inconclusive_travel"
+      assert message =~ "next declare contact: [lid: :shim] if they are meant to touch"
+
+      assert assert_sequence(touching, motion, resolution: 1, contact: [lid: :shim])
+    end
+
+    test "a part that stops short is not engaged" do
+      motion = &Motion.move(Motion.new(), [slide: &1], engage: [lid: :catch])
+      assert assert_sequence(latch(), motion.(1), resolution: 0.5)
+      message = message(fn -> assert_sequence(latch(), motion.(0.6), resolution: 0.5) end)
+      assert message =~ "reason :not_engaged"
+      assert message =~ "gap 0.4 mm"
+      assert message =~ "required touching when the phase ends"
+    end
+
+    test "a sequence that cannot be asked is not a design failure" do
+      wrong = Motion.move(Motion.new(), slied: 10)
+      message = message(fn -> assert_sequence(latch(), wrong, resolution: 1) end)
+      assert message =~ "Requirement not established: motion sequence"
+      assert message =~ "reason :unknown_joint"
+      assert message =~ "step 1"
+      assert message =~ "part slied"
+
+      still = Motion.move(Motion.new(), slide: 0)
+      message = message(fn -> assert_sequence(latch(), still, resolution: 1) end)
+      assert message =~ "reason :no_moving_pairs"
+    end
   end
 
   describe "assert_tolerance/3" do

@@ -93,6 +93,7 @@ make it go away hides the question.
 | Two parts keep a gap | `Smith.Case.assert_clearance/4` |
 | A foot, label or screw stays inside another shape | `Smith.Case.assert_contained/4` |
 | A part slides or turns without coming too close | `Smith.Case.assert_travel/2` |
+| Several joints work in order, or together | `Smith.Case.assert_sequence/3`; see [coordinated motion](motion.md) |
 | A part reaches its stop at the right place | `Smith.Case.assert_first_contact/2` |
 | A latch, wall or lip holds a part in | `Smith.Case.assert_blocked/2` |
 | A part suits the printer profile | `Smith.Case.assert_printability/2` |
@@ -158,8 +159,8 @@ whether the part escapes in another direction. Add an `assert_blocked/2` for eac
 [`examples/sliding_box.exs`](https://github.com/ntodd/smith/blob/main/examples/sliding_box.exs)
 is a printable box with a sliding lid, a push-down catch on a foam strip and a lift-out tray.
 [`sliding_box_test.exs`](https://github.com/ntodd/smith/blob/main/examples/sliding_box_test.exs)
-states how it has to work: the design gaps, a clear path for the lid once the catch is down,
-at most 0.5 mm of play while it is up, a lid gap and catch height that survive print
+states how it has to work: the design gaps, a clear sequence of pressing the catch, sliding
+the lid out and lifting the tray, at most 0.5 mm of lid play while the catch is up, a lid gap and catch height that survive print
 variation, and walls that suit the nozzle.
 
 Try breaking it. A `catch_height` of 11.9 mm leaves the catch below the lid. Every

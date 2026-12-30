@@ -52,6 +52,17 @@ IO.puts("Verified archive-installed requirement assertions without a runtime ExU
   Smith.Tolerance.analyze([rail: {12, 0.1}, slot: {12.6, 0.15}], &%{gap: (&1.slot - &1.rail) / 2},
     assume: :worst_at_limits, requirements: [gap: [minimum: 0.15]])
 IO.puts("Verified archive-installed tolerance analysis")
+alias Smith.{Assembly, Inspection, Motion, Plane}
+slide = Assembly.new(:slide)
+  |> Assembly.part(:base, Smith.box(20, 4, 1))
+  |> Assembly.part(:block, Smith.box(4, 4, 2, at: {0, 0, 1.5}))
+  |> Assembly.joint(:rail, on: :base, at: Plane.yz())
+  |> Assembly.joint(:travel, on: :block, at: Plane.yz())
+  |> Assembly.connect(:travel, to: :rail, kind: :linear, limits: [offset: {0, 16}])
+{:ok, %{status: :passed, analysis: %{coverage: :continuous}}} =
+  Inspection.sequence(slide, Motion.move(Motion.new(), travel: 16),
+    minimum: 0.4, tolerance: 1.0e-6, resolution: 0.1)
+IO.puts("Verified archive-installed motion sequence")
 {:ok, review} = Smith.Review.export(inlay, path: "output/Review.html")
 true = File.stat!(review.path).size == review.bytes
 true = review.revision == inlay.revision

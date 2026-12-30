@@ -638,7 +638,7 @@ defmodule Smith.Assembly do
   defp path(name) when is_binary(name), do: path(String.split(name, "/"))
   defp path(name) when is_atom(name), do: path([name])
 
-  defp path(parts) when is_list(parts) do
+  defp path(parts) when is_list(parts) and length(parts) >= 0 do
     if parts != [] and Enum.all?(parts, &valid_name?/1), do: Enum.map(parts, &key/1), else: []
   end
 

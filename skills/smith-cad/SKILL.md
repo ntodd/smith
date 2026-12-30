@@ -31,6 +31,14 @@ Build → evaluate → inspect → check → revise:
 - For a slide, turn or joint, use `Smith.Inspection.travel/2`. Inspect each
   obstacle and the coverage: a sampled pass does not establish clearance
   between poses. Use a `:first_contact` requirement for an intentional stop.
+- When several joints move, declare the order of use with `Smith.Motion` and check
+  it with `Smith.Inspection.sequence/3`. Targets are absolute coordinates, and
+  coordinates in one `move/3` travel together. All moving pairs are checked, so
+  declare `contact:` or `engage:` only for parts that are meant to touch, and
+  `ignore:` only for parts that flex. Report the coverage and every ignored pair with
+  its phases from `unchecked`. For
+  `:inconclusive_travel`, reduce `resolution:` before changing the design. Do not
+  reorder phases for a pass unless the product can be used that way.
 - When a design has requirements to keep, write them as ExUnit tests with
   `use Smith.Case` before editing the model. Run `mix test` after every change.
   Do not add `async: true`: native calls run one at a time, so it causes timeouts

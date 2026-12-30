@@ -180,7 +180,8 @@ with a world `origin:`, an `axis:` vector and a signed `angle:` in degrees.
 Progress and `resolution:` are in mm for slides or degrees for turns. Even
 for clockwise motion, progress increases from zero. Gap measurements and
 `tolerance:` remain in mm. Use [joint travel](joints.html#inspect-joint-travel)
-to take the axis and moving members from an assembly.
+to take the axis and moving members from an assembly, and
+[coordinated motion](motion.md) when more than one joint moves.
 
 - **Adaptive** (default): translating by 1 mm changes the gap by at most
   1 mm. For a turn, Smith bounds displacement using the farthest corner
