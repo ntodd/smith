@@ -44,7 +44,7 @@ sizes =
       p = SlidingBox.params(sizes)
 
       %{
-        gap: Inspection.clearance(SlidingBox.lid(p), SlidingBox.shell(p)),
+        gap: Inspection.clearance(SlidingBox.lid(p), against: SlidingBox.shell(p)),
         engagement: SlidingBox.engagement(p)
       }
     end,

@@ -69,8 +69,8 @@ defmodule Smith.Review.Sequence do
   defp valid?(report) do
     with %{kind: :sequence, status: _, reason: _, source: %Assembly.Result{}} <- report,
          %{analysis: %{coverage: _, resolution: _}, unchecked: unchecked} <- report,
-         %{coordinates: [_ | _] = coordinates, phases: [_ | _] = phases, closest: closest} <-
-           report,
+         %{coordinates: [_ | _] = coordinates, phases: [_ | _] = phases} <- report,
+         %{minimum_clearance: closest} <- report,
          true <- list?(coordinates, &match?(%{id: _}, &1)),
          ids = coordinates |> Enum.map(& &1.id) |> Enum.sort(),
          true <- list?(phases, &phase?(&1, ids)),
@@ -122,8 +122,8 @@ defmodule Smith.Review.Sequence do
 
   defp check?(check, _), do: is_map_key(check, :status)
 
-  defp event?(%{phase: phase, at: at, measured: _, interference_mm3: _}, count),
-    do: phase in 1..count and progress?(at)
+  defp event?(%{phase: phase, progress: progress, measured: _, interference_mm3: _}, count),
+    do: phase in 1..count and progress?(progress)
 
   defp event?(_, _), do: false
 
@@ -142,8 +142,9 @@ defmodule Smith.Review.Sequence do
 
   defp events(report) do
     case Sequence.problems(report) do
-      [] when is_map(report.closest) ->
-        [{:closest, :passed, report.closest.models, report.closest}]
+      [] when is_map(report.minimum_clearance) ->
+        event = report.minimum_clearance
+        [{:minimum_clearance, :passed, event.models, event}]
 
       problems ->
         for {phase, check} <- problems do
@@ -161,8 +162,8 @@ defmodule Smith.Review.Sequence do
 
   # Nothing was measured, so point to where the unknown begins.
   defp moment(%{unresolved: unresolved}, phase) do
-    at = if unresolved == [], do: 0, else: hd(unresolved).from
-    {:undecided, %{phase: phase.index, at: at, measured: nil, interference_mm3: nil}}
+    from = if unresolved == [], do: 0, else: hd(unresolved).from
+    {:undecided, %{phase: phase.index, progress: from, measured: nil, interference_mm3: nil}}
   end
 
   defp ignored(%{models: [a, b], phases: phases}, report) do
@@ -179,11 +180,15 @@ defmodule Smith.Review.Sequence do
     %{
       kind: kind,
       status: status,
-      name: if(kind == :closest, do: "Closest: #{a} and #{b}", else: "#{name} #{verb(kind)}"),
+      name:
+        if(kind == :minimum_clearance,
+          do: "Closest: #{a} and #{b}",
+          else: "#{name} #{verb(kind)}"
+        ),
       measured: event.measured,
       interference_mm3: event.interference_mm3,
       phase: event.phase - 1,
-      at: event.at,
+      progress: event.progress,
       highlight: Enum.filter([a, b], &MapSet.member?(shown, &1))
     }
   end

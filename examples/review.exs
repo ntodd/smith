@@ -42,7 +42,6 @@ lid =
     offset: {0, 114},
     against: [:shell, :insert],
     minimum: 0.25,
-    tolerance: 1.0e-6,
     resolution: 0.25
   )
 

@@ -61,6 +61,13 @@ defmodule Smith.Inspection.Motion do
     end
   end
 
+  def progress?(n), do: is_number(n) and n >= 0 and n <= 1
+
+  # Exact ends, so a pose at the end of a path is the declared one.
+  def progress(_, at) when at == 0, do: 0
+  def progress(%{length: length}, at) when at == length, do: 1
+  def progress(%{length: length}, at), do: at / length
+
   def place(shape, _, at) when at == 0, do: {:ok, shape}
 
   # Coordinated joints do not reduce to one direction or one axis.

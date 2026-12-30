@@ -137,11 +137,15 @@ defmodule Smith.Inspection.TravelPath do
   end
 
   defp grid(path, last, state) do
-    count = ceil(path.motion.length / path.opts.resolution)
+    # A step that divides the path evenly must not round up to one more.
+    length = path.motion.length * (1 - 1.0e-15)
 
-    if count + 1 > path.opts.max_evaluations do
+    # Compare first: a tiny step can make the count too large for a float.
+    if length / (path.opts.max_evaluations - 1) > path.opts.step do
       {:ok, %{state | points: [last | state.points], limited: true, unresolved: [{0, last.at}]}}
     else
+      count = min(ceil(length / path.opts.step), path.opts.max_evaluations - 1)
+
       Enum.reduce_while(1..(count - 1)//1, {:ok, state}, fn i, {:ok, acc} ->
         case sample(path, last.at * i / count) do
           {:ok, point} ->
@@ -174,10 +178,10 @@ defmodule Smith.Inspection.TravelPath do
       separate and not a.violation and not b.violation and
         lower + path.opts.tolerance >= path.opts.minimum
 
-    accurate = state.best - lower <= speed * path.opts.resolution + @epsilon
+    accurate = state.best - lower <= speed * path.opts.step + @epsilon
     limit = state.evaluations >= path.opts.max_evaluations or mid <= a.at or mid >= b.at
 
-    if (clear and accurate) or span <= path.opts.resolution or limit do
+    if (clear and accurate) or span <= path.opts.step or limit do
       unresolved = if clear, do: state.unresolved, else: merge(state.unresolved, a.at, b.at)
 
       {:ok,
@@ -186,7 +190,7 @@ defmodule Smith.Inspection.TravelPath do
          | points: [b | state.points],
            lower: min(state.lower || lower, lower),
            limited:
-             state.limited or (limit and not (clear and accurate) and span > path.opts.resolution),
+             state.limited or (limit and not (clear and accurate) and span > path.opts.step),
            possible_contact: state.possible_contact || if(not separate, do: a.at),
            unresolved: unresolved
        }}

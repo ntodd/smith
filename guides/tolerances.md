@@ -131,7 +131,7 @@ variation = [hole: {0, profile.hole_variation}, shaft: {0, profile.shaft_variati
     variation,
     fn error ->
       parts = pivot.(error)
-      %{gap: Inspection.clearance(parts.pin, parts.socket)}
+      %{gap: Inspection.clearance(parts.pin, against: parts.socket)}
     end,
     assume: :worst_at_limits,
     requirements: [gap: [minimum: 0.1]]
@@ -224,7 +224,7 @@ import Smith.Case
 assert_tolerance variation,
   fn error ->
     parts = pivot.(error)
-    %{gap: Inspection.clearance(parts.pin, parts.socket)}
+    %{gap: Inspection.clearance(parts.pin, against: parts.socket)}
   end,
   assume: :worst_at_limits,
   requirements: [gap: [minimum: 0.1]],

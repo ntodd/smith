@@ -70,8 +70,8 @@ solver or infer clearance from the triangles.
 
 ```elixir
 {:ok, stroke} = Inspection.travel(stage,
-  joint: :travel, offset: {0, 56}, against: [:stop],
-  method: :sampled, resolution: 2, minimum: 0.25, tolerance: 1.0e-6)
+  joint: :travel, offset: {0, 56}, against: :stop,
+  method: :sampled, resolution: 2, minimum: 0.25)
 
 :failed = stroke.status
 :sampled = stroke.analysis.coverage

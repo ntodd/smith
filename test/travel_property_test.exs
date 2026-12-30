@@ -91,7 +91,7 @@ defmodule Smith.TravelPropertyTest do
                  angle: -sweep,
                  minimum: minimum,
                  tolerance: 0,
-                 resolution: 5
+                 resolution: 0.5
                )
 
       assert travel.requested_travel == sweep
@@ -104,7 +104,7 @@ defmodule Smith.TravelPropertyTest do
       if minimum > gap do
         assert travel.status == :failed
         crossing = :math.asin((offset - minimum) / radius) / radians
-        assert_crossing(travel.first_violation, crossing, 5)
+        assert_crossing(travel.first_violation, crossing, 0.5 / travel.motion.speed)
         observed = offset - radius * :math.sin(travel.first_violation.at * radians)
         assert_in_delta travel.first_violation.measured, observed, 1.0e-6
       else

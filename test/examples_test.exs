@@ -78,7 +78,7 @@ defmodule Smith.ExampleRequirementsTest do
           [groove_width: {41, 0.25}, lid_width: {40.4, 0.25}],
           fn sizes ->
             p = SlidingBox.params(sizes)
-            %{gap: Smith.Inspection.clearance(SlidingBox.lid(p), SlidingBox.shell(p))}
+            %{gap: Smith.Inspection.clearance(SlidingBox.lid(p), against: SlidingBox.shell(p))}
           end,
           assume: :worst_at_limits,
           requirements: [gap: [minimum: 0.1]],

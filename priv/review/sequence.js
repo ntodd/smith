@@ -3,14 +3,14 @@ function mountSequence(rail, scene, values, {show, highlight}) {
   const end = phases.length;
   // Time counts phases: 1.25 is a quarter of the way through the second.
   const events = scene.sequence.events
-    .map(event => ({...event, time: event.phase + event.at}))
+    .map(event => ({...event, time: event.phase + event.progress}))
     .sort((a, b) => a.time - b.time);
-  const problems = events.filter(event => event.kind !== 'closest');
+  const problems = events.filter(event => event.kind !== 'minimum_clearance');
   let time = 0, current = null, playing = null;
 
   // The end of a phase belongs to it, not to the start of the next.
   function moment(at) {
-    if (current?.time === at) return {index: current.phase, part: current.at};
+    if (current?.time === at) return {index: current.phase, part: current.progress};
     const index = Math.max(0, Math.ceil(at) - 1);
     return {index, part: at - index};
   }
@@ -76,7 +76,7 @@ function mountSequence(rail, scene, values, {show, highlight}) {
     return button;
   });
   const jumps = events.map(event => {
-    const button = action(`${event.name} · ${percent(event.at)} into phase ${event.phase + 1}`, () => {
+    const button = action(`${event.name} · ${percent(event.progress)} into phase ${event.phase + 1}`, () => {
       stop();
       reach(event);
     });

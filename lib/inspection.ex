@@ -46,7 +46,7 @@ defmodule Smith.Inspection do
           {:topology, name(), :solids | :faces | :edges | :vertices, keyword()}
           | {:bounds, name(), OCEx.bounds3(), keyword()}
           | {:contained | :clearance, name(), name(), keyword()}
-          | {:travel, name(), [Assembly.member_path()], keyword()}
+          | {:travel, name(), name() | [Assembly.member_path()], keyword()}
           | {:first_contact, name(), Assembly.member_path(), keyword()}
           | {:measurement, name(), Measure.t(), keyword()}
           | {:wall_thickness | :feature_width | :overhang | :thickness, name(), keyword()}
@@ -79,15 +79,16 @@ defmodule Smith.Inspection do
       distance, allowing the linear tolerance. Both inputs must contain solids.
       Positive interference volume also fails, using `volume_tolerance: mm3`
       (default 1.0e-7). Zero distance alone cannot distinguish contact from overlap.
-    * `{:travel, moving, obstacles, opts}` — use `travel/2` with a list of
-      named obstacles. With `joint:`, `moving` names an assembly and the
+    * `{:travel, moving, obstacles, opts}` — use `travel/2` with one named
+      obstacle or a list of them. With `joint:`, `moving` names an assembly and the
       obstacles are member paths within it. `measured` is the smallest
       observed gap in mm; `travel_unit` identifies motion coordinates.
     * `{:first_contact, moving, obstacle, opts}` — require contact within
       `expected:` ± `tolerance:` in path units. The entire possible first
       contact window must fit. A missing stop or initial penetration fails;
-      an ambiguous crossing is `:error`. Resolution defaults to half a positive
-      tolerance. Sampled checks cover only their grid.
+      an ambiguous crossing is `:error`. Without a `resolution:` the path is
+      divided into steps of half a positive tolerance. Sampled checks cover
+      only their grid.
     * `{:topology, name, :solids | :faces | :edges | :vertices, expected: count}`
       — requires an exact topology count, useful for one solid or a connected
       section represented by one face. Counts are representation-dependent.
@@ -271,20 +272,27 @@ defmodule Smith.Inspection do
     do: source |> Smith.Inspection.Bridges.inspect_source(opts) |> Options.label(:bridges)
 
   @doc """
-  Inspects rigid motion against a nonempty `against:` map of named solids.
-  A list of solids assigns names `"1"`, `"2"`, etc. Sources are evaluated once.
+  Inspects rigid motion against the solids in `against:`.
+
+  Give one source, a list, or a map of names. A list assigns names `"1"`, `"2"`,
+  etc., and a single source is `"1"`. Sources are evaluated once.
   Mixed compounds with loose faces, edges or vertices return `:wrong_shape_type`.
   Compound solids are united before measurement so overlapping material counts once.
 
   Use `direction:` (normalized world vector) and positive `distance:` in mm,
   or `origin:`, `axis:` and signed `angle:` in degrees. `at` and travel lengths
-  are nonnegative progress from the start, even for a clockwise turn.
-  Supply a linear `tolerance:` in mm and positive `resolution:` in path units.
-  As for clearance, `minimum:` (default 0 mm) allows the linear tolerance;
-  `volume_tolerance:` (default 1.0e-7 mm³) independently limits overlap.
+  are positions on the path in those units, counted from the start, even for a
+  clockwise turn.
+
+  `resolution:` (required) is the finest step between poses in **mm**, given as how
+  far any point of the body may move. For a turn, Smith converts it with the
+  farthest corner of the body's bounding box. As for clearance, `minimum:` (default
+  0 mm) allows the linear `tolerance:` (default 1.0e-6 mm); `volume_tolerance:`
+  (default 1.0e-7 mm³) independently limits overlap.
 
   Alternatively, pass an assembly with `joint:` naming the source of a
-  connection, `against:` listing stationary member paths, and one absolute
+  connection, `against:` with a stationary member's name or slash path, or a list
+  of member paths, and one absolute
   range: `offset: {start, finish}` or `angle: {start, finish}`. Both ends
   must respect the limits (`:joint_limit`). Cylindrical movement preserves
   the other coordinate. Rigid, ball and wrong-coordinate requests return
@@ -296,16 +304,20 @@ defmodule Smith.Inspection do
 
   `method: :adaptive` bounds the change in distance between poses, subject
   to native precision. It bisects uncertain intervals down to `resolution:`.
-  `:continuous` means the whole path was bounded clear. Without a measured
-  failure, unresolved intervals give `status: :error`, not a pass.
+  `:continuous` means the whole path was bounded clear. A measured failure gives
+  `status: :failed`, whatever else is undecided. Without one, unresolved intervals
+  give `status: :error`, not a pass.
   `method: :sampled` checks only an evenly spaced grid including both ends,
   spacing at most `resolution:`. `max_evaluations:` (1–100000, default 10000)
-  caps poses per obstacle. Insufficient budget is reported, never a pass.
+  caps poses per obstacle. Running out is never a pass: `analysis.exhausted` is
+  `true`, and the reason is `:evaluation_limit` unless a failure was measured first.
 
   `{:ok, travel}` includes `status`, per-name `obstacles`, and `analysis`.
-  `minimum_clearance` and interval maxima are observations, not exact extrema.
+  `minimum_clearance`, `maximum_interference` and interval maxima are observations,
+  not exact extrema. `maximum_interference` is the largest overlap, including one
+  within `volume_tolerance:`, or `nil` if no pose overlapped.
   `first_violation`, `first_contact` (within 1.0e-7 mm, including overlap)
-  and `first_interference` give the first observed event or `nil`. `bracket`
+  and `first_interference` give the first observed event or `nil`. Their `bracket`
   spans the previous and current observation. `compliant_travel` and
   `unobstructed_travel` end at the preceding sample for a violation and
   interference respectively, capped at any earlier unresolved interval
@@ -321,7 +333,7 @@ defmodule Smith.Inspection do
     do: source |> Smith.Inspection.Travel.inspect_source(opts) |> Options.label(:travel)
 
   @doc """
-  Measures the material gap between two bodies without stating a requirement.
+  Measures the material gap to the body in `against:` without stating a requirement.
 
   Returns `:measured` (mm), the nearest points `:point_a` and `:point_b`,
   `:interference_mm3`, the `:bounds` of any overlap and both `:revisions`.
@@ -330,12 +342,15 @@ defmodule Smith.Inspection do
   deep the parts intersect. Overlapping members within one input count once.
   Both inputs need solids, otherwise returns `:wrong_shape_type`.
 
-      iex> {:ok, gap} = Smith.Inspection.clearance(Smith.box(2, 2, 2), Smith.box(2, 2, 2, at: {2.5, 0, 0}))
+      iex> peg = Smith.box(2, 2, 2)
+      iex> wall = Smith.box(2, 2, 2, at: {2.5, 0, 0})
+      iex> {:ok, gap} = Smith.Inspection.clearance(peg, against: wall)
       iex> {gap.measured, gap.interference_mm3}
       {0.5, 0.0}
   """
-  @spec clearance(Measure.source(), Measure.source()) :: {:ok, map()} | {:error, term()}
-  def clearance(a, b), do: Smith.Inspection.Clearance.query(a, b)
+  @spec clearance(Measure.source(), against: Measure.source()) :: {:ok, map()} | {:error, term()}
+  def clearance(source, opts),
+    do: source |> Smith.Inspection.Clearance.query(opts) |> Options.label(:clearance)
 
   @doc """
   Inspects a proposed `Smith.pocket/3` in the original, uncut stock.
@@ -370,10 +385,18 @@ defmodule Smith.Inspection do
 
   @doc """
   Replays a travel observation as evaluated `moving`, `obstacle` and
-  `intersection` geometry. Use `at: :first_contact`, `:first_interference`,
-  `:first_violation`, `:minimum_clearance`, `:maximum_interference` or a numeric path coordinate.
-  `against:` selects one obstacle and is required for a numeric coordinate
-  with multiple obstacles. Missing events return `:no_event` or `:no_interference`.
+  `intersection` geometry, with its position `at` and `progress`.
+
+  Use one of:
+
+    * `at:` with an event: `:first_contact`, `:first_interference`, `:first_violation`,
+      `:minimum_clearance` or `:maximum_interference`. An event that did not happen
+      returns `{:error, :no_event}`.
+    * `at:` with a position on the path, in mm or degrees from its start.
+    * `progress:` from 0 to 1, a share of the path.
+
+  `against:` selects one obstacle. It is required for a position or progress when
+  there are several.
   """
   @spec travel_pose(map(), keyword()) :: {:ok, map()} | {:error, term()}
   def travel_pose(travel, opts),
@@ -387,15 +410,15 @@ defmodule Smith.Inspection do
   together: distances are measured between bodies that are both in motion.
 
       {:ok, report} =
-        Smith.Inspection.sequence(box, motion, minimum: 0.2, tolerance: 1.0e-6, resolution: 0.1)
+        Smith.Inspection.sequence(box, motion, minimum: 0.2, resolution: 0.1)
 
   Options:
 
-    * `:minimum` (default 0 mm), `:tolerance` (required, mm) and
+    * `:minimum` (default 0 mm), `:tolerance` (default 1.0e-6 mm) and
       `:volume_tolerance` (default 1.0e-7 mm³) are as in `travel/2`.
-    * `:resolution` (required, mm): the finest step between poses, given as how far
-      two parts can move relative to each other. To prove a gap clear it must be at
-      most twice the difference between that gap and `:minimum`.
+    * `:resolution` (required, mm), as in `travel/2`: the finest step between poses,
+      given as how far two parts can move relative to each other. To prove a gap
+      clear it must be at most twice the difference between that gap and `:minimum`.
     * `:max_evaluations`: total poses measured, default 10000.
     * `:contact` and `:ignore`: pairs for every phase, as in `Smith.Motion.move/3`,
       such as `contact: [lid: :shell]`.
@@ -426,17 +449,23 @@ defmodule Smith.Inspection do
 
   `analysis.coverage` is `:continuous` when the whole motion was bounded,
   `:sampled` when a `:contact` or `:engage` pair passed on samples, and
-  `:inconclusive` when part of it is undecided. `analysis.clearance_lower_bound` is
+  `:inconclusive` when part of it is undecided. `analysis.exhausted` says whether
+  `:max_evaluations` ran out. `analysis.clearance_lower_bound` is
   the proven gap of all `:clear` pairs in mm.
 
-  `closest`, `first_violation` and `first_interference` are events, or `nil`. They
-  are the smallest gap and the first problems that were **measured**, so a problem can
-  begin slightly before its event. No `:clear` pair comes closer than
-  `analysis.clearance_lower_bound`, and `closest` is within `:resolution` of the true
-  minimum unless `:max_evaluations` ran out. A pair that was `:not_engaged` has its gap
-  under `end` in its check instead. Each event names its `models`, `phase`, progress `at` from 0 to 1 within the phase, the `pose` of all
-  coordinates, the `measured` gap, `interference_mm3` and the points in world
-  coordinates. `closest` covers the `:clear` pairs.
+  The report has the events of `travel/2`, or `nil`: `minimum_clearance`,
+  `first_contact`, `first_violation`, `first_interference` and
+  `maximum_interference`. The first two cover the `:clear` pairs, since the others are
+  meant to touch. Events are what was **measured**, so a problem can begin slightly
+  before its event. No `:clear` pair comes closer than
+  `analysis.clearance_lower_bound`, and `minimum_clearance` is within `:resolution` of
+  the true minimum unless `:max_evaluations` ran out. A pair that was `:not_engaged`
+  has its gap under `end` in its check instead.
+
+  Each event names its `models`, `phase`, `progress` from 0 to 1 within the phase, the
+  `pose` of all coordinates, the `measured` gap, `interference_mm3` and the points in
+  world coordinates. The coordinates of a phase can have different units, so there is
+  no `at` as in a travel.
 
   `phases` holds the poses, status and `checks` of each phase. A phase in which no pair
   was checked has status `:unchecked` and coverage `:none`. A check settled by bounding
@@ -459,10 +488,10 @@ defmodule Smith.Inspection do
   @doc """
   Returns every part of a `sequence/3` report at one moment of the motion.
 
-  Use `at: :first_violation`, `:first_interference` or `:closest`, or
-  `phase: 2, at: 0.5` for a phase number and progress from 0 to 1. Returns `phase`,
-  `at`, the `pose` of the coordinates and `models`, a map of named results. Pass
-  `models` to `run/2`, `clearance/2` or a renderer. An event that did not happen
+  Use `at:` with an event of `travel_pose/2`, such as `at: :first_violation`, or
+  `phase: 2, progress: 0.5` for a phase number and progress from 0 to 1. Returns
+  `phase`, `progress`, the `pose` of the coordinates and `models`, a map of named
+  results. Pass `models` to `run/2` or a renderer. An event that did not happen
   returns `{:error, :no_event}`. A report whose source has other parts or joints than
   the ones it inspected returns `{:error, :revision_mismatch}`.
   """
@@ -472,7 +501,7 @@ defmodule Smith.Inspection do
 
   @doc """
   Returns the common material at a `travel_pose/2` position for rendering.
-  A numeric position without overlap gives an empty intersection.
+  Takes the same options. A pose without overlap gives an empty intersection.
   """
   @spec interference(map(), keyword()) :: {:ok, Result.t()} | {:error, term()}
   def interference(travel, opts) do

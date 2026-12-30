@@ -3,14 +3,15 @@ defmodule Smith.Inspection.Sequence do
   alias Smith.{Assembly, Geometry, Motion, Options, Plane}
   alias Smith.Assembly.{Frame, Kinematics}
   alias Smith.Inspection.{Clearance, Travel, TravelPath}
+  alias Smith.Inspection.Motion, as: Path
 
-  @events [:first_violation, :first_interference, :closest]
+  @events Travel.events()
 
   def run(source, motion, opts) do
     # Every pair is certified, so there is no `:method` to choose.
     rules = [:contact, :ignore | Keyword.delete(Travel.rules(), :method)]
 
-    with :ok <- Options.check(opts, rules, [:tolerance, :resolution]),
+    with :ok <- Options.check(opts, rules, [:resolution]),
          {:ok, %Assembly.Result{} = assembly} <- Geometry.inspection_result(source),
          settings = opts |> Travel.settings() |> Map.delete(:method),
          {:ok, base} <- Kinematics.build(assembly),
@@ -26,9 +27,10 @@ defmodule Smith.Inspection.Sequence do
       context = %{kinematics: kinematics, bodies: bodies, settings: settings, ids: coordinates}
 
       with {:ok, phases, used} <- inspect_phases(phases, pairs, context),
-           {:ok, phases, evaluations} <- measure_closest(phases, used, context) do
+           {:ok, phases, evaluations, found} <- measure_closest(phases, used, context) do
         phases = Enum.map(phases, &summarize(&1, context))
-        {:ok, report(assembly, coordinates, phases, pairs, evaluations, context)}
+        report = report(assembly, coordinates, phases, pairs, evaluations, context)
+        {:ok, update_in(report.analysis.exhausted, &(&1 or found == :limited))}
       end
     else
       {:ok, _} -> {:error, :invalid_assembly}
@@ -173,7 +175,8 @@ defmodule Smith.Inspection.Sequence do
 
   # Boxes prove most pairs clear without saying how close they came. Measure the
   # least certain of them until no remaining bound is below the smallest gap found,
-  # or the budget runs out. The report's lower bound covers what was not measured.
+  # or the budget runs out. The report's lower bound covers what was not measured, and
+  # `:limited` says that the smallest gap may be elsewhere.
   defp measure_closest(phases, used, context) do
     checks =
       for phase <- phases, %{policy: :clear} = check <- phase.checks, do: {phase.index, check}
@@ -185,7 +188,10 @@ defmodule Smith.Inspection.Sequence do
     budget = context.settings.max_evaluations - used
 
     case Enum.min_by(open, &elem(&1, 0), fn -> nil end) do
-      {bound, {index, check}} when budget > 1 and (smallest == nil or bound < smallest) ->
+      {bound, _} when budget <= 1 and (smallest == nil or bound < smallest) ->
+        {:ok, phases, used, :limited}
+
+      {bound, {index, check}} when smallest == nil or bound < smallest ->
         with {:ok, measured} <- check.measure.(budget) do
           found = if proven?(check, measured), do: observed(check, measured), else: measured
 
@@ -203,7 +209,7 @@ defmodule Smith.Inspection.Sequence do
         end
 
       _ ->
-        {:ok, phases, used}
+        {:ok, phases, used, :complete}
     end
   end
 
@@ -217,7 +223,7 @@ defmodule Smith.Inspection.Sequence do
   defp observed(check, measured) do
     check
     |> Map.delete(:measure)
-    |> Map.merge(Map.take(measured, [:evaluations, :minimum_clearance, :end]))
+    |> Map.merge(Map.take(measured, [:evaluations, :exhausted, :minimum_clearance, :end]))
   end
 
   # Exact ends keep a finished phase at its declared coordinates.
@@ -305,7 +311,7 @@ defmodule Smith.Inspection.Sequence do
       Map.merge(settings, %{
         method: if(clear?, do: :adaptive, else: :sampled),
         minimum: if(clear?, do: settings.minimum, else: 0),
-        resolution: if(motion.speed == 0, do: 1, else: settings.resolution / motion.speed),
+        step: Travel.step(settings.resolution, motion),
         max_evaluations: settings.max_evaluations - used
       })
 
@@ -347,6 +353,7 @@ defmodule Smith.Inspection.Sequence do
       status: status,
       reason: reason,
       coverage: coverage,
+      exhausted: reason == :evaluation_limit,
       evaluations: 0,
       clearance_lower_bound: lower,
       minimum_clearance: nil,
@@ -374,6 +381,7 @@ defmodule Smith.Inspection.Sequence do
       status: summary.status,
       reason: summary.reason,
       coverage: summary.analysis.coverage,
+      exhausted: summary.analysis.exhausted,
       evaluations: summary.analysis.evaluations,
       clearance_lower_bound: summary.analysis.clearance_lower_bound,
       minimum_clearance: event.(summary.minimum_clearance),
@@ -384,31 +392,26 @@ defmodule Smith.Inspection.Sequence do
       unresolved:
         for(
           i <- summary.analysis.unresolved_intervals,
-          do: %{from: progress(i.from, motion), to: progress(i.to, motion)}
+          do: %{from: Path.progress(motion, i.from), to: Path.progress(motion, i.to)}
         )
     }
   end
 
   # Samples are taken in the frame of the second body. Report them in the world.
   defp event(event, motion, phase, gb, context) do
-    at = progress(event.at, motion)
-    frame = phase.frames.(at)[gb]
+    progress = Path.progress(motion, event.at)
+    frame = phase.frames.(progress)[gb]
 
     %{
       phase: phase.index,
-      at: at,
-      pose: named(phase.pose.(at), context.ids),
+      progress: progress,
+      pose: named(phase.pose.(progress), context.ids),
       measured: event.measured,
       interference_mm3: event.interference_mm3,
       point_a: Kinematics.point(frame, event.point_a),
       point_b: Kinematics.point(frame, event.point_b)
     }
   end
-
-  # Exact ends, so a pose at the end of a phase is the declared one.
-  defp progress(at, _) when at == 0, do: 0
-  defp progress(at, %{length: length}) when at == length, do: 1
-  defp progress(at, motion), do: at / motion.length
 
   defp named(pose, ids), do: Map.new(ids, &{&1.id, pose[{&1.joint, &1.coordinate}]})
 
@@ -453,6 +456,10 @@ defmodule Smith.Inspection.Sequence do
     judged = Enum.reject(checks, &(&1.policy == :ignore))
     seen = MapSet.new(judged, & &1.models)
 
+    # Other pairs are meant to touch, so their contact says nothing about a gap.
+    clear = Enum.filter(judged, &(&1.policy == :clear))
+    first = &{&1.phase, &1.progress}
+
     ignored =
       Enum.group_by(
         for(phase <- phases, %{policy: :ignore} = c <- phase.checks, do: {c.models, phase.index}),
@@ -485,17 +492,18 @@ defmodule Smith.Inspection.Sequence do
         Enum.map(coordinates, &Map.take(&1, [:id, :joint, :coordinate, :value, :unit])),
       phases: phases,
       unchecked: unchecked,
-      closest:
-        judged
-        |> Enum.filter(&(&1.policy == :clear))
-        |> earliest(:minimum_clearance, &{&1.measured, &1.phase, &1.at}),
-      first_violation: earliest(judged, :first_violation, &{&1.phase, &1.at}),
-      first_interference: earliest(judged, :first_interference, &{&1.phase, &1.at}),
+      minimum_clearance: leading(clear, :minimum_clearance, &{&1.measured, first.(&1)}),
+      first_contact: leading(clear, :first_contact, first),
+      first_violation: leading(judged, :first_violation, first),
+      first_interference: leading(judged, :first_interference, first),
+      maximum_interference:
+        leading(judged, :maximum_interference, &{-&1.interference_mm3, first.(&1)}),
       minimum: context.settings.minimum,
       tolerance: context.settings.tolerance,
       volume_tolerance: context.settings.volume_tolerance,
       analysis: %{
         coverage: coverage(judged),
+        exhausted: Enum.any?(judged, & &1.exhausted),
         resolution: context.settings.resolution,
         evaluations: evaluations,
         clearance_lower_bound: lower_bound(judged)
@@ -504,7 +512,7 @@ defmodule Smith.Inspection.Sequence do
     }
   end
 
-  defp earliest(checks, key, order) do
+  defp leading(checks, key, order) do
     for(check <- checks, event = check[key], do: Map.put(event, :models, check.models))
     |> Enum.min_by(order, fn -> nil end)
   end
@@ -525,7 +533,7 @@ defmodule Smith.Inspection.Sequence do
     )
     |> Enum.sort_by(fn {phase, check} ->
       event = check.first_violation || check.first_interference
-      {check.status == :error, phase.index, if(event, do: event.at, else: 1)}
+      {check.status == :error, phase.index, if(event, do: event.progress, else: 1)}
     end)
   end
 
@@ -563,15 +571,18 @@ defmodule Smith.Inspection.Sequence do
   end
 
   def pose(%{kind: :sequence, source: %Assembly.Result{} = source} = report, opts) do
-    with :ok <- Options.check(opts, [:phase, :at], [:at]),
-         {:ok, phase, at} <- position(report, opts[:phase], opts[:at]),
+    rules = [:phase, at: &(&1 in @events), progress: &Path.progress?/1]
+
+    with :ok <- Options.check(opts, rules),
+         {:ok, phase, progress} <- position(report, Map.new(opts)),
+         pose = Map.new(phase.to, fn {id, b} -> {id, blend(phase.from[id], b, progress)} end),
+         :ok <- recorded(report[opts[:at]], pose),
          :ok <- same(source, report),
          {:ok, source} <- Geometry.inspection_result(source),
-         {:ok, base} <- Kinematics.build(source) do
-      joints = MapSet.new(report.coordinates, & &1.joint)
-      kinematics = Kinematics.drive(base, joints)
-      pose = Map.new(phase.to, fn {id, b} -> {id, blend(phase.from[id], b, at)} end)
-      values = Map.new(report.coordinates, &{{&1.joint, &1.coordinate}, pose[&1.id]})
+         {:ok, base} <- Kinematics.build(source),
+         {:ok, moved} <- Geometry.collect(Map.keys(pose), &Kinematics.coordinate(base, &1)) do
+      kinematics = Kinematics.drive(base, MapSet.new(moved, & &1.joint))
+      values = Map.new(moved, &{{&1.joint, &1.coordinate}, pose[&1.id]})
       frames = Kinematics.frames(kinematics, values)
 
       with {:ok, models} <-
@@ -581,7 +592,8 @@ defmodule Smith.Inspection.Sequence do
                     {:ok, placed} <- Geometry.snapshot(shape),
                     do: {:ok, {name, placed}}
              end),
-           do: {:ok, %{phase: phase.index, at: at, pose: pose, models: Map.new(models)}}
+           do:
+             {:ok, %{phase: phase.index, progress: progress, pose: pose, models: Map.new(models)}}
     end
   rescue
     ArithmeticError -> {:error, :numerical_failure}
@@ -589,27 +601,38 @@ defmodule Smith.Inspection.Sequence do
 
   def pose(_, _), do: {:error, :invalid_argument}
 
+  # The phases of an edited report can lead somewhere else than its events.
+  defp recorded(nil, _), do: :ok
+  defp recorded(event, pose), do: Options.ensure(event[:pose] == pose, :at)
+
   # Joints can differ while every part starts in the same place.
   defp same(%{revision: r, configuration: c}, %{source_revision: r, configuration: c}), do: :ok
   defp same(_, _), do: {:error, :revision_mismatch}
 
-  defp position(report, nil, event) when event in @events do
+  defp position(_, %{at: _, phase: _}), do: Options.conflict(:phase)
+  defp position(_, %{at: _, progress: _}), do: Options.conflict(:progress)
+
+  defp position(report, %{at: event}) do
     case report[event] do
       nil -> {:error, :no_event}
-      %{phase: index, at: at} -> position(report, index, at)
+      %{phase: index, progress: progress} -> moment(report, index, progress, :at)
+      _ -> Options.invalid(:at)
     end
   end
 
-  defp position(_, nil, _), do: Options.missing(:phase)
-  defp position(_, _, event) when event in @events, do: Options.conflict(:phase)
+  defp position(report, %{phase: index, progress: progress}),
+    do: moment(report, index, progress, :phase)
+
+  defp position(_, %{phase: _}), do: Options.missing(:progress)
+  defp position(_, %{progress: _}), do: Options.missing(:phase)
+  defp position(_, _), do: Options.missing(:at)
 
   # A report may have been edited since, so check a named event too.
-  defp position(report, index, at) when is_number(at) and at >= 0 and at <= 1 do
-    case Enum.find(report.phases, &(&1.index == index)) do
-      nil -> Options.invalid(:phase)
-      phase -> {:ok, phase, at}
-    end
-  end
+  defp moment(report, index, progress, key) do
+    phase = Enum.find(report.phases, &(&1.index == index))
 
-  defp position(_, _, _), do: Options.invalid(:at)
+    if phase != nil and Path.progress?(progress),
+      do: {:ok, phase, progress},
+      else: Options.invalid(key)
+  end
 end

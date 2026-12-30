@@ -110,8 +110,8 @@ assembly is at 45°. The gap above the base is always 0.4 mm.
 
 ```elixir
 {:ok, swing} = Smith.Inspection.travel(result,
-  joint: :pin, angle: {-90, 90}, against: [:base],
-  minimum: 0.3, tolerance: 1.0e-6, resolution: 0.25)
+  joint: :pin, angle: {-90, 90}, against: :base,
+  minimum: 0.3, resolution: 0.25)
 :passed = swing.status
 {:ok, middle} = Smith.Inspection.travel_pose(swing, at: 90)
 arm_at_zero = [{middle.moving, {90, 140, 180}}, {middle.obstacle, {200, 120, 75}}]
@@ -130,8 +130,8 @@ a ball joint has no single `angle:` coordinate. Both return
 
 `joint:` accepts a name or nested path. A source path used by connections
 at two levels returns `:ambiguous_joint`. Select a more specific assembly
-or give the attachment frames distinct names. `against:` is a list of
-stationary members, for example `["housing/rail", [:housing, :stop]]`.
+or give the attachment frames distinct names. `against:` is a
+stationary member or a list, for example `["housing/rail", [:housing, :stop]]`.
 A branch includes its installed leaves and references. Disabled branches and
 printable extras are excluded. An obstacle containing a moving leaf returns
 `:moving_obstacle`; selecting a branch and its child returns

@@ -128,7 +128,7 @@ rail = Smith.box(12, 1, 2, at: {0, 2.5, 0})
 {:ok, travel} = Inspection.travel(slider,
   against: %{rail: rail, stop: stop},
   direction: {1, 0, 0}, distance: 12,
-  minimum: 0.25, tolerance: 1.0e-6, resolution: 0.02)
+  minimum: 0.25, resolution: 0.02)
 
 :failed = travel.status
 :passed = travel.obstacles["rail"].status
@@ -155,13 +155,15 @@ common volume above `volume_tolerance:` (default 1.0e-7 mm³). The clearance
 rule is the same as for a stationary pair. Overlapping solids within one input
 are united so shared material isn't counted twice.
 
-For each event, `at` is the observed progress and `bracket` spans the
-preceding and current observation. A first sample in overlap can locate a
-transition without identifying a unique point of initial contact. `point_a`
-and `point_b` are world-space witnesses at the observed pose. An overlap
-includes the bounds of the common material. Use `at: :first_interference`
-for the first observed overlap or `at: 5.1, against: :stop` to examine
-another pose. A numeric coordinate need not be a sampled pose.
+For each event, `at` is the observed position on the path. The first events also
+have a `bracket`, which spans the preceding and current observation. A first
+sample in overlap can locate a transition without identifying a unique point of
+initial contact. `point_a` and `point_b` are world-space witnesses at the
+observed pose. An overlap includes the bounds of the common material.
+
+Use `at: :first_interference` for the first overlap above that tolerance or
+`at: 5.1, against: :stop` to examine another pose. It need not be a sampled one.
+`progress: 0.5` is the middle of the path in either unit.
 
 `compliant_travel` and `unobstructed_travel` use the preceding observation
 for the first violation and interference, capped at the start of any earlier
@@ -177,9 +179,10 @@ cannot establish that it will flex, recover or hold a load.
 
 `direction:` is normalized. For rotation, replace `direction:` and `distance:`
 with a world `origin:`, an `axis:` vector and a signed `angle:` in degrees.
-Progress and `resolution:` are in mm for slides or degrees for turns. Even
-for clockwise motion, progress increases from zero. Gap measurements and
-`tolerance:` remain in mm. Use [joint travel](joints.html#inspect-joint-travel)
+Positions are in mm for slides or degrees for turns. Even for clockwise motion,
+they increase from zero. Everything else is in mm: gap measurements,
+`tolerance:` and `resolution:`, which is how far any point of the body may move
+between poses. Use [joint travel](joints.html#inspect-joint-travel)
 to take the axis and moving members from an assembly, and
 [coordinated motion](motion.md) when more than one joint moves.
 
@@ -197,20 +200,20 @@ to take the axis and moving members from an assembly, and
   established clear. This can include known failures or prolonged sliding
   contact. An adaptive run with no observed violation cannot pass if an
   interval remains uncertain. `max_evaluations:` limits work per obstacle;
-  exhausting the budget is an error. A smaller `resolution:` costs more
+  exhausting the budget is an error unless a violation was already measured. A smaller `resolution:` costs more
   work and does not guarantee a conclusive result.
 
 ### Require a mechanical stop
 
 An expected stop is different from a clearance requirement. Use
 `:first_contact` to check *where* engagement occurs. Here the tolerance
-is in units of progress, not a permitted gap. The whole first-contact
+is a position on the path, in mm or degrees, not a permitted gap. The whole first-contact
 window must fit inside the expectation. Initial penetration is not a stop.
 
 ```elixir
 motion = [direction: {1, 0, 0}, distance: 12, resolution: 0.02]
 {:ok, stops} = Inspection.run(%{slider: slider, stop: stop, rail: rail}, checks: [
-  {:travel, :slider, [:rail], motion ++ [minimum: 0.25, tolerance: 1.0e-6]},
+  {:travel, :slider, :rail, motion ++ [minimum: 0.25]},
   {:first_contact, :slider, :stop, motion ++ [expected: 5, tolerance: 0.05]}
 ])
 :passed = stops.status

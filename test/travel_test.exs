@@ -46,7 +46,7 @@ defmodule Smith.TravelTest do
     assert t.analysis.unresolved_intervals == []
     assert t.unobstructed_travel == t.requested_travel
     assert_in_delta t.minimum_clearance.measured, 1, 1.0e-6
-    assert {:error, :no_interference} = Inspection.interference(t, at: :first_interference)
+    assert {:error, :no_event} = Inspection.interference(t, at: :first_interference)
   end
 
   test "a contained solid interferes from the beginning even inside a compound" do

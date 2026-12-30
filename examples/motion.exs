@@ -4,7 +4,7 @@ alias Smith.{Inspection, Motion, Review}
 
 File.mkdir_p!("output")
 {:ok, box} = Smith.evaluate(SlidingBox.assembly())
-question = [minimum: 0.2, tolerance: 1.0e-6, resolution: 0.1]
+question = [minimum: 0.2, resolution: 0.1]
 
 show = fn report ->
   for phase <- report.phases do
@@ -22,8 +22,8 @@ end
 {:ok, opening} = Inspection.sequence(box, SlidingBox.opening(), question)
 IO.puts("Press, slide, lift: #{opening.status}")
 show.(opening)
-[a, b] = opening.closest.models
-IO.puts("  Closest: #{a} and #{b}, #{Float.round(opening.closest.measured, 3)} mm")
+[a, b] = opening.minimum_clearance.models
+IO.puts("  Closest: #{a} and #{b}, #{Float.round(opening.minimum_clearance.measured, 3)} mm")
 
 # The same three movements at once, to the same end position.
 together =

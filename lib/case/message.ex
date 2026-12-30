@@ -340,7 +340,7 @@ defmodule Smith.Case.Message do
   defp gap(nil), do: {"measured", nil}
 
   defp gap(%{interference_mm3: volume} = event) do
-    into = "#{number(Float.round(event.at * 100.0, 1))}% into the phase"
+    into = "#{number(Float.round(event.progress * 100.0, 1))}% into the phase"
 
     if volume > 0,
       do: {"overlap", "#{quantity(volume, :mm3)}, #{into}"},
@@ -533,9 +533,8 @@ defmodule Smith.Case.Message do
   end
 
   # Evaluations count every obstacle, so they are not a number of poses.
-  defp coverage(%{analysis: %{coverage: :sampled} = a} = travel),
-    do:
-      "sampled at most #{quantity(a.resolution, travel.motion.unit)} apart, nothing between the poses"
+  defp coverage(%{analysis: %{coverage: :sampled} = a}),
+    do: "sampled at most #{quantity(a.resolution, :mm)} apart, nothing between the poses"
 
   defp coverage(%{analysis: %{method: :sampled} = a}),
     do: "incomplete after #{a.evaluations} evaluations"
@@ -553,7 +552,7 @@ defmodule Smith.Case.Message do
     if more > 0, do: shown ++ [{"unresolved", "and #{more} more intervals"}], else: shown
   end
 
-  # Joint events are absolute coordinates; free paths only have progress.
+  # Joint events are absolute coordinates; free paths have no joint to name.
   def position(%{joint: joint} = travel, at),
     do: "#{joint.coordinate} #{quantity(coordinate(travel, at), travel.motion.unit)}"
 
