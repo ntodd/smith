@@ -1,5 +1,7 @@
 defmodule Smith.OptionErrorsTest do
-  use ExUnit.Case, async: true
+  # OCEx serializes kernel calls, so running this beside other geometry tests
+  # only spends its timeouts, and theirs, waiting for each other.
+  use ExUnit.Case, async: false
   alias Smith.{Assembly, Calibration, Drawing, Error, Inspection, Measure, Motion}
   alias Smith.{Print, PrintPlacement, PrintProfile, Render, Review, Sketch, Support, SVG, Text}
 
