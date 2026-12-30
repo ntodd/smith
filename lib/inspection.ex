@@ -191,6 +191,28 @@ defmodule Smith.Inspection do
   def thickness(source, opts), do: Smith.Inspection.Thickness.inspect_source(source, opts)
 
   @doc """
+  Inspects unsupported spans against `:profile` (default `Smith.PrintProfile.preset(:pla)`).
+
+  Flat undersides are compared with material touching the underside and
+  the preceding layer. A bridge needs at least `:bridge_anchor` mm of
+  continuous support at each end across one common direction. The longest
+  free span in that direction must fit `:maximum_bridge`. Partial bridges,
+  cantilevers and unsupported islands are failures. Slopes are reported
+  separately as overhangs. Measurements and lane endpoints use model
+  coordinates even when `:build_direction` or `:print_rotation` is supplied.
+
+  Uses export placement, defaulting to bed alignment unless `:print_offset`
+  is supplied. To constrain bridge direction give `:directions`, a list of
+  nonparallel vectors perpendicular to the build direction. `:resolution`
+  defaults to extrusion width in mm, `:max_samples` to 100000 (up to
+  1000000). `coverage: :complete` means the requested mesh analysis ran,
+  not that a slicer will choose these paths. Incomplete coverage is an error
+  in the report. Malformed options return `{:error, :invalid_options}`.
+  """
+  @spec bridges(Measure.source(), keyword()) :: {:ok, map()} | {:error, term()}
+  def bridges(source, opts \\ []), do: Smith.Inspection.Bridges.inspect_source(source, opts)
+
+  @doc """
   Inspects rigid motion against a nonempty `against:` map of named solids.
   A list of solids assigns names `"1"`, `"2"`, etc. Sources are evaluated once.
   Mixed compounds with loose faces, edges or vertices return `:wrong_shape_type`.
