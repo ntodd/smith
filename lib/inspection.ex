@@ -17,11 +17,25 @@ defmodule Smith.Inspection do
   alias Smith.{Assembly, Geometry, Measure, Result}
   alias Smith.Inspection.Rules
   import Smith.Geometry, only: [fetch: 2]
-  defstruct [:status, :revision, :models, :checks, :profile, sources: %{}, diagnostics: %{}]
+
+  defstruct [
+    :status,
+    :revision,
+    :models,
+    :checks,
+    :profile,
+    :placement,
+    :layer_analysis,
+    sources: %{},
+    diagnostics: %{}
+  ]
 
   @opaque t :: %__MODULE__{
             status: :passed | :failed | :error,
             revision: String.t(),
+            profile: Smith.PrintProfile.t() | nil,
+            placement: Smith.PrintPlacement.t() | nil,
+            layer_analysis: map() | nil,
             models: map(),
             checks: [map()],
             sources: map(),
@@ -189,6 +203,42 @@ defmodule Smith.Inspection do
   """
   @spec thickness(Measure.source(), keyword()) :: {:ok, map()} | {:error, term()}
   def thickness(source, opts), do: Smith.Inspection.Thickness.inspect_source(source, opts)
+
+  @doc """
+  Checks one model or `Smith.Print` against its print profile (default PLA).
+
+  `:checks` defaults to `[:wall_thickness, :feature_width, :floor_thickness,
+  :bridges, :overhangs, :unsupported_islands]`. The first three inspect the
+  finished model; floor thickness samples material intervals along the build
+  direction, including ceilings. Layer checks share one `bridges/2` analysis
+  of the printable geometry. A qualifying bridge never fails just because
+  its underside is horizontal. Inspection errors are not passes.
+
+  Supply `:features` as a map of names to `run/2` feature definitions.
+  Use `{:wall_thickness, except: [:legend]}` or `{:feature_width, only: [:legend]}`
+  for scoped checks, and `{:thickness, opts}` for a local `thickness/2` check.
+  Placement and sampling options are as in `bridges/2`. One report can be
+  inspected in `Smith.Review` or passed to `Smith.Support.generate/2`.
+  """
+  @spec printability(Measure.source() | Smith.Print.t(), keyword()) ::
+          {:ok, t()} | {:error, term()}
+  def printability(source, opts \\ []), do: Smith.Inspection.Printability.run(source, opts)
+
+  @doc """
+  Compares build directions using `printability/2`. `:candidates` defaults to
+  `[:top, :bottom, :front, :back, :left, :right]` (+Z, −Z, −Y, +Y, −X, +X).
+  Each entry names the direction pointing away from the bed. Custom unit
+  directions are accepted too. Supply neither rotation nor build direction.
+
+  Entries include the report, bed contact, projected areas, height and
+  maximum bridge span. Complete passing checks rank ahead of failures and
+  incomplete results; then prefer less support, less unsupported area,
+  greater bed contact and lower height. This does not predict print time.
+  """
+  @spec orientations(Measure.source() | Smith.Print.t(), keyword()) ::
+          {:ok, map()} | {:error, term()}
+  def orientations(source, opts \\ []),
+    do: Smith.Inspection.Printability.orientations(source, opts)
 
   @doc """
   Inspects unsupported spans against `:profile` (default `Smith.PrintProfile.preset(:pla)`).
@@ -404,6 +454,7 @@ defmodule Smith.Inspection do
     }
 
     data = if report.profile, do: Map.put(data, :profile, report.profile), else: data
+    data = if report.placement, do: Map.put(data, :placement, report.placement), else: data
     {:ok, data |> Geometry.json() |> JSON.encode!()}
   end
 
