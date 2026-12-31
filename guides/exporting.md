@@ -294,9 +294,8 @@ position before you rely on it.
 > #### Overlapping parts {: .warning}
 >
 > Parts of a vendor assembly often overlap a little, as in a press fit or a screw in
-> its thread. Do not cut or fuse the combined shape then. The result can be wrong
-> without an error, for example a hole that is not there. Split it first, and cut
-> each solid or fuse them one by one.
+> its thread. Cutting, fusing or drilling the combined shape then returns
+> `:overlapping_solids`. Split it first, and cut each solid or fuse them one by one.
 
 ## Two-dimensional views
 

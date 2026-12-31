@@ -19,30 +19,39 @@ defmodule Smith.Inspection.Clearance do
       if gap > @epsilon do
         measure(a.shape, b.shape, gap)
       else
-        with {:ok, a} <- united(a), {:ok, b} <- united(b), do: measure(a.shape, b.shape, gap)
+        with {:ok, {a, solid_a}} <- united(a),
+             {:ok, {b, solid_b}} <- united(b),
+             do: measure(a, b, gap, {solid_a, solid_b})
       end
     end
   end
 
-  # Uniting keeps only solids. Loose edges and faces must still count, as they
-  # do for bodies that are further apart.
+  # Uniting keeps only solids. Loose edges and faces have no material to overlap, but
+  # must still count for the distance, as they do for bodies that are further apart.
   defp united(body) do
-    case TravelPath.validate(body.shape) do
-      :ok -> Part.region_solid(body)
-      {:error, :wrong_shape_type} -> {:ok, body}
+    with {:error, :wrong_shape_type} <- TravelPath.validate(body.shape),
+         {:ok, solids} <- OCEx.solids(body.shape),
+         {:ok, shape} <- OCEx.compound(solids),
+         {:ok, solid} <- Part.region_solid(%{body | shape: shape}) do
+      {:ok, {body.shape, solid.shape}}
+    else
+      :ok -> with {:ok, solid} <- Part.region_solid(body), do: {:ok, {solid.shape, solid.shape}}
       error -> error
     end
   end
 
   # `gap` is a proven lower bound on the distance. A positive one rules out overlap.
-  def measure(a, b, gap) when gap > @epsilon do
+  def measure(a, b, gap), do: measure(a, b, gap, {a, b})
+
+  defp measure(a, b, gap, _) when gap > @epsilon do
     with {:ok, nearest} <- OCEx.closest_points(a, b), do: {:ok, nearest, 0.0, nil}
   end
 
   # Compound boundary distance can miss containment. A common vertex is
   # a material witness on both bodies, even with no boundary crossing.
-  def measure(a, b, _) do
-    with {:ok, common} <- OCEx.common(a, b), {:ok, volume} <- OCEx.volume(common) do
+  defp measure(a, b, _, {solid_a, solid_b}) do
+    with {:ok, common} <- OCEx.common(solid_a, solid_b),
+         {:ok, volume} <- OCEx.volume(common) do
       if volume > 0 do
         with {:ok, bounds} <- OCEx.bounds(common),
              {:ok, [vertex | _]} <- OCEx.vertices(common),

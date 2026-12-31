@@ -277,7 +277,8 @@ defmodule Smith.EvaluationPropertyTest do
   # if its kernel work takes at least 2 ms, which varies by machine.
   defp prime(recipe) do
     assert {:ok, result} = Smith.evaluate(recipe)
-    assert {:ok, snapshot} = OCEx.to_brep(result.shape)
+    assert {:ok, brep} = OCEx.to_brep(result.shape)
+    snapshot = "plain " <> brep
     key = checkpoint_key(recipe)
     IncrementalCache.put(key, snapshot)
     assert {^key, ^snapshot} = IncrementalCache.fetch([key])

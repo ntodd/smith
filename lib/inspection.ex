@@ -568,8 +568,10 @@ defmodule Smith.Inspection do
          {:ok, b} <- Geometry.result(after_source),
          :ok <- solids(a.shape),
          :ok <- solids(b.shape),
-         {:ok, added} <- OCEx.cut(b.shape, a.shape),
-         {:ok, removed} <- OCEx.cut(a.shape, b.shape),
+         {:ok, before} <- Smith.Boolean.merged(a.shape),
+         {:ok, current} <- Smith.Boolean.merged(b.shape),
+         {:ok, {added, _}} <- Smith.Boolean.cut(current, [before]),
+         {:ok, {removed, _}} <- Smith.Boolean.cut(before, [current]),
          {:ok, added_result} <- Geometry.snapshot(added),
          {:ok, removed_result} <- Geometry.snapshot(removed),
          {:ok, av} <- OCEx.volume(added),
@@ -876,7 +878,9 @@ defmodule Smith.Inspection do
          {:ok, b_result} <- fetch(sources, b),
          :ok <- solids(b_result.shape),
          {:ok, {kind, unit}} <- dimension(a_result.shape),
-         {:ok, outside} <- OCEx.cut(a_result.shape, b_result.shape),
+         {:ok, inner} <- Smith.Boolean.merged(a_result.shape),
+         {:ok, outer} <- Smith.Boolean.merged(b_result.shape),
+         {:ok, {outside, _}} <- Smith.Boolean.cut(inner, [outer]),
          {:ok, excess} <- amount(outside, kind),
          {:ok, diagnostic} <- Geometry.snapshot(outside) do
       value =

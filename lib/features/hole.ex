@@ -14,7 +14,7 @@ defmodule Smith.Features.Hole do
   recess when `on: :top` uses a face centroid. Every cut must remove
   material. OCEx operations preserve the incoming body's geometry.
   """
-  alias Smith.{Options, Plane}
+  alias Smith.{Boolean, Options, Plane}
 
   @doc """
   Evaluates one hole feature on an OCEx body.
@@ -33,18 +33,21 @@ defmodule Smith.Features.Hole do
   @spec evaluate(OCEx.Shape.t(), :hole | :counterbore | :countersink, keyword()) ::
           {:ok, OCEx.Shape.t()} | {:error, atom() | Smith.Error.t()}
   def evaluate(body, kind, opts) do
-    with {:ok, result, _bounds} <- evaluate(body, kind, opts, nil) |> Options.label(kind),
+    with {:ok, {result, _}, _bounds} <-
+           evaluate({body, :unknown}, kind, opts, nil) |> Options.label(kind),
          do: {:ok, result}
   end
 
   # The recipe evaluator retains this envelope only across hole features.
   # Subtraction cannot extend it. Face selection still uses the current body.
+  # The body is a pair, as described in `Smith.Boolean`.
   @doc false
   def evaluate(body, kind, opts, bounds) do
     with :ok <- validate(kind, opts),
-         {:ok, tool, bounds} <- pilot(body, opts, bounds),
+         {:ok, {shape, _} = body} <- Boolean.check(body),
+         {:ok, tool, bounds} <- pilot(shape, opts, bounds),
          {:ok, drilled} <- remove(body, tool, :hole_misses_body),
-         {:ok, result} <- recess(drilled, body, kind, opts),
+         {:ok, result} <- recess(drilled, shape, kind, opts),
          do: {:ok, result, bounds}
   end
 
@@ -52,6 +55,7 @@ defmodule Smith.Features.Hole do
   # cutter envelopes are disjoint before validating them against the same body.
   # Any uncertainty or failure sends the original nodes back to sequential
   # evaluation, preserving per-feature errors and their original indices.
+  # Takes a bare shape, whose solids must be safe as one argument.
   @doc false
   def evaluate_batch(body, features, bounds) do
     if Code.ensure_loaded?(OCEx) and function_exported?(OCEx, :cut_many, 2) do
@@ -241,19 +245,8 @@ defmodule Smith.Features.Hole do
     # Measure only the removed region. Integrating the two entire bodies
     # repeats expensive curved-surface work and subtracts nearly equal masses.
     # Keep the same native validity checks, integration accuracy and threshold.
-    with {:ok, result, removed_volume} <- cut_removed(body, tool) do
-      if removed_volume > 1.0e-9, do: {:ok, result}, else: {:error, reason}
-    end
-  end
-
-  defp cut_removed(body, tool) do
-    if Code.ensure_loaded?(OCEx.Internal) and function_exported?(OCEx.Internal, :cut_removed, 2) do
-      apply(OCEx.Internal, :cut_removed, [body, tool])
-    else
-      with {:ok, result} <- OCEx.cut(body, tool),
-           {:ok, removed} <- OCEx.common(body, tool),
-           {:ok, volume} <- OCEx.volume(removed),
-           do: {:ok, result, volume}
+    with {:ok, result, volume} <- Boolean.cut_removed(body, tool) do
+      if volume > 1.0e-9, do: {:ok, result}, else: {:error, reason}
     end
   end
 

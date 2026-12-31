@@ -38,6 +38,7 @@ defmodule Smith.EvaluationPlan do
       for module <- [
             Smith,
             __MODULE__,
+            Smith.Boolean,
             Smith.Features.Hole,
             Smith.Plane,
             Smith.Geometry,

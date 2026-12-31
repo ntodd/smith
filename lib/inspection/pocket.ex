@@ -11,8 +11,10 @@ defmodule Smith.Inspection.Pocket do
          {analysis, options} = Keyword.split(opts, @analysis),
          :ok <- Options.check(analysis, Travel.rules()),
          {:ok, source} <- Geometry.result(stock),
-         {:ok, cut} <- Pocket.analyze(source.shape, reference, options, &shape/1, :inspect),
-         {:ok, result} <- Geometry.snapshot(cut.shape),
+         stock = {source.shape, :unknown},
+         {:ok, cut} <- Pocket.analyze(stock, reference, options, &shape/1, :inspect),
+         {remaining, _} = cut.shape,
+         {:ok, result} <- Geometry.snapshot(remaining),
          {:ok, removed} <- Geometry.snapshot(cut.removed),
          {:ok, envelope} <- Geometry.snapshot(cut.envelope),
          {:ok, checks} <- check_paths(cut, result, analysis) do

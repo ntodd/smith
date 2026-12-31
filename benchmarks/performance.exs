@@ -45,6 +45,13 @@ defmodule Smith.Performance do
 
     artwork = Smith.SVG.new(svg, width: 20)
 
+    # Pins on a 10 mm grid, clear of each other, then seated in a plate that they touch.
+    pins = for x <- 1..10, y <- 1..10, do: Smith.cylinder(2, 10, at: {x * 10, y * 10, 0})
+    plate = Smith.box(110, 110, 4) |> Smith.cut(pins)
+    {:ok, apart} = Smith.evaluate(Smith.compound(pins))
+    {:ok, seated} = Smith.evaluate(Smith.compound([plate | pins]))
+    slot = Smith.box(100, 2, 2, at: {5, 9, 1})
+
     cases = [
       {"native/box", fn -> OCEx.box(40, 30, 10) end},
       {"native/cut", fn -> OCEx.cut(box, tool) end},
@@ -52,6 +59,8 @@ defmodule Smith.Performance do
       {"native/brep", fn -> OCEx.to_brep(sphere) end},
       {"native/volume", fn -> OCEx.volume(sphere) end},
       {"recipe/evaluate", fn -> Smith.evaluate(recipe) end},
+      {"recipe/cut_100_apart", fn -> apart |> cut(slot) |> Smith.evaluate() end},
+      {"recipe/cut_101_touching", fn -> seated |> cut(slot) |> Smith.evaluate() end},
       {"text/layout", fn -> Smith.Text.layout(text) end},
       {"svg/layout", fn -> Smith.SVG.layout(artwork) end},
       {"mesh/weld_sphere", fn -> Smith.Mesh.weld(raw) end},
@@ -101,6 +110,8 @@ defmodule Smith.Performance do
 
     if opts[:output], do: File.write!(opts[:output], csv)
   end
+
+  defp cut(result, tool), do: result |> Smith.from_result() |> Smith.cut(tool)
 
   defp percentile(values, p), do: Enum.at(values, ceil(length(values) * p) - 1)
 

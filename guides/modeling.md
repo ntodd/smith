@@ -125,7 +125,7 @@ model = plate |> Smith.cut(bores)
 
 Extend cutting tools past the surface when the intended feature is through-all; this avoids relying on coincident faces. Alternatively use `Smith.hole/2` with `through: :all`, which sizes its cutter across the complete body.
 
-A missed Boolean tool can be a no-op; a missed `hole/2` fails explicitly. Disjoint unions can contain multiple solids. `Smith.compound/1` groups shapes without fusing and preserves separate boundaries. For separately named and printable parts, use [assemblies](assemblies.md).
+A missed Boolean tool can be a no-op; a missed `hole/2` fails explicitly. Disjoint unions can contain multiple solids. `Smith.compound/1` groups shapes without fusing and preserves separate boundaries. Its solids may touch, but if they overlap, a later cut, fuse or hole returns `:overlapping_solids`. For separately named and printable parts, use [assemblies](assemblies.md).
 
 ## Fillets and chamfers
 

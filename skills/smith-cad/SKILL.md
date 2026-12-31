@@ -20,7 +20,7 @@ Build → evaluate → inspect → check → revise:
 - Start from a vendor's STEP file with `Smith.from_step/1`. An assembly arrives as one
   shape without names. Sizes are converted to mm, so measure a known dimension first.
   Split an assembly with `Smith.solids/1` before you cut or fuse it. Overlapping solids
-  in one shape can give a wrong result without an error.
+  in one shape return `:overlapping_solids`; fuse them or cut each one.
 - When a call fails, read `Smith.Error.message/1`. For `:invalid_options` the
   error's `option` says which option is missing, unknown or wrong.
 - Name relevant snapshots in `Smith.Inspection.run/2`. Inspect topology through

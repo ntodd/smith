@@ -1,11 +1,12 @@
 defmodule Smith.Features.Pocket do
   @moduledoc false
-  alias Smith.{Geometry, Options, Plane}
+  alias Smith.{Boolean, Geometry, Options, Plane}
   alias Smith.Features.Envelope
 
   @options ~w(opening direction removal_direction clearance draft minimum_floor minimum_wall protected)a
   @linear 1.0e-7
 
+  # The stock is a pair, as described in `Smith.Boolean`. So is the returned `shape`.
   def evaluate(stock, reference, options, eval) do
     with {:ok, cut} <- analyze(stock, reference, options, eval, :model) do
       case cut.violations do
@@ -15,19 +16,20 @@ defmodule Smith.Features.Pocket do
     end
   end
 
-  def analyze(stock, reference, options, eval, mode) do
+  def analyze({stock, _} = body, reference, options, eval, mode) do
     with :ok <- validate(options),
          :ok <- Smith.Inspection.TravelPath.validate(stock),
+         {:ok, body} <- Boolean.check(body),
          {:ok, opening} <- opening(stock, Keyword.get(options, :opening, :top)),
          {:ok, direction} <- direction(options, opening.normal),
          {:ok, parts} <- Envelope.prepare(reference, Keyword.get(options, :clearance, 0), eval),
          {:ok, distance} <- travel(parts, opening, direction),
          {:ok, envelope} <-
            Envelope.build(parts, direction, distance, Keyword.get(options, :draft, 0)),
-         {:ok, removed, volume} <- removal(stock, envelope),
-         {:ok, remaining} <- remainder(stock, envelope),
+         {:ok, {removed, _} = removal, volume} <- removal(body, envelope),
+         {:ok, remaining} <- remainder(body, envelope),
          {:ok, floor, wall} <- margins(stock, opening, envelope, removed, options, mode),
-         {:ok, protected} <- protected(Keyword.get(options, :protected, %{}), removed, eval) do
+         {:ok, protected} <- protected(Keyword.get(options, :protected, %{}), removal, eval) do
       violations =
         for {reason, true} <- [
               insufficient_floor: below?(floor, options[:minimum_floor]),
@@ -122,16 +124,20 @@ defmodule Smith.Features.Pocket do
   end
 
   defp removal(stock, cutter) do
-    with {:ok, removed} <- OCEx.common(stock, cutter),
-         {:ok, volume} <- OCEx.volume(removed) do
+    with {:ok, {shape, _} = removed} <- Boolean.common(stock, {cutter, :unknown}),
+         {:ok, volume} <- OCEx.volume(shape) do
       if volume > 0, do: {:ok, removed, volume}, else: {:error, :pocket_misses_body}
     end
   end
 
   defp remainder(stock, cutter) do
-    with {:ok, body} <- OCEx.cut(stock, cutter),
-         {:ok, solids} <- OCEx.solids(body) do
-      if solids == [], do: {:error, :empty_pocket_stock}, else: OCEx.clean(body)
+    with {:ok, {shape, known}} <- Boolean.cut(stock, [{cutter, :unknown}]),
+         {:ok, [_ | _]} <- OCEx.solids(shape),
+         {:ok, shape} <- OCEx.clean(shape) do
+      {:ok, {shape, known}}
+    else
+      {:ok, []} -> {:error, :empty_pocket_stock}
+      error -> error
     end
   end
 
@@ -194,17 +200,26 @@ defmodule Smith.Features.Pocket do
 
   # An internal void can split the removal without interrupting the tool path.
   defp mouth(envelope, faces) do
-    with {:ok, top} <- surface(faces),
-         {:ok, cuts} <- OCEx.solids(envelope) do
+    with {:ok, cuts} <- OCEx.solids(envelope) do
       Enum.reduce_while(cuts, :ok, fn cut, :ok ->
-        with {:ok, shared} <- OCEx.common(top, cut),
-             {:ok, area} <- OCEx.area(shared) do
-          if area > 0, do: {:cont, :ok}, else: {:halt, {:error, :invalid_opening}}
-        else
+        case open?(faces, cut) do
+          {:ok, true} -> {:cont, :ok}
+          {:ok, false} -> {:halt, {:error, :invalid_opening}}
           error -> {:halt, error}
         end
       end)
     end
+  end
+
+  # One face at a time, since the faces of touching solids can touch too.
+  defp open?(faces, cut) do
+    Enum.reduce_while(faces, {:ok, false}, fn face, _ ->
+      with {:ok, shared} <- OCEx.common(face, cut), {:ok, area} <- OCEx.area(shared) do
+        if area > 0, do: {:halt, {:ok, true}}, else: {:cont, {:ok, false}}
+      else
+        error -> {:halt, error}
+      end
+    end)
   end
 
   defp surface([face]), do: {:ok, face}
@@ -225,7 +240,8 @@ defmodule Smith.Features.Pocket do
     with {:ok, parts} <- Envelope.prepare(keep, 0, eval),
          {:ok, entries} <-
            Geometry.collect(parts, fn part ->
-             with {:ok, shared} <- OCEx.common(removed, part.shape),
+             with {:ok, solid} <- Boolean.merged(part.shape),
+                  {:ok, {shared, _}} <- Boolean.common(removed, solid),
                   {:ok, volume} <- OCEx.volume(shared),
                   do: {:ok, {part.name, volume}}
            end),

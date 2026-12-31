@@ -23,6 +23,8 @@ defmodule Smith.Support.Plan do
          gap = Keyword.get(opts, :contact_gap, profile.contact_gap),
          line = max(profile.minimum_feature, profile.extrusion_width),
          landing = max(line, profile.bridge_anchor),
+         {:ok, body} <- Smith.Boolean.merged(result.shape),
+         {:ok, material} <- Smith.Boolean.united(body),
          up = PrintPlacement.up(analysis.placement),
          config = %{
            up: up,
@@ -31,7 +33,7 @@ defmodule Smith.Support.Plan do
            profile: profile,
            gap: gap,
            placement: analysis.placement,
-           shape: result.shape
+           shape: material
          },
          {:ok, footprints} <- footprints(analysis.findings, config),
          {:ok, ribs} <- Geometry.collect(footprints, &rib(&1, config)),

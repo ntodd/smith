@@ -38,6 +38,19 @@
   combined shape. See [importing](guides/exporting.md#import-a-step-file).
 - Split an evaluated result into one result per solid with `Smith.solids/1`, for
   example to name the parts of an imported assembly.
+- **Breaking:** cutting, fusing, intersecting, splitting, sectioning, drilling or
+  pocketing a shape whose solids overlap returns `:overlapping_solids`, and so does
+  using one as a tool. It used to return a wrong shape without an error, such as a
+  hole that was not there. This concerns `Smith.compound/1` and imported assemblies.
+  Fuse the solids first, or cut each one. The reference of a pocket may still overlap
+  itself.
+- Solids that touch are cut, split and drilled correctly in one shape. A pin that
+  filled its hole, or a block in a cavity, could give a wrong shape. A fuse now unites
+  them instead of failing with `:invalid_shape` or losing one of them. A section on the
+  wall between them, or an intersection with a face there, counts it once.
+- Comparisons, containment checks, protected material and support removal count
+  overlapping solids in one input once. They could miss material before. So could a
+  clearance if the shape also had a loose edge or face.
 - State a design's requirements as ExUnit tests with `Smith.Case`. Check gaps,
   containment, travel, stops, retention and printability. A failure reports the
   measurement, the shortfall and the offending pose, and writes a JSON report
