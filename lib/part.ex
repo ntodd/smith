@@ -29,6 +29,10 @@ defmodule Smith.Part do
   Preview the part with `Smith.Render` or `Smith.Kino`, and use `Smith.export/3`
   for a single multipart 3MF. STEP and STL represent the union.
 
+  `Smith.Assembly.part/4` places a part in an assembly, where it remains one member.
+  Each part has its own palette. An ID must have one color within a part, but
+  the parts of an assembly are not compared.
+
   See the [export guide](exporting.html) for a worked example.
   """
   alias Smith.{Geometry, Material, Model, Options}
@@ -190,10 +194,27 @@ defmodule Smith.Part do
     end
   end
 
-  defp revision(part, brep) do
-    {part.name, part.volume_tolerance, Geometry.hash(brep), summary(part)}
+  defp revision(part, brep), do: signature(part, Geometry.hash(brep))
+
+  defp signature(part, geometry) do
+    {part.name, part.volume_tolerance, geometry, summary(part)}
     |> :erlang.term_to_binary([:deterministic])
     |> Geometry.hash()
+  end
+
+  # The union is moved like the regions. Fusing the moved regions again could round
+  # differently from one instance to the next.
+  @doc false
+  def transform(%Result{} = part, fun) do
+    with {:ok, union} <- Geometry.transform(%Smith.Result{shape: part.shape}, fun),
+         {:ok, regions} <-
+           Geometry.collect(part.regions, fn region ->
+             with {:ok, result} <- Geometry.transform(region.result, fun),
+                  do: {:ok, %{region | result: result}}
+           end) do
+      moved = %{part | shape: union.shape, regions: regions}
+      {:ok, %{moved | revision: signature(moved, union.revision)}}
+    end
   end
 
   @doc false

@@ -653,3 +653,73 @@ test('exclusions and empty checks are not shown as a checked path', async t => {
   assert.match(await panel.innerText(), /Undecided · Nothing was checked/);
   assert.equal(await button(page, '1. Wait').getAttribute('class'), 'seq-unchecked');
 });
+
+// The boxes of everything red and everything navy on the canvas, one per run of columns.
+const painted = canvas => canvas.evaluate(async c => {
+  for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+  const copy = Object.assign(document.createElement('canvas'), {width: c.width, height: c.height});
+  const ctx = copy.getContext('2d');
+  ctx.drawImage(c, 0, 0);
+  const {data, width, height} = ctx.getImageData(0, 0, c.width, c.height);
+  const is = {red: (r, g, b) => r > 3 * g && r > 3 * b, navy: (r, g, b) => b > 3 * r && b > g};
+  return Object.fromEntries(Object.entries(is).map(([name, matches]) => {
+    const boxes = [];
+    for (let x = 0; x < width; x++) {
+      let top = height, bottom = -1;
+      for (let y = 0; y < height; y++) {
+        const i = 4 * (y * width + x);
+        if (matches(data[i], data[i+1], data[i+2])) { top = Math.min(top, y); bottom = y + 1; }
+      }
+      if (bottom < 0) continue;
+      const last = boxes.at(-1);
+      if (last?.right === x) Object.assign(last, {right: x + 1, top: Math.min(last.top, top), bottom: Math.max(last.bottom, bottom)});
+      else boxes.push({left: x, right: x + 1, top, bottom});
+    }
+    return [name, boxes];
+  }));
+});
+
+test('a material part keeps its colors together through controls, layouts and selection', async t => {
+  const page = await open(t, 'Tiles');
+  const canvas = page.locator('canvas');
+  const near = (a, b, label) => assert.ok(Math.abs(a - b) <= 2, `${label}: ${a} and ${b}`);
+  // The red cap covers the navy base exactly and is half as thick.
+  async function tiles(label) {
+    const {red, navy} = await painted(canvas);
+    assert.equal(red.length, 2, label);
+    assert.equal(navy.length, 2, label);
+    for (const [i, cap] of red.entries()) {
+      near(cap.left, navy[i].left, label);
+      near(cap.right, navy[i].right, label);
+      near(cap.bottom, navy[i].top, label);
+      near(2 * (cap.bottom - cap.top), navy[i].bottom - navy[i].top, label);
+    }
+    return red;
+  }
+
+  const list = page.getByRole('list', {name: 'Materials of second'});
+  assert.deepEqual(await list.getByRole('listitem').allInnerTexts().then(all => all.map(s => s.split(/\s*\n\s*/))),
+    [['base', 'navy'], ['cap <b>', 'red']]);
+
+  await button(page, 'Front').click();
+  const [first, second] = await tiles('installed');
+  near((first.right - first.left) * 0.8, second.right - second.left, 'the second tile is turned');
+  const mm = (first.right - first.left) / 10;
+  await page.getByRole('slider', {name: 'Travel'}).press('End');
+  const moved = await tiles('moved');
+  near(moved[0].left - first.left, 20 * mm, 'travel');
+  near(moved[1].left, second.left, 'the other tile stays');
+  await button(page, 'Exploded').click();
+  const [low, high] = await tiles('exploded');
+  assert.ok(high.bottom < low.top);
+  await snap(page, 'Tiles');
+
+  // A click takes the whole tile, and hiding it takes both colors.
+  await button(page, 'Installed').click();
+  await button(page, 'Second').click();
+  await button(page, 'Hide').click();
+  const left = await painted(canvas);
+  assert.equal(left.red.length, 1);
+  assert.equal(left.navy.length, 1);
+  assert.equal(await page.locator('.component').count(), 3);
+});

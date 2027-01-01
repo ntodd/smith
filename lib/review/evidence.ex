@@ -196,7 +196,7 @@ defmodule Smith.Review.Evidence do
   defp model_context(_, ctx), do: ctx
 
   defp model({name, %{revision: rev} = source}, models, ctx) when is_binary(name) do
-    with true <- text?(name) and matches?(name, rev, ctx),
+    with true <- text?(name) and matches?(name, rev, ctx) and materials?(source, ctx.result),
          %{revision: ^rev} = summary <- models[name],
          :ok <- snapshot(source) do
       {:ok,
@@ -219,6 +219,12 @@ defmodule Smith.Review.Evidence do
       :error -> revision in ctx.revisions
     end
   end
+
+  # Parts carry their materials in the revision. An assembly does not.
+  defp materials?(%Assembly.Result{} = source, %Assembly.Result{} = result),
+    do: Assembly.regions(source) == Assembly.regions(result)
+
+  defp materials?(_, _), do: true
 
   defp revision(models) do
     models |> Enum.map(&{&1.name, &1.revision}) |> :erlang.term_to_binary() |> Geometry.hash()

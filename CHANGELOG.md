@@ -110,6 +110,12 @@
   Opening a file, choosing a view or layout and **Fit model** measure the visible parts
   from the current side. Orbiting keeps the zoom, and resizing keeps the point in the
   middle of the canvas.
+- Place a `Smith.Part` with several materials in an assembly with `Smith.Assembly.part/4`.
+  It stays one member: its regions share every placement, pose and print orientation, and
+  it exports as one 3MF with a named mesh per region. Offline reviews, Livebook and
+  `Smith.Render` show its colors, and the assembly report lists its materials. A review
+  refuses inspection reports from before a material was changed. See
+  [parts with several materials](guides/assemblies.md#parts-with-several-materials).
 - Select assembly components in Kino and use touch and keyboard navigation
   in both notebook and documentation previews.
 

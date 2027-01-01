@@ -2,7 +2,7 @@ defmodule Smith.Assembly.Pose do
   @moduledoc false
   # Moves the joints of an evaluated assembly. Every part already has its shape, so
   # only the placements, and the compounds that hold them, are computed again.
-  alias Smith.{Assembly, Error, Geometry, Motion}
+  alias Smith.{Assembly, Error, Geometry, Motion, Result}
   alias Smith.Assembly.{Frame, Kinematics}
 
   def run(result, targets) do
@@ -38,12 +38,9 @@ defmodule Smith.Assembly.Pose do
     with {:ok, models} <- models(result) do
       models
       |> Enum.uniq()
-      |> Enum.reduce_while(:ok, fn {shape, revision}, :ok ->
-        with {:ok, brep} <- OCEx.to_brep(shape),
-             true <- Geometry.hash(brep) == revision do
-          {:cont, :ok}
-        else
-          false -> {:halt, {:error, :revision_mismatch}}
+      |> Enum.reduce_while(:ok, fn model, :ok ->
+        case Geometry.result(model) do
+          {:ok, _} -> {:cont, :ok}
           error -> {:halt, error}
         end
       end)
@@ -52,13 +49,13 @@ defmodule Smith.Assembly.Pose do
 
   defp models(%{shape: shape, revision: revision, entries: entries}) do
     with {:ok, models} <- Geometry.collect(entries, &entry_models/1),
-         do: {:ok, [{shape, revision} | Enum.concat(models)]}
+         do: {:ok, [%Result{shape: shape, revision: revision} | Enum.concat(models)]}
   end
 
   defp entry_models(%{kind: :assembly, result: result}), do: models(result)
 
   defp entry_models(%{local: a, pose: pose, result: b, instance: {a, pose, b}}),
-    do: {:ok, [{a.shape, a.revision}, {b.shape, b.revision}]}
+    do: {:ok, [a, b]}
 
   defp entry_models(_), do: {:error, :revision_mismatch}
 
@@ -119,11 +116,8 @@ defmodule Smith.Assembly.Pose do
         {:ok, entry}
 
       pose ->
-        with {:ok, shape} <- place(entry.local.shape, Frame.options(pose)),
-             {:ok, brep} <- OCEx.to_brep(shape) do
-          result = %{entry.local | shape: shape, revision: Geometry.hash(brep)}
-          {:ok, %{entry | result: result, pose: pose}}
-        else
+        case Geometry.transform(entry.local, &place(&1, Frame.options(pose))) do
+          {:ok, result} -> {:ok, %{entry | result: result, pose: pose}}
           {:error, reason} -> {:error, {key, reason}}
         end
     end

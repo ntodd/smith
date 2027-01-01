@@ -25,7 +25,12 @@ function unpackReview(mesh) {
   for (let i = 0; i < t.byteLength; i += 12) {
     triangles.push([t.getUint32(i, true), t.getUint32(i + 4, true), t.getUint32(i + 8, true)]);
   }
-  return {vertices, triangles, lines: lines(mesh.lines), edge_lines: lines(mesh.edge_lines)};
+  const unpacked = {vertices, triangles, lines: lines(mesh.lines), edge_lines: lines(mesh.edge_lines)};
+  if (mesh.triangle_colors) {
+    const c = bytes(mesh.triangle_colors);
+    unpacked.triangle_colors = triangles.map((_, i) => [0, 1, 2].map(k => c.getUint8(3 * i + k)));
+  }
+  return unpacked;
 }
 
 async function bootReview() {

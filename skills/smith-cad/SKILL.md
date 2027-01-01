@@ -39,6 +39,8 @@ Build → evaluate → inspect → check → revise:
   between poses. `resolution:` is in mm, also for a turn. Replay an event by name
   with `travel_pose/2` or `sequence_pose/2` before you explain a failure.
   Use a `:first_contact` requirement for an intentional stop.
+- Pass a `Smith.Part` to `Smith.Assembly.part/4` for a part printed in several
+  materials. Separate members would print and move apart. Fetch it to read its `regions`.
 - Connect moving parts with `Smith.Assembly.attach/3`. Draw both parts in their closed
   position and give one `at:` plane, whose normal is the axis. Add `by:` only if the part
   is drawn somewhere else.

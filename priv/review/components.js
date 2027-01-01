@@ -29,6 +29,11 @@ function mountComponents(rail, scene, changed) {
     }
     changed();
   }
+  function swatch(color) {
+    const node = element('span', 'swatch');
+    node.style.backgroundColor = `rgb(${color.join(',')})`;
+    return node;
+  }
   for (const item of scene.items) {
     const path = item.material ? [item.key] : item.key.split('/');
     const name = path.pop();
@@ -42,15 +47,25 @@ function mountComponents(rail, scene, changed) {
       changed();
     };
     const button = action('', () => select(item.key));
-    const color = element('span', 'swatch');
-    color.style.backgroundColor = `rgb(${item.color.join(',')})`;
     const label = item.material ? item.key : human(name);
-    button.append(color, element('span', 'part-name', label));
+    // The colors of a material part are in the list below it.
+    if (!item.regions) button.append(swatch(item.color));
+    button.append(element('span', 'part-name', label));
     const detail = item.material || (item.kind === 'reference' ? 'Reference' : !item.installed ? 'Extra' : '');
     if (detail) button.append(element('small', '', detail));
     button.title = item.key;
     row.append(checkbox, button);
     parent(path).append(row);
+    if (item.regions) {
+      const list = element('ul', 'regions');
+      list.setAttribute('aria-label', 'Materials of ' + item.key);
+      for (const {name, material, color} of item.regions) {
+        const region = element('li');
+        region.append(swatch(color), element('span', '', name), element('small', '', material));
+        list.append(region);
+      }
+      parent(path).append(list);
+    }
     rows.set(item.key, {item, checkbox, button});
   }
 

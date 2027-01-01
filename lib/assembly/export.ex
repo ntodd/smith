@@ -18,7 +18,7 @@ defmodule Smith.Assembly.Export do
   See `write/3` for options and report fields, and the
   [assembly guide](assemblies.html) for a complete example.
   """
-  alias Smith.{Assembly, Export, Options}
+  alias Smith.{Assembly, Export, Options, Part}
 
   @doc """
   Writes an assembly bundle and publishes its checked records to `current.json`.
@@ -66,14 +66,15 @@ defmodule Smith.Assembly.Export do
   includes `:step_relative_volume_error` and
   `:references_step_relative_volume_error`. Unrequested paths/checks are
   `nil`. Part records follow `Smith.Export.write/3` without the display
-  mesh, plus `:assembly`, `:part`, and `:installed`. Reference records
+  meshes, plus `:assembly`, `:part`, and `:installed`. Reference records
   contain name and revision. Part identities and reference names use slash
   paths. File paths retain the form of the supplied root.
 
   `:tree` is a list of nodes in insertion order. Each has normalized `:name`,
   `:path` segments, `:kind`, effective `:installed`, `:revision`, and local
   `:options`, plus a resolved world `:pose` frame. Subassembly nodes also
-  have `:children`, `:joints`, and `:connections`. Display/exploded
+  have `:children`, `:joints`, and `:connections`. A `Smith.Part` has `:regions`
+  with the name, material and revision of each region. Display/exploded
   offsets in part reports accumulate world vectors from all ancestors.
   Print options remain on leaves and act on their final world geometry.
 
@@ -105,8 +106,10 @@ defmodule Smith.Assembly.Export do
     with :ok <- options(result, opts),
          :ok <- Assembly.validate_result(result),
          {:ok, leaves} <- Assembly.members(result),
-         {:ok, staged} <- Export.stage_many(part_entries(leaves, opts), root),
-         records = annotate(staged, leaves, opts[:name]),
+         parts = Enum.filter(leaves, &(&1.kind == :part)),
+         identities = Enum.map(parts, &identity(&1, opts)),
+         {:ok, staged} <- Export.stage_many(part_entries(parts, opts), root, identities),
+         records = annotate(staged, parts, opts[:name]),
          {:ok, report} <- artifacts(result, records, root, opts),
          {:ok, _} <- Export.publish_assembly(report, records, root),
          do: {:ok, report}
@@ -154,13 +157,22 @@ defmodule Smith.Assembly.Export do
     _ -> {:error, :invalid_metadata}
   end
 
-  defp part_entries(leaves, opts) do
+  # These win over metadata, and over the name of a material part's recipe.
+  defp identity(entry, opts) do
+    %{
+      assembly: opts[:name],
+      part: entry.key,
+      exploded_offset: Keyword.get(entry.options, :exploded_offset, {0, 0, 0})
+    }
+  end
+
+  defp part_entries(parts, opts) do
     metadata =
       Map.new(Keyword.get(opts, :part_metadata, %{}), fn {name, value} ->
         {Assembly.path_key(name), value}
       end)
 
-    for entry <- leaves, entry.kind == :part do
+    for entry <- parts do
       print = Keyword.get(entry.options, :print, [])
 
       placement =
@@ -172,13 +184,6 @@ defmodule Smith.Assembly.Export do
            end, value}
         end
 
-      data =
-        Map.merge(Map.get(metadata, entry.key, %{}), %{
-          assembly: opts[:name],
-          part: entry.key,
-          exploded_offset: Keyword.get(entry.options, :exploded_offset, {0, 0, 0})
-        })
-
       {entry.result,
        Keyword.take(opts, [:formats, :tolerance, :angular_tolerance, :step_tolerance]) ++
          placement ++
@@ -186,15 +191,13 @@ defmodule Smith.Assembly.Export do
            name: opts[:name] <> "-" <> Enum.join(entry.path, "__"),
            display_orientation: :installed,
            display_offset: Keyword.get(entry.options, :display_offset, {0, 0, 0}),
-           metadata: data
+           metadata: Map.get(metadata, entry.key, %{})
          ]}
     end
   end
 
-  defp annotate(records, leaves, name) do
-    entries = Enum.filter(leaves, &(&1.kind == :part))
-
-    Enum.zip_with(records, entries, fn record, entry ->
+  defp annotate(records, parts, name) do
+    Enum.zip_with(records, parts, fn record, entry ->
       Map.merge(record, %{
         assembly: name,
         part: entry.key,
@@ -236,7 +239,7 @@ defmodule Smith.Assembly.Export do
         step_relative_volume_error: step_error,
         references_step_relative_volume_error: reference_error,
         metadata: Keyword.get(opts, :metadata, %{}),
-        parts: Enum.map(records, &Map.drop(&1, [:mesh])),
+        parts: Enum.map(records, &without_meshes/1),
         references: Enum.map(references, &%{name: &1.key, revision: &1.result.revision}),
         tree: tree(result, [], true),
         joints: Smith.Assembly.Joint.records(result.joints),
@@ -246,6 +249,12 @@ defmodule Smith.Assembly.Export do
       with :ok <- File.write(report_path, encode(report)), do: {:ok, report}
     end
   end
+
+  # Meshes belong to the manifest that viewers read.
+  defp without_meshes(%{regions: regions} = record),
+    do: %{Map.delete(record, :mesh) | regions: Enum.map(regions, &Map.delete(&1, :mesh))}
+
+  defp without_meshes(record), do: Map.delete(record, :mesh)
 
   defp tree(result, prefix, installed) do
     Enum.map(result.entries, fn entry ->
@@ -264,14 +273,20 @@ defmodule Smith.Assembly.Export do
         options: Map.new(entry.options)
       }
 
-      if entry.kind == :assembly,
-        do:
+      case entry.result do
+        %Assembly.Result{} = child ->
           Map.merge(node, %{
-            children: tree(entry.result, path, installed),
-            joints: Smith.Assembly.Joint.records(entry.result.joints),
-            connections: entry.result.connections
-          }),
-        else: node
+            children: tree(child, path, installed),
+            joints: Smith.Assembly.Joint.records(child.joints),
+            connections: child.connections
+          })
+
+        %Part.Result{} = part ->
+          Map.put(node, :regions, Part.summary(part))
+
+        _ ->
+          node
+      end
     end)
   end
 

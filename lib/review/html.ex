@@ -33,6 +33,13 @@ defmodule Smith.Review.HTML do
     end
   end
 
+  defp pack(%{triangle_colors: colors} = mesh) do
+    mesh
+    |> Map.delete(:triangle_colors)
+    |> pack()
+    |> Map.put(:triangle_colors, Base.encode64(IO.iodata_to_binary(colors)))
+  end
+
   defp pack(mesh) do
     %{
       vertices: Base.encode64(points(mesh.vertices)),

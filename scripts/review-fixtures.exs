@@ -325,3 +325,35 @@ idle = Smith.Motion.move(Smith.Motion.new(), [drive: 0], name: "Wait")
     ],
     path: Path.join(dir, "Awkward.html")
   )
+
+# Two instances of one material part on a slide, beside a plain part.
+tile =
+  Smith.Part.new(:tile)
+  |> Smith.Part.region(:base, Smith.box(10, 8, 2),
+    material: Smith.Material.new(:navy, color: "#123456")
+  )
+  |> Smith.Part.region("cap <b>", Smith.box(10, 8, 1, at: {0, 0, 2}),
+    material: Smith.Material.new(:red, color: "#E02020")
+  )
+
+{:ok, _} =
+  Assembly.new(:tiles)
+  |> Assembly.part(:rail, Smith.box(40, 8, 1, at: {0, 0, -1}))
+  |> Assembly.part(:first, tile, exploded_offset: {0, 0, 8})
+  |> Assembly.part(:second, tile,
+    rotation: {{0, 0, 1}, 90},
+    position: {40, 0, 0},
+    exploded_offset: {0, 0, 16}
+  )
+  |> Assembly.attach(:first,
+    on: :rail,
+    at: Smith.Plane.yz(),
+    kind: :linear,
+    limits: [offset: {0, 20}]
+  )
+  |> Smith.Review.export(
+    path: Path.join(dir, "Tiles.html"),
+    title: "Two-color tiles",
+    views: [:installed, :exploded, :front, :top],
+    controls: [first: [label: "Travel"]]
+  )

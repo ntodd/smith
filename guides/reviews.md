@@ -16,6 +16,10 @@ in place. `review.revision` identifies the original geometry; `review.export_id`
 also covers the packaged viewer, components, controls and inspection data.
 Changing the title, for example, changes the handoff but not the geometry.
 
+A [part with several materials](assemblies.md#parts-with-several-materials) has the
+colors of its materials and lists them in the components panel. In an assembly it is
+selected, hidden and moved as one component.
+
 ## Let the recipient move a part
 
 A joint already describes what moves, in which direction and how far. Here the

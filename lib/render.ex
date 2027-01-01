@@ -6,10 +6,11 @@ defmodule Smith.Render do
   An optional CPU ray tracer adds soft shadows and highlights. Neither path needs a
   browser, GPU, display server, Python, or Kino. Images are mesh observations,
   not metrology: use `Smith.Measure` and `Smith.Inspection` for BREP checks.
-  Material parts use their region colors and include the assignments in PNG metadata.
+  Material parts use their region colors and include the assignments in PNG metadata,
+  on their own or as installed members of an assembly.
   Independent opaque layers support colored stage differences.
   """
-  alias Smith.{Geometry, Measure, Options, Plane}
+  alias Smith.{Assembly, Geometry, Measure, Options, Plane}
   @type view :: :isometric | :top | :bottom | :front | :back | :left | :right | Plane.t()
   @type color :: {0..255, 0..255, 0..255}
   @type source :: Measure.source() | [{Measure.source(), color()}]
@@ -338,9 +339,27 @@ defmodule Smith.Render do
     end
   end
 
-  defp scene(source, config) do
-    with {:ok, layers} <- layers(source, config), do: {:ok, {layers, %{}}}
+  defp scene(%Assembly{} = recipe, config),
+    do: with({:ok, assembly} <- Smith.evaluate(recipe), do: scene(assembly, config))
+
+  defp scene(%Assembly.Result{} = assembly, config) do
+    case Assembly.layers(assembly, config.color) do
+      nil ->
+        plain(assembly, config)
+
+      sources ->
+        with {:ok, _} <- Geometry.inspection_result(assembly),
+             {:ok, layers} <- layers(sources, config) do
+          identity = %{revision: assembly.revision, regions: Assembly.regions(assembly)}
+          {:ok, {layers, identity}}
+        end
+    end
   end
+
+  defp scene(source, config), do: plain(source, config)
+
+  defp plain(source, config),
+    do: with({:ok, layers} <- layers(source, config), do: {:ok, {layers, %{}}})
 
   defp layers(source, %{renderer: :raytrace}) when is_list(source) and length(source) > 64,
     do: {:error, :invalid_scene}

@@ -123,14 +123,17 @@ defmodule Smith.Export do
 
   def write_many(_, _), do: {:error, :invalid_argument}
 
+  # An assembly identifies its members in `identities`, in the order of the entries.
   @doc false
-  def stage_many(entries, root) do
-    with :ok <- batch_options(entries), do: write_entries(entries, root)
+  def stage_many(entries, root, identities \\ []) do
+    with :ok <- batch_options(entries),
+         do:
+           entries |> Enum.zip(Stream.concat(identities, Stream.cycle([%{}]))) |> write_all(root)
   end
 
-  defp write_entries(entries, root) do
-    Enum.reduce_while(entries, {:ok, []}, fn {result, opts}, {:ok, records} ->
-      case write_files(result, root, opts) |> Options.label(:export) do
+  defp write_all(entries, root) do
+    Enum.reduce_while(entries, {:ok, []}, fn {{result, opts}, identity}, {:ok, records} ->
+      case write_files(result, root, opts, identity) |> Options.label(:export) do
         {:ok, record} -> {:cont, {:ok, [record | records]}}
         {:error, reason} -> {:halt, {:error, {:export_failed, opts[:name], reason}}}
       end
@@ -141,7 +144,7 @@ defmodule Smith.Export do
     end
   end
 
-  defp write_files(result, root, opts) do
+  defp write_files(result, root, opts, identity \\ %{}) do
     with :ok <- options(opts),
          {:ok, brep} <- OCEx.to_brep(result.shape),
          :ok <- validate(result, brep),
@@ -190,7 +193,10 @@ defmodule Smith.Export do
             })
         }
 
-        record = add_regions(record, result, regions)
+        record =
+          record
+          |> add_regions(result, regions)
+          |> Map.update!(:verification, &Map.merge(&1, identity))
 
         with :ok <- File.write(Path.join(directory, "model.json"), encode(record)),
              :ok <-
