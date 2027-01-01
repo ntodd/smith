@@ -51,7 +51,7 @@ defmodule Smith.SolidsTest do
     assert_in_delta second, 10, 1.0e-6
   end
 
-  # A cut or fuse on the pair itself gives a wrong shape, since the solids overlap.
+  # A cut or fuse on the pair itself is refused, since the solids overlap.
   test "overlapping solids are cut and fused correctly once they are apart" do
     assert {:ok, pair} =
              Smith.compound([Smith.box(10, 10, 10), Smith.box(10, 10, 10, at: {8, 0, 0})])

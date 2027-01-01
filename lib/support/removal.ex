@@ -76,7 +76,8 @@ defmodule Smith.Support.Removal do
   defp sweep_source(result), do: Geometry.snapshot(result.shape)
 
   defp intersection(shape, obstacle) do
-    with {:ok, common} <- OCEx.common(shape, obstacle.shape),
+    with {:ok, solid} <- Smith.Boolean.merged(obstacle.shape),
+         {:ok, {common, _}} <- Smith.Boolean.common({shape, :unknown}, solid),
          {:ok, volume} <- OCEx.volume(common) do
       {:ok, %{revision: obstacle.revision, interference_mm3: volume}}
     end

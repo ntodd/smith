@@ -1,6 +1,6 @@
 defmodule Smith.Inspection.Scope do
   @moduledoc false
-  alias Smith.{Geometry, Inspection, Options, Part, Selector}
+  alias Smith.{Boolean, Geometry, Inspection, Options, Part, Selector}
   alias Smith.Inspection.{Sampling, TravelPath}
 
   # Pairwise assignment checks use native intersections. Keep this independent
@@ -219,7 +219,9 @@ defmodule Smith.Inspection.Scope do
   defp retained(%{revision: r}, %{revision: r}), do: :ok
 
   defp retained(target, stage) do
-    with {:ok, removed} <- OCEx.cut(stage.shape, target.shape),
+    with {:ok, before} <- Boolean.merged(stage.shape),
+         {:ok, current} <- Boolean.merged(target.shape),
+         {:ok, {removed, _}} <- Boolean.cut(before, [current]),
          {:ok, solids} <- OCEx.solids(removed) do
       if solids == [], do: :ok, else: {:error, :revision_mismatch}
     end
@@ -228,7 +230,10 @@ defmodule Smith.Inspection.Scope do
   # The intersection validates assignment and overlap only. Its invented cut
   # faces must never enter the tessellation or become measurement endpoints.
   defp spatial(result, kind, mask, metadata) do
-    with {:ok, common} <- OCEx.common(result.shape, mask),
+    with {:ok, body} <- Boolean.merged(result.shape),
+         {:ok, mask} <- Boolean.merged(mask),
+         {:ok, mask} <- Boolean.united(mask),
+         {:ok, {common, _}} <- Boolean.common(body, {mask, :plain}),
          {:ok, volume} <- OCEx.volume(common) do
       if volume > 0 do
         {:ok, %{kind: kind, occupied: common, mask: mask, metadata: metadata}}
@@ -252,7 +257,8 @@ defmodule Smith.Inspection.Scope do
     else
       measure = if a.kind == :face or b.kind == :face, do: &OCEx.area/1, else: &OCEx.volume/1
 
-      with {:ok, common} <- OCEx.common(a.occupied, b.occupied),
+      with {:ok, {common, _}} <-
+             Boolean.common({a.occupied, :unknown}, {b.occupied, :unknown}),
            {:ok, amount} <- measure.(common) do
         if amount > 0, do: {:error, :overlapping_features}, else: against(a, rest)
       end
@@ -334,7 +340,8 @@ defmodule Smith.Inspection.Scope do
 
         with {:ok, pieces} <-
                Geometry.collect(additions, fn f ->
-                 with {:ok, common} <- OCEx.common(shape, f.occupied),
+                 with {:ok, {common, _}} <-
+                        Boolean.common({shape, :unknown}, {f.occupied, :unknown}),
                       {:ok, solids} <- OCEx.solids(common) do
                    {:ok, if(solids != [], do: %{f | occupied: common, original: nil})}
                  end
@@ -366,7 +373,9 @@ defmodule Smith.Inspection.Scope do
   defp remainder(_, [%{original: shape}], _) when not is_nil(shape), do: {:ok, shape}
 
   defp remainder(shape, features, _) do
-    with {:ok, rest} <- OCEx.cut_many(shape, Enum.map(features, & &1.occupied)),
+    # Solids that touch keep the walls between them, as they do without a feature.
+    with {:ok, body} <- Boolean.merged(shape),
+         {:ok, {rest, _}} <- Boolean.cut(body, Enum.map(features, &{&1.occupied, :unknown})),
          {:ok, solids} <- OCEx.solids(rest) do
       if solids == [], do: {:ok, nil}, else: OCEx.clean(rest)
     end

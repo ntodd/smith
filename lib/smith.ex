@@ -505,8 +505,22 @@ defmodule Smith do
   compound. Use `fuse/2` to unite material, or `Smith.Assembly` to name
   parts and export them separately.
 
-  Do not cut or fuse a compound whose solids overlap. The result can be wrong
-  without an error. Fuse the members first, or cut each one.
+  Solids that overlap stay as they are, but the compound cannot be cut, fused,
+  intersected, split, sectioned, drilled or pocketed, or used as the tool of a
+  cut, fuse or intersection. That step returns `:overlapping_solids`. Unite
+  the members with `fuse/2` instead, pass them as a list of tools, or cut each
+  one before grouping them. Solids that touch are fine: a cut keeps them
+  separate, and a fuse unites them.
+
+      iex> a = Smith.box(10, 10, 10)
+      iex> b = Smith.box(10, 10, 10, at: {8, 0, 0})
+      iex> bar = Smith.box(40, 2, 2, at: {-10, 4, 4})
+      iex> Smith.compound([a, b]) |> Smith.cut(bar) |> Smith.evaluate()
+      {:error, %Smith.Error{step: 2, operation: :cut, reason: :overlapping_solids}}
+      iex> {:ok, part} = Smith.fuse(a, b) |> Smith.cut(bar) |> Smith.evaluate()
+      iex> {:ok, volume} = OCEx.volume(part.shape)
+      iex> abs(volume - 1728) < 1.0e-6
+      true
   """
   @doc group: "Modeling"
   @spec compound([Model.t()]) :: Model.t()
@@ -1053,6 +1067,9 @@ defmodule Smith do
   applied one at a time. An error still names the step of the tool that caused it. An empty list returns the original recipe. Disjoint
   inputs can leave multiple solids; this does not fail evaluation.
 
+  A body or a tool whose own solids overlap fails with `:overlapping_solids`. If they
+  touch, the walls between them go. See `compound/1`.
+
       iex> base = Smith.box(10, 10, 2)
       iex> boss = Smith.cylinder(2, 4, at: {5, 5, 2})
       iex> {:ok, part} = Smith.fuse(base, boss) |> Smith.evaluate()
@@ -1084,6 +1101,9 @@ defmodule Smith do
 
   Tool evaluation errors appear as a nested `Smith.Error` in the cut
   step's `:reason`. Neither recipe is mutated.
+
+  A body or a tool whose own solids overlap fails with `:overlapping_solids`. See
+  `compound/1`. Several tools may overlap each other.
   """
   @doc group: "Modeling"
   @spec cut(Model.t(), Model.t() | [Model.t()]) :: Model.t()
@@ -1100,8 +1120,7 @@ defmodule Smith do
   are evaluated in list order; overlapping tools are subtracted once. Cleanup
   runs once on the final result. Empty lists leave the recipe unchanged.
   Intermediate topology and failure step numbers can differ from sequential
-  operations. Requires an OCEx version providing `OCEx.cut_many/2`; otherwise
-  evaluation returns an error with reason `:unsupported_operation`.
+  operations.
   """
   @deprecated "Use Smith.cut/2 with a list of tools"
   @spec cut_many(Model.t(), [Model.t()]) :: Model.t()
@@ -1114,8 +1133,7 @@ defmodule Smith do
   Use `fuse/2`, which takes a list as well, groups the tools itself and reports the step
   of the tool that failed. This function is one step, so its errors name no tool. Tools
   are evaluated in list order and may overlap each other. Cleanup runs once, and disconnected solids remain separate. Empty lists leave the recipe
-  unchanged. Requires an OCEx version providing `OCEx.fuse_many/2`;
-  otherwise evaluation returns reason `:unsupported_operation`.
+  unchanged.
   """
   @deprecated "Use Smith.fuse/2 with a list of tools"
   @spec fuse_many(Model.t(), [Model.t()]) :: Model.t()
@@ -1128,6 +1146,9 @@ defmodule Smith do
   A disjoint intersection can evaluate successfully to an empty compound.
   Query `OCEx.solids/1` and `OCEx.volume/1` on the result when the design
   requires a solid. Both source recipes remain reusable.
+
+  A body or a tool whose own solids overlap fails with `:overlapping_solids`. See
+  `compound/1`.
   """
   @doc group: "Modeling"
   @spec common(Model.t(), Model.t()) :: Model.t()
@@ -1327,8 +1348,8 @@ defmodule Smith do
   each instance in place. Product names, the assembly tree, colors and materials
   are not read. Take the evaluated shape apart with `solids/1` to work on its parts.
   Do that before you cut or fuse an assembly whose parts overlap, such as a press
-  fit or a screw in its thread. On the combined shape the result can be wrong
-  without an error.
+  fit or a screw in its thread. On the combined shape those steps return
+  `:overlapping_solids`, as for any `compound/1`.
 
   A file that is missing, truncated or not STEP returns
   `%Smith.Error{operation: :from_step, reason: :io_error}`. One that can be read
@@ -1426,22 +1447,29 @@ defmodule Smith do
 
   def evaluate(_), do: {:error, :invalid_recipe}
 
+  @booleans [:cut, :fuse, :common, :cut_many, :fuse_many, :split, :section, :pocket]
+
   # Tool results are consumed as shapes, so do not serialize and hash a public
   # Result that the parent immediately discards. Native operations still
   # validate their outputs, and the public evaluation boundary calls finish/1.
-  defp evaluate_shape(%Model{operations: []}), do: {:error, :empty_model}
+  defp evaluate_shape(recipe) do
+    with {:ok, {shape, _}} <- evaluate_body(recipe), do: {:ok, shape}
+  end
 
-  defp evaluate_shape(%Model{} = model) do
+  # A body is its shape and what `Smith.Boolean` knows about the solids in it.
+  defp evaluate_body(%Model{operations: []}), do: {:error, :empty_model}
+
+  defp evaluate_body(%Model{} = model) do
     {base, placements} = Smith.EvaluationPlan.placement_base(model)
 
     if Smith.EvaluationCache.candidate?(base) do
-      with {:ok, shape} <-
+      with {:ok, body} <-
              Smith.EvaluationCache.fetch(base, fn -> evaluate_operations(base.operations) end) do
         placements
         |> Enum.reverse()
         |> Enum.with_index(length(base.operations) + 1)
         |> Smith.EvaluationPlan.group()
-        |> Enum.reduce_while({:ok, shape, nil}, fn group, context ->
+        |> Enum.reduce_while({:ok, body, nil}, fn group, context ->
           case evaluate_group(group, context) do
             {:ok, _, _} = next -> {:cont, next}
             error -> {:halt, error}
@@ -1457,8 +1485,8 @@ defmodule Smith do
     end
   end
 
-  defp evaluate_shape(recipe) do
-    with {:ok, result} <- evaluate(recipe), do: {:ok, result.shape}
+  defp evaluate_body(recipe) do
+    with {:ok, result} <- evaluate(recipe), do: {:ok, {result.shape, :unknown}}
   end
 
   defp evaluate_operations(operations) do
@@ -1476,11 +1504,13 @@ defmodule Smith do
       started = System.monotonic_time(:microsecond)
 
       case evaluate_group(group, context) do
-        {:ok, shape, _} = next ->
+        {:ok, body, _} = next ->
           # Avoid serializing cheap primitives merely to memoize them. Cache
           # only successful, pure checkpoints with material kernel work.
           if key && System.monotonic_time(:microsecond) - started >= 2_000 do
-            with {:ok, brep} <- OCEx.to_brep(shape), do: Smith.IncrementalCache.put(key, brep)
+            with {shape, solids} = body,
+                 {:ok, brep} <- OCEx.to_brep(shape),
+                 do: Smith.IncrementalCache.put(key, "#{solids} #{brep}")
           end
 
           {:cont, next}
@@ -1490,7 +1520,7 @@ defmodule Smith do
       end
     end)
     |> case do
-      {:ok, shape, _envelope} -> {:ok, shape}
+      {:ok, body, _envelope} -> {:ok, body}
       error -> error
     end
   end
@@ -1504,28 +1534,32 @@ defmodule Smith do
       |> Enum.take(32)
 
     with true <- keys != [],
-         {key, brep} <- Smith.IncrementalCache.fetch(keys),
+         {key, checkpoint} <- Smith.IncrementalCache.fetch(keys),
+         # What is known about the solids decides how the next Boolean runs, so a resumed
+         # recipe needs it to arrive at the same revision.
+         [solids, brep] when solids in ~w(unknown plain touching) <-
+           String.split(checkpoint, " ", parts: 2),
          {:ok, shape} <- OCEx.from_brep(brep) do
       remaining =
         checkpoints |> Enum.drop_while(fn {_, candidate} -> candidate != key end) |> tl()
 
-      {remaining, {:ok, shape, nil}}
+      {remaining, {:ok, {shape, String.to_existing_atom(solids)}, nil}}
     else
-      _ -> {checkpoints, {:ok, nil, nil}}
+      _ -> {checkpoints, {:ok, {nil, :unknown}, nil}}
     end
   end
 
   defp evaluate_group([node], context), do: evaluate_node(node, context)
 
-  defp evaluate_group([{{op, _}, _} | _] = nodes, {:ok, body, _} = context)
+  defp evaluate_group([{{op, _}, _} | _] = nodes, {:ok, {shape, _}, _} = context)
        when op in [:translate, :rotate, :mirror] do
     result =
       speculative(fn ->
         if Code.ensure_loaded?(OCEx.Internal) and
              function_exported?(OCEx.Internal, :transform_chain, 2) do
           with {:ok, steps} <- transform_steps(nodes),
-               {:ok, shape} <- apply(OCEx.Internal, :transform_chain, [body, steps]),
-               do: {:ok, shape, nil}
+               {:ok, moved} <- apply(OCEx.Internal, :transform_chain, [shape, steps]),
+               do: {:ok, {moved, :unknown}, nil}
         else
           :sequential
         end
@@ -1537,7 +1571,15 @@ defmodule Smith do
   defp evaluate_group([{{op, _}, _} | _] = nodes, {:ok, body, envelope} = context)
        when op in [:hole, :counterbore, :countersink] do
     features = Enum.map(nodes, fn {feature, _} -> feature end)
-    result = speculative(fn -> Smith.Features.Hole.evaluate_batch(body, features, envelope) end)
+
+    result =
+      speculative(fn ->
+        with {:ok, {shape, :plain}} <- Smith.Boolean.check(body),
+             {:ok, drilled, envelope} <-
+               Smith.Features.Hole.evaluate_batch(shape, features, envelope),
+             do: {:ok, {drilled, :plain}, envelope}
+      end)
+
     recover_group(result, nodes, context)
   end
 
@@ -1551,17 +1593,17 @@ defmodule Smith do
 
   defp evaluate_tools([{{_, [tool]}, index} | rest], operation, run, context) do
     case prepare_tool(tool) do
-      {:ok, shape, nil} ->
+      {:ok, tool, nil} ->
         with {:ok, _, _} = context <- apply_run(run, operation, context),
-             {:ok, _, _} = context <- apply_run([{index, shape, nil}], operation, context),
+             {:ok, _, _} = context <- apply_run([{index, tool, nil}], operation, context),
              do: evaluate_tools(rest, operation, [], context)
 
-      {:ok, shape, box} ->
+      {:ok, tool, box} ->
         if Smith.EvaluationPlan.crowded?(box, run) do
           with {:ok, _, _} = context <- apply_run(run, operation, context),
-               do: evaluate_tools(rest, operation, [{index, shape, box}], context)
+               do: evaluate_tools(rest, operation, [{index, tool, box}], context)
         else
-          evaluate_tools(rest, operation, [{index, shape, box} | run], context)
+          evaluate_tools(rest, operation, [{index, tool, box} | run], context)
         end
 
       {:error, reason} ->
@@ -1575,11 +1617,11 @@ defmodule Smith do
   end
 
   defp prepare_tool(tool) do
-    with {:ok, shape} <- evaluate_shape(tool) do
+    with {:ok, {shape, _} = tool} <- evaluate_body(tool) do
       case Geometry.envelope(shape) do
-        {:ok, box} -> {:ok, shape, box}
+        {:ok, box} -> {:ok, tool, box}
         # An empty tool has no box, and is applied alone. See apply_run/3.
-        _ -> {:ok, shape, nil}
+        _ -> {:ok, tool, nil}
       end
     end
   rescue
@@ -1587,18 +1629,17 @@ defmodule Smith do
   end
 
   # The run is newest first. Two tools cost more in a batch than one after the other.
-  defp apply_run([_, _, _ | _] = run, operation, {:ok, body, _} = context) do
-    native = if operation == :cut, do: :cut_many, else: :fuse_many
-    tools = run |> Enum.reverse() |> Enum.map(fn {_, shape, _} -> shape end)
+  defp apply_run([_, _, _ | _] = run, operation, {:ok, {shape, _} = body, _} = context) do
+    tools = run |> Enum.reverse() |> Enum.map(fn {_, tool, _} -> tool end)
 
     # A native batch leaves a mark on an empty shape, which changes the revision of a
     # result that the caller may still hold.
     batch = fn ->
-      with {:ok, _} <- Geometry.envelope(body), do: boolean_batch(native, body, tools)
+      with {:ok, _} <- Geometry.envelope(shape), do: boolean(operation, body, tools)
     end
 
     case speculative(batch) do
-      {:ok, shape} -> {:ok, shape, nil}
+      {:ok, body} -> {:ok, body, nil}
       _ -> apply_tools(run, operation, context)
     end
   end
@@ -1609,24 +1650,22 @@ defmodule Smith do
     run
     |> Enum.reverse()
     |> Enum.reduce_while(context, fn {index, tool, _}, {:ok, body, _} ->
-      case boolean(operation, body, tool) do
-        {:ok, shape} -> {:cont, {:ok, shape, nil}}
+      case boolean(operation, body, [tool]) do
+        {:ok, body} -> {:cont, {:ok, body, nil}}
         {:error, reason} -> {:halt, {:error, step_error(reason, operation, index)}}
       end
     end)
   end
 
-  defp boolean(operation, body, tool) do
-    with {:ok, shape} <- apply(OCEx, operation, [body, tool]), do: OCEx.clean(shape)
+  defp boolean(:cut, body, tools), do: body |> Smith.Boolean.cut(tools) |> cleaned()
+  defp boolean(:fuse, body, tools), do: body |> Smith.Boolean.fuse(tools) |> cleaned()
+  defp boolean(:common, body, [tool]), do: body |> Smith.Boolean.common(tool) |> cleaned()
+
+  defp cleaned({:ok, {shape, solids}}) do
+    with {:ok, shape} <- OCEx.clean(shape), do: {:ok, {shape, solids}}
   end
 
-  defp boolean_batch(native, body, tools) do
-    if Code.ensure_loaded?(OCEx) and function_exported?(OCEx, native, 2) do
-      with {:ok, shape} <- apply(OCEx, native, [body, tools]), do: OCEx.clean(shape)
-    else
-      {:error, :unsupported_operation}
-    end
-  end
+  defp cleaned(error), do: error
 
   defp transform_steps(nodes) do
     Enum.reduce_while(nodes, {:ok, []}, fn
@@ -1670,14 +1709,20 @@ defmodule Smith do
     end
   end
 
-  defp evaluate_node({{operation, args}, index}, {:ok, body, envelope}) do
+  defp evaluate_node({{operation, args}, index}, {:ok, {shape, _} = body, envelope}) do
     result =
-      if operation in [:hole, :counterbore, :countersink] do
-        Smith.Features.Hole.evaluate(body, operation, args, envelope)
-      else
+      cond do
+        operation in [:hole, :counterbore, :countersink] ->
+          Smith.Features.Hole.evaluate(body, operation, args, envelope)
+
         # Other operations can enlarge, move or replace the body. Never
         # carry a previous hole run's bounds across such an AST node.
-        with {:ok, next} <- apply_operation(operation, body, args), do: {:ok, next, nil}
+        operation in @booleans ->
+          with {:ok, next} <- apply_boolean(operation, body, args), do: {:ok, next, nil}
+
+        true ->
+          with {:ok, next} <- apply_operation(operation, shape, args),
+               do: {:ok, {next, :unknown}, nil}
       end
 
     case result do
@@ -1851,9 +1896,6 @@ defmodule Smith do
   defp apply_operation(:clearance_envelope, nil, [reference, opts]),
     do: Smith.Features.Envelope.evaluate(reference, opts, &evaluate_shape/1)
 
-  defp apply_operation(:pocket, body, [reference, opts]),
-    do: Smith.Features.Pocket.evaluate(body, reference, opts, &evaluate_shape/1)
-
   defp apply_operation(:face, body, []), do: OCEx.face(body)
 
   defp apply_operation(:project, body, [target, opts]) do
@@ -1929,15 +1971,8 @@ defmodule Smith do
   defp apply_operation(:torus, nil, [major, minor, opts]),
     do: placed_primitive(:torus, [major, minor], opts, {:center, :center, :center})
 
-  defp apply_operation(op, body, [plane]) when op in [:mirror, :section] do
-    with {:ok, frame} <- modeling_frame(plane),
-         do: apply(OCEx, op, [body, frame.origin, frame.n])
-  end
-
-  defp apply_operation(:split, body, [plane, opts]) do
-    with :ok <- Options.check(opts, keep: &(&1 in [:both, :positive, :negative])),
-         {:ok, frame} <- modeling_frame(plane),
-         do: OCEx.split(body, frame.origin, frame.n, opts)
+  defp apply_operation(:mirror, body, [plane]) do
+    with {:ok, frame} <- modeling_frame(plane), do: OCEx.mirror(body, frame.origin, frame.n)
   end
 
   defp apply_operation(:box, nil, [x, y, z]), do: OCEx.box(x, y, z)
@@ -1968,14 +2003,6 @@ defmodule Smith do
   defp apply_operation(op, body, args) when op in [:translate, :rotate, :extrude, :clean],
     do: apply(OCEx, op, [body | args])
 
-  defp apply_operation(op, body, [%Model{} = tool]) when op in [:fuse, :cut, :common] do
-    with {:ok, tool} <- evaluate_shape(tool), do: boolean(op, body, tool)
-  end
-
-  defp apply_operation(op, body, [tools]) when op in [:cut_many, :fuse_many] and is_list(tools) do
-    with {:ok, tools} <- evaluate_edges(tools), do: boolean_batch(op, body, tools)
-  end
-
   defp apply_operation(op, body, opts) when op in [:fillet, :chamfer] do
     size = if op == :fillet, do: :radius, else: :distance
 
@@ -1992,6 +2019,37 @@ defmodule Smith do
     do: Smith.Features.Hole.evaluate(body, kind, opts)
 
   defp apply_operation(_, _, _), do: {:error, :invalid_operation}
+
+  defp apply_boolean(operation, body, [%Model{} = tool])
+       when operation in [:cut, :fuse, :common] do
+    with {:ok, tool} <- evaluate_body(tool), do: boolean(operation, body, [tool])
+  end
+
+  defp apply_boolean(:cut_many, body, [tools]) when is_list(tools), do: batch(:cut, body, tools)
+  defp apply_boolean(:fuse_many, body, [tools]) when is_list(tools), do: batch(:fuse, body, tools)
+
+  defp apply_boolean(:split, body, [plane, opts]) do
+    with :ok <- Options.check(opts, keep: &(&1 in [:both, :positive, :negative])),
+         {:ok, frame} <- modeling_frame(plane),
+         do: Smith.Boolean.each(body, &OCEx.split(&1, frame.origin, frame.n, opts))
+  end
+
+  defp apply_boolean(:section, body, [plane]) do
+    with {:ok, frame} <- modeling_frame(plane),
+         {:ok, solid} <- Smith.Boolean.united(body),
+         {:ok, faces} <- OCEx.section(solid, frame.origin, frame.n),
+         do: {:ok, {faces, :unknown}}
+  end
+
+  defp apply_boolean(:pocket, body, [reference, opts]),
+    do: Smith.Features.Pocket.evaluate(body, reference, opts, &evaluate_shape/1)
+
+  defp apply_boolean(_, _, _), do: {:error, :invalid_operation}
+
+  defp batch(operation, body, tools) do
+    with {:ok, tools} <- Geometry.collect(tools, &evaluate_body/1),
+         do: boolean(operation, body, tools)
+  end
 
   defp modeling_frame(plane) do
     plane =
