@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
+
+### Upgrading
+
+Update Smith to `~> 0.6.0`. This release requires OCEx `~> 0.6.0` and continues to use
+OCCT 7.9.3, with new patches. Run OCEx's `scripts/install-occt.sh` again to get them,
+then rebuild OCEx in every project that uses the toolkit, including those that stay on
+Smith 0.5. See [Update an existing installation](https://hexdocs.pm/ocex/0.6.0/installation.html#update-an-existing-installation).
 
 - **Breaking:** a wrong option now names itself. Every function that reads options
   returns `{:error, %Smith.Error{reason: :invalid_options}}` with the new `option`
@@ -20,37 +27,25 @@
 - **Breaking:** `Smith.export/2` returns `{:ok, %{path: path, bytes: bytes, revision:
   revision}}` instead of `{:ok, :ok}`, and refuses a result that was edited after
   evaluation. `Smith.Export.publish/2` returns the `path` and `bytes` of the manifest.
-- `Smith.cut/2` and `Smith.fuse/2` with three or more tools use one native operation
-  for every kind of tool, unless it has a callback. Filleted, drilled and sketched
-  tools and earlier results used to be applied one by one. Tools that crowd the same
-  place are now applied one by one instead. The geometry is the same, but revisions
-  change and faces and edges can be listed in another order. Check selectors that end
-  in `Smith.Selector.take/2` on a tie.
-- A list of tools is no longer evaluated again when one of them fails, which took
-  exponential time for nested recipes.
-- Deprecated `Smith.cut_many/2` and `Smith.fuse_many/2`. Pass the list to `Smith.cut/2`
-  or `Smith.fuse/2`, which group the tools themselves and name the one that failed.
-- Malformed values that used to raise, such as an improper list of formats, return
-  the same error. No option accepts a number beyond 1.0e100.
-- Start a recipe from a STEP file with `Smith.from_step/1`, as in
-  `Smith.from_step("part.step") |> Smith.cut(tool)`. Sizes are converted to millimeters,
-  and an edited file is picked up by the next evaluation. An assembly arrives as one
-  combined shape. See [importing](guides/exporting.md#import-a-step-file).
-- Split an evaluated result into one result per solid with `Smith.solids/1`, for
-  example to name the parts of an imported assembly.
 - **Breaking:** cutting, fusing, intersecting, splitting, sectioning, drilling or
   pocketing a shape whose solids overlap returns `:overlapping_solids`, and so does
   using one as a tool. It used to return a wrong shape without an error, such as a
   hole that was not there. This concerns `Smith.compound/1` and imported assemblies.
   Fuse the solids first, or cut each one. The reference of a pocket may still overlap
   itself.
-- Solids that touch are cut, split and drilled correctly in one shape. A pin that
-  filled its hole, or a block in a cavity, could give a wrong shape. A fuse now unites
-  them instead of failing with `:invalid_shape` or losing one of them. A section on the
-  wall between them, or an intersection with a face there, counts it once.
-- Comparisons, containment checks, protected material and support removal count
-  overlapping solids in one input once. They could miss material before. So could a
-  clearance if the shape also had a loose edge or face.
+- **Breaking:** a step whose result can't be simplified returns `:clean_failed`. It was
+  `:invalid_shape`.
+- `Smith.cut/2` and `Smith.fuse/2` with three or more tools use one native operation
+  for every kind of tool, unless it has a callback. Filleted, drilled and sketched
+  tools and earlier results used to be applied one by one. Tools that crowd the same
+  place are now applied one by one instead. The geometry is the same, but revisions
+  change and faces and edges can be listed in another order. Check selectors that end
+  in `Smith.Selector.take/2` on a tie.
+- Deprecated `Smith.cut_many/2` and `Smith.fuse_many/2`. Pass the list to `Smith.cut/2`
+  or `Smith.fuse/2`, which group the tools themselves and name the one that failed.
+
+### Requirements and tolerances
+
 - State a design's requirements as ExUnit tests with `Smith.Case`. Check gaps,
   containment, travel, stops, retention and printability. A failure reports the
   measurement, the shortfall and the offending pose, and writes a JSON report
@@ -61,6 +56,16 @@
   dimension's influence and estimates the nominal change that would restore a
   failed fit. `Smith.Case.assert_tolerance/3` keeps the check in a test suite.
   See [tolerances and print variation](guides/tolerances.md).
+- Turn repeated coupon readings into a compensation and a remaining variation
+  with `Smith.Calibration.spread/2`. Print profiles store the variation, which is
+  `nil` until measured and resets when the process changes.
+
+### Motion and assemblies
+
+- Inspect translations, rotations and joint travel against named obstacles.
+  Check where a stop engages, distinguish contact from interference and
+  replay problem poses with `Smith.Inspection`. Reports distinguish sampled
+  positions from paths bounded clear throughout the motion.
 - Check a mechanism in the order it is used. Declare joint movements with
   `Smith.Motion` and inspect them with `Smith.Inspection.sequence/3`. Joints can
   move one after another or together, and every part is checked against every
@@ -70,17 +75,14 @@
 - Play a checked sequence in an offline review with
   `Smith.Review.export(design, path: path, sequence: report)`. The timeline pauses at
   each collision and shows how much of the path was checked.
-- Turn repeated coupon readings into a compensation and a remaining variation
-  with `Smith.Calibration.spread/2`. Print profiles store the variation, which is
-  `nil` until measured and resets when the process changes.
-- Measure the gap between two bodies with
-  `Smith.Inspection.clearance(pin, against: socket)`. Serialize
-  `Smith.Inspection.travel/2` reports with `Smith.Inspection.json/1`.
 - A travel and a sequence speak the same language. `resolution:` is a distance in mm,
   also for a turn. `tolerance:` defaults to 1.0e-6 mm. Both report
   `minimum_clearance`, `first_contact`, `first_interference`, `first_violation` and
   `maximum_interference`, and `travel_pose/2` and `sequence_pose/2` replay any of them
   by name, or a share of the path with `progress:`.
+- Measure the gap between two bodies with
+  `Smith.Inspection.clearance(pin, against: socket)`. Serialize
+  `Smith.Inspection.travel/2` reports with `Smith.Inspection.json/1`.
 - Move the joints of an evaluated assembly with `Smith.Assembly.pose/2`, as in
   `Smith.Assembly.pose(result, door: 30)`. The parts are not built again. It takes the
   coordinate names of `Smith.Motion.move/3`, so the `pose` of a sequence event works too.
@@ -89,36 +91,64 @@
   short for a `joint/3` on each part and the `connect/3` between them.
 - `Smith.Assembly.fetch_member/2` returns one member as `members/1` describes it, with
   its pose and options.
-- A custom plane whose X direction is nearly parallel to its normal now has square
-  axes. Joints on such a plane moved parts slightly out of place.
-- Clearance checks report 0 mm for a part buried inside a compound. The check
-  already failed on overlap, but reported the distance to the nearest surface.
+
+### Pockets and clearance
+
+- Cut removable cavities with `Smith.pocket/3`. Pull toward a supporting
+  plane, check remaining floor and wall distances and protect named regions.
+- Build `Smith.clearance_envelope/2` from a seated solid or named parts.
+  Reserve the whole translation path with independent allowances per side
+  and optional outward draft.
+- Inspect a proposed cut with `Smith.Inspection.pocket/3`. Compare the actual
+  removal to protected material and replay withdrawal against the remaining
+  stock. Follow the new [organizer lesson](examples/organizer.livemd).
+
+### Imported STEP files
+
+- Start a recipe from a STEP file with `Smith.from_step/1`, as in
+  `Smith.from_step("part.step") |> Smith.cut(tool)`. Sizes are converted to millimeters,
+  and an edited file is picked up by the next evaluation. An assembly arrives as one
+  combined shape. See [importing](guides/exporting.md#import-a-step-file).
+- Split an evaluated result into one result per solid with `Smith.solids/1`, for
+  example to name the parts of an imported assembly.
+
+### Printing and reviews
+
 - Check walls, lettering, local thickness, bridges, overhangs and unsupported
   starts against a calibrated print profile. Compare orientations and open
   failed measurements in an offline review. Add breakaway supports to STL
   and 3MF separately from the finished design, and check rigid removal.
-
 - Share an offline model with `Smith.Review.export/2`. Move connected parts,
   inspect named poses and design variants, replay checked interference and
   include ray-traced stills in one HTML file. See the [review guide](guides/reviews.md).
 - Select assembly components in Kino and use touch and keyboard navigation
   in both notebook and documentation previews.
 
-- Inspect a proposed cut with `Smith.Inspection.pocket/3`. Compare the actual
-  removal to protected material and replay withdrawal against the remaining
-  stock. Follow the new [organizer lesson](examples/organizer.livemd).
+### Performance
 
-- Cut removable cavities with `Smith.pocket/3`. Pull toward a supporting
-  plane, check remaining floor and wall distances and protect named regions.
+- OCEx 0.6 rebuilds whole models in about half the time once the new toolkit is
+  installed. See its [benchmark results](https://github.com/ntodd/ocex/blob/v0.6.0/benchmarks/README.md).
+- A list of tools is no longer evaluated again when one of them fails, which took
+  exponential time for nested recipes.
 
-- Build `Smith.clearance_envelope/2` from a seated solid or named parts.
-  Reserve the whole translation path with independent allowances per side
-  and optional outward draft.
+### Fixes
 
-- Inspect translations, rotations and joint travel against named obstacles.
-  Check where a stop engages, distinguish contact from interference and
-  replay problem poses with `Smith.Inspection`. Reports distinguish sampled
-  positions from paths bounded clear throughout the motion.
+- Solids that touch are cut, split and drilled correctly in one shape. A pin that
+  filled its hole, or a block in a cavity, could give a wrong shape. A fuse now unites
+  them instead of failing with `:invalid_shape` or losing one of them. A section on the
+  wall between them, or an intersection with a face there, counts it once.
+- Comparisons, containment checks, protected material and support removal count
+  overlapping solids in one input once. They could miss material before. So could a
+  clearance if the shape also had a loose edge or face.
+- A custom plane whose X direction is nearly parallel to its normal now has square
+  axes. Joints on such a plane moved parts slightly out of place.
+- Clearance checks report 0 mm for a part buried inside a compound. The check
+  already failed on overlap, but reported the distance to the nearest surface.
+- Malformed values that used to raise, such as an improper list of formats, return
+  `:invalid_options`. No option accepts a number beyond 1.0e100.
+- Offsets, shells, fillets and chamfers that crashed the VM inside OCCT return a tagged
+  error. Cuts and fuses no longer fail or lose material when coaxial pieces of a cone
+  merge. Both need the new toolkit.
 
 ## 0.5.0
 

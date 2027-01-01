@@ -73,16 +73,16 @@ defmodule Smith.ClearanceEnvelopeTest do
 
     rounded = Smith.sphere(2)
 
-    if Code.ensure_loaded?(OCEx) and function_exported?(OCEx, :swept_volume, 2) do
-      assert {:ok, v} = OCEx.volume(envelope(rounded, @pull))
-      assert_in_delta v, :math.pi() * (32 / 3 + 20), 1.0e-5
-    else
-      assert error(rounded, @pull) == :unsupported_operation
-      nearly_axial = [direction: {1.0e-8, 0, 1}, distance: 100]
-      assert error(Smith.cylinder(1, 3), nearly_axial) == :unsupported_operation
-      tube = Smith.cut(handle, Smith.rotate(Smith.cylinder(1, 12), {0, 1, 0}, 90))
-      assert error(tube, @pull) == :unsupported_operation
-    end
+    assert {:ok, v} = OCEx.volume(envelope(rounded, @pull))
+    assert_in_delta v, :math.pi() * (32 / 3 + 20), 1.0e-5
+  end
+
+  test "a surface or round cross hole without an exact sweep is refused" do
+    assert error(Smith.torus(6, 2), @pull) == :unsupported_sweep_surface
+
+    block = Smith.box(10, 10, 10)
+    hole = Smith.cylinder(2, 30) |> Smith.rotate({0, 1, 0}, 90) |> Smith.translate({-10, 5, 5})
+    assert error(Smith.cut(block, hole), @pull) == :sweep_failed
   end
 
   test "named round sections leave distinct allowances, including beyond the seated tool" do
@@ -117,7 +117,7 @@ defmodule Smith.ClearanceEnvelopeTest do
         assert_in_delta area, :math.pi() + 10, 1.0e-6
 
       {:error, %Smith.Error{reason: reason}} ->
-        assert reason in [:sweep_failed, :unsupported_operation]
+        assert reason == :sweep_failed
     end
   end
 

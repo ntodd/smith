@@ -1,13 +1,10 @@
 # Design a Raspberry Pi enclosure
 
 ```elixir
-Mix.install([{:smith, "~> 0.5.0"}, {:kino, "~> 0.19.0"}])
+Mix.install([{:smith, "~> 0.6.0"}, {:kino, "~> 0.19.0"}])
 ```
 
 ## The design
-
-Section 16 requires a Smith release with `Smith.Inspection.travel/2`. If Hex
-installs 0.5.0, use the [matching enclosure lesson](https://github.com/ntodd/smith/blob/v0.5.0/examples/raspberry-pi-enclosure.livemd).
 
 We are building a desktop enclosure for a Raspberry Pi 5 and its Active Cooler. The board rides on a sliding tray. A quarter-turn cam locks the tray into the chassis. Above the cooler, a curved duct leads to a removable grille. The lid, duct, and grille lift away together for maintenance.
 

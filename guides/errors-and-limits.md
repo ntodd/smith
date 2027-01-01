@@ -44,7 +44,7 @@ invalid. A recipe step also carries its `step`, and an assembly option its
 `part`. A check inside `Smith.Inspection.run/2` stays in the report instead: the
 entry has `reason: :invalid_options` and the same `option`.
 
-Common reasons include `:invalid_options`, `:selection_count_mismatch`, `:ambiguous_top_face`, `:hole_misses_body`, `:invalid_plane`, `:non_coplanar_sketches`, `:empty_sketch`, `:disconnected_sketch`, `:loft_profile_has_holes`, `:sweep_profile_has_holes`, `:misaligned_profile`, `:overlapping_solids`, `:empty_selection`, `:disconnected_path`, `:closed_path`, `:invalid_thickness`, and native `:operation_failed` or `:invalid_shape`. These categories locate the failed feature; they are not exhaustive explanations of every OCCT algorithm failure.
+Common reasons include `:invalid_options`, `:selection_count_mismatch`, `:ambiguous_top_face`, `:hole_misses_body`, `:invalid_plane`, `:non_coplanar_sketches`, `:empty_sketch`, `:disconnected_sketch`, `:loft_profile_has_holes`, `:sweep_profile_has_holes`, `:misaligned_profile`, `:overlapping_solids`, `:empty_selection`, `:disconnected_path`, `:closed_path`, `:invalid_thickness`, and native `:operation_failed`, `:invalid_shape` or `:clean_failed`. These categories locate the failed feature; they are not exhaustive explanations of every OCCT algorithm failure.
 
 A `with` expression returns the first unmatched error; it does not itself halt
 a script. Pattern-match the result when a failed model should stop execution.
