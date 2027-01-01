@@ -101,6 +101,11 @@
 - Share an offline model with `Smith.Review.export/2`. Move connected parts,
   inspect named poses and design variants, replay checked interference and
   include ray-traced stills in one HTML file. See the [review guide](guides/reviews.md).
+- Offline reviews and Kino previews fit the model to the shape of the canvas. A long bar
+  seen from the front used to fill less than a fifth of a wide canvas and now fills 85%.
+  Opening a file, choosing a view or layout and **Fit model** measure the visible parts
+  from the current side. Orbiting keeps the zoom, and resizing keeps the point in the
+  middle of the canvas.
 - Select assembly components in Kino and use touch and keyboard navigation
   in both notebook and documentation previews.
 

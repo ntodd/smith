@@ -132,6 +132,9 @@ length. Restore the installed pose and show all parts to review that evidence.
 - Drag to orbit, Shift-drag to pan, scroll to zoom. On touchscreens drag with
   one finger or pan and pinch with two. With the canvas focused use the arrow
   keys, Shift + arrows, +/− and F to fit. Click a component or select its row.
+- Views, layouts and **Fit model** size the visible parts to the canvas as seen
+  from the current side. Orbiting does not zoom, so a long part can reach past
+  the edges when you turn it from an end view. Press F to fit it again.
 - Installed, display and exploded layouts use the same world offsets as
   `Smith.Assembly.view/2`. Changing camera does not undo an exploded layout.
   A scene restores absolute coordinates, not offsets from the last scene.
