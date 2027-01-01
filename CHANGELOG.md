@@ -32,6 +32,10 @@
   or `Smith.fuse/2`, which group the tools themselves and name the one that failed.
 - Malformed values that used to raise, such as an improper list of formats, return
   the same error. No option accepts a number beyond 1.0e100.
+- The display mesh of an export has no gaps. OCCT could leave triangles out of a face
+  without an error, so a viewer showed holes in a part whose print mesh was closed.
+  The display mesh now passes the same checks as the print mesh, or is made from it.
+  An export without a valid display mesh fails with `{:invalid_preview_mesh, reason}`.
 - Start a recipe from a STEP file with `Smith.from_step/1`, as in
   `Smith.from_step("part.step") |> Smith.cut(tool)`. Sizes are converted to millimeters,
   and an edited file is picked up by the next evaluation. An assembly arrives as one

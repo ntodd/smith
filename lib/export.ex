@@ -18,7 +18,7 @@ defmodule Smith.Export do
   Assembly exports go through `Smith.export/3`. This module's writers
   accept individual `Smith.Result` and `Smith.Part.Result` values.
   """
-  alias Smith.{Geometry, Mesh, Options, Part, PrintPlacement, Result}
+  alias Smith.{Geometry, Mesh, Options, Part, Plane, PrintPlacement, Result}
   @type source :: Result.t() | Part.Result.t()
 
   @doc """
@@ -69,7 +69,11 @@ defmodule Smith.Export do
   `:verification`. Unrequested format paths are `nil`. Paths retain
   the form of `root`: use an absolute root if consuming them elsewhere.
   The display mesh uses fixed 0.03 mm / 0.5 rad settings, independently
-  of print mesh settings.
+  of print mesh settings. It has to pass the print mesh checks once its
+  vertices are welded. If it does not, the display mesh has the triangles
+  of the checked print mesh instead. Each region is handled on its own.
+  Display meshes keep separate vertices per face, `:triangles_per_face`
+  and `:face_types`. Vertices shared by faces have identical coordinates.
 
   ## Checks and failures
 
@@ -82,7 +86,8 @@ defmodule Smith.Export do
 
   A wrong option returns a `Smith.Error` that names it. Other failures return
   `{:error, reason}`, including `:revision_mismatch`, `:invalid_metadata`,
-  mesh/STEP check errors, and file-system errors. Failed exports may leave new files, but preserve the
+  mesh/STEP check errors, and file-system errors. Without a valid display
+  mesh the reason is `{:invalid_preview_mesh, reason}`. Failed exports may leave new files, but preserve the
   previous manifest and earlier export directories. Run writers to one
   root sequentially.
   """
@@ -144,14 +149,15 @@ defmodule Smith.Export do
          {:ok, printable, placement} <-
            PrintPlacement.settle(result.shape, PrintPlacement.options(opts)),
          {:ok, print} <-
-           mesh(
+           checked_mesh(
              printable,
              Keyword.get(opts, :tolerance, 0.03),
-             Keyword.get(opts, :angular_tolerance, 0.5)
+             Keyword.get(opts, :angular_tolerance, 0.5),
+             :whole
            ),
          :ok <- check_bed(print, opts),
          {:ok, regions} <- regions(result, placement, opts),
-         {:ok, display_mesh} <- display_mesh(result.shape, printable, opts),
+         {:ok, display_mesh} <- union_preview(result.shape, printable, print, placement, opts),
          {:ok, volume} <- OCEx.volume(result.shape) do
       export_id = :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower)
       directory = Path.join([root, opts[:name], result.revision, export_id])
@@ -199,12 +205,51 @@ defmodule Smith.Export do
   defp validate(result, brep),
     do: ensure(Geometry.hash(brep) == result.revision, :revision_mismatch)
 
-  defp display_mesh(installed, printable, opts) do
-    source = if opts[:display_orientation] == :installed, do: installed, else: printable
-
-    with {:ok, display} <- OCEx.translate(source, Keyword.get(opts, :display_offset, {0, 0, 0})),
-         do: OCEx.mesh(display, 0.03)
+  # The print mesh of the union is in print coordinates, those of the regions
+  # are in model coordinates.
+  defp union_preview(shape, printable, print, placement, opts) do
+    if opts[:display_orientation] == :installed,
+      do: preview(shape, print, &PrintPlacement.unplace(placement, &1), opts),
+      else: preview(printable, print, & &1, opts)
   end
+
+  defp region_preview(shape, print, placement, opts) do
+    if opts[:display_orientation] == :installed do
+      preview(shape, print, & &1, opts)
+    else
+      with {:ok, printable} <- PrintPlacement.place(shape, placement),
+           do: preview(printable, print, &PrintPlacement.point(placement, &1), opts)
+    end
+  end
+
+  # The native mesher can leave triangles out of a face without an error. Then
+  # the preview takes the triangles of the print mesh, which `orient` brings
+  # into the display orientation.
+  defp preview(shape, print, orient, opts) do
+    offset = Keyword.get(opts, :display_offset, {0, 0, 0})
+
+    with {:error, _} <- checked_preview(OCEx.mesh(shape, 0.03, 0.5), print, & &1, offset),
+         {:error, reason} <- checked_preview({:ok, print.faces}, print, orient, offset),
+         do: {:error, {:invalid_preview_mesh, reason}}
+  end
+
+  # Checks the published vertices. Viewers need separate vertices per face for
+  # sharp edges, so only the checked copy is welded.
+  defp checked_preview({:ok, faces}, print, orient, offset) do
+    mesh =
+      faces
+      |> Mesh.align()
+      |> Map.update!(:vertices, fn points -> Enum.map(points, &Plane.add(orient.(&1), offset)) end)
+
+    # Far from the origin, rounding would dominate the signed volume.
+    origin = List.first(mesh.vertices, {0, 0, 0})
+    local = %{mesh | vertices: Enum.map(mesh.vertices, &Plane.sub(&1, origin))}
+
+    with {:ok, _} <- check_mesh(Mesh.weld(local), print.checks.components, print.volume),
+         do: {:ok, mesh}
+  end
+
+  defp checked_preview(error, _, _, _), do: error
 
   defp regions(%Result{}, _, _), do: {:ok, []}
 
@@ -219,8 +264,7 @@ defmodule Smith.Export do
                Keyword.get(opts, :angular_tolerance, 0.5),
                :region
              ),
-           {:ok, placed} <- PrintPlacement.place(shape, placement),
-           {:ok, display} <- display_mesh(shape, placed, opts) do
+           {:ok, display} <- region_preview(shape, print, placement, opts) do
         {:ok,
          %{
            name: r.name,
@@ -297,7 +341,8 @@ defmodule Smith.Export do
   """
   @spec mesh(OCEx.Shape.t(), number(), number()) :: {:ok, map()} | {:error, term()}
   def mesh(shape, tolerance \\ 0.03, angular_tolerance \\ 0.5) do
-    checked_mesh(shape, tolerance, angular_tolerance, :whole)
+    with {:ok, print} <- checked_mesh(shape, tolerance, angular_tolerance, :whole),
+         do: {:ok, Map.take(print, [:mesh, :stl, :checks])}
   end
 
   defp checked_mesh(shape, tolerance, angular_tolerance, kind) do
@@ -309,29 +354,35 @@ defmodule Smith.Export do
          {:ok, raw} <- OCEx.mesh(shape, tolerance, angular_tolerance) do
       mesh = Mesh.weld(raw)
       stl = Mesh.to_stl(mesh)
-      checks = stl |> Mesh.from_stl() |> Mesh.inspect()
-      error = abs(checks.volume / volume - 1)
 
-      with :ok <-
-             ensure(
-               checks.watertight and checks.winding_consistent and
-                 checks.components == components,
-               :invalid_print_mesh
-             ),
-           :ok <- ensure(error < 0.005, :mesh_volume_mismatch) do
+      with {:ok, checks} <- stl |> Mesh.from_stl() |> check_mesh(components, volume) do
         {:ok,
          %{
            mesh: mesh,
+           faces: raw,
+           volume: volume,
            stl: stl,
            checks:
              Map.merge(checks, %{
-               relative_volume_error: error,
                linear_deflection: tolerance,
                angular_deflection: angular_tolerance
              })
          }}
       end
     end
+  end
+
+  defp check_mesh(mesh, components, volume) do
+    checks = Mesh.inspect(mesh)
+    error = abs(checks.volume / volume - 1)
+
+    with :ok <-
+           ensure(
+             checks.watertight and checks.winding_consistent and checks.components == components,
+             :invalid_print_mesh
+           ),
+         :ok <- ensure(error < 0.005, :mesh_volume_mismatch),
+         do: {:ok, Map.put(checks, :relative_volume_error, error)}
   end
 
   defp component_count(solids, :whole), do: {:ok, length(solids)}

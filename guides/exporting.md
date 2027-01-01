@@ -42,7 +42,7 @@ The returned record includes `name`, `revision`, `export_id`, `step`, `stl`, `th
 | `display_orientation:` | `:print`                  | `:installed` keeps display geometry in installed coordinates |
 | `metadata:`            | `%{}`                      | Caller data added to the verification record                 |
 
-`on_bed: true` is applied after print rotation and cannot be combined with `print_offset:`. STEP and BREP retain the evaluated orientation. STL and 3MF use the resolved print placement. The display mesh always uses 0.03 mm linear and 0.5 rad angular deflection, independently of the requested print settings. Returned paths are relative if the output root is relative.
+`on_bed: true` is applied after print rotation and cannot be combined with `print_offset:`. STEP and BREP retain the evaluated orientation. STL and 3MF use the resolved print placement. The display mesh uses 0.03 mm linear and 0.5 rad angular deflection, independently of the requested print settings, unless it [fails its checks](#export-checks). Returned paths are relative if the output root is relative.
 
 ```elixir
 {:ok, files} = Smith.export(result, "output",
@@ -84,6 +84,13 @@ The print mesh is welded, serialized as binary STL, and read back. Smith then ch
 The STL round trip matters because STL stores coordinates as 32-bit floats.
 3MF is generated from the welded mesh before that float conversion. The
 exporter does not independently reimport the 3MF archive.
+
+The display mesh in `current.json` has to pass the same three checks, for the
+whole part and for each material region. If it has a gap or is too coarse for a
+small round feature, Smith uses the triangles of the checked print mesh in its
+place. The manifest is then as large as your print settings make it. Display
+meshes keep separate vertices per face, so weld them with `Smith.Mesh.weld/2`
+before you inspect them.
 
 Every requested STEP is read back and checked for native validity, the same
 solid count, and relative volume error strictly below `step_tolerance:`.
@@ -201,6 +208,7 @@ Inspect the returned reason before changing the model. Common failures are:
 | --- | --- |
 | `:mesh_volume_mismatch` | Reduce linear and angular deflection for curved or small features |
 | `:invalid_print_mesh` | Check disconnected shells, touching parts, and mesh edge connectivity |
+| `{:invalid_preview_mesh, reason}` | Check for a very large `display_offset:`. Neither the display mesh nor the print mesh passed in the display frame |
 | `:no_solids` | Extrude or revolve a face before printable export |
 | `:revision_mismatch` | Use the unmodified result from `Smith.evaluate/1` |
 | `:step_volume_mismatch` | Inspect the STEP round trip and the chosen threshold |
