@@ -23,7 +23,21 @@ defmodule Smith.Kino.Data do
     end
   end
 
-  def build(result, opts) do
+  def build(%Smith.Assembly.Result{} = assembly, opts) do
+    # The color the viewport gives to a mesh without any.
+    case Smith.Assembly.layers(assembly, {66, 168, 199}) do
+      nil ->
+        mesh(assembly, opts)
+
+      layers ->
+        with {:ok, data} <- build_layers(layers, opts),
+             do: {:ok, %{data | revision: assembly.revision}}
+    end
+  end
+
+  def build(result, opts), do: mesh(result, opts)
+
+  defp mesh(result, opts) do
     tolerance = Keyword.get(opts, :tolerance, 0.03)
     angular = Keyword.get(opts, :angular_tolerance, 0.5)
 

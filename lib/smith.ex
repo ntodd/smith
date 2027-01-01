@@ -52,7 +52,8 @@ defmodule Smith.Error do
     * `:part` — what the failed definition belongs to: the original top-level
       member name, a normalized slash path for a nested failure, a joint or
       connection endpoint, a `Smith.Part` region or a `Smith.Tolerance`
-      requirement. It is `nil` for anything else.
+      requirement. A region in an assembly has the path of its member in front,
+      as in `"left/tile/cap"`. It is `nil` for anything else.
 
   Functions that take options return this struct for bad ones, with
   `:operation` naming the function. `message/1` turns it into a sentence:
@@ -105,6 +106,13 @@ defmodule Smith.Error do
     do: reason |> Atom.to_string() |> String.replace("_", " ")
 
   def message(reason) when is_binary(reason), do: reason
+
+  def message({:region_overlap, a, b, volume}) when is_number(volume),
+    do: "regions #{a} and #{b} overlap by #{Float.round(volume * 1.0, 6)} mm³"
+
+  def message({:conflicting_material, id}), do: "material #{id} has more than one color"
+
+  def message({:region, name, reason}), do: "region #{name}: #{message(reason)}"
   def message(reason), do: inspect(reason)
 
   # An invalid name is one of the things an error reports.

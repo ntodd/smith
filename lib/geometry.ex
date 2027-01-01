@@ -36,6 +36,16 @@ defmodule Smith.Geometry do
     end
   end
 
+  # Moves a placed result without evaluating it again. `fun` maps one shape, and has to
+  # be the same rigid transform for every shape of a material part.
+  def transform(%Smith.Part.Result{} = part, fun), do: Smith.Part.transform(part, fun)
+
+  def transform(result, fun) do
+    with {:ok, shape} <- fun.(result.shape),
+         {:ok, brep} <- OCEx.to_brep(shape),
+         do: {:ok, %Result{shape: shape, revision: hash(brep)}}
+  end
+
   def hash(binary), do: Base.encode16(:crypto.hash(:sha256, binary), case: :lower)
 
   def vector(a, b),

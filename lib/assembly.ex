@@ -30,9 +30,11 @@ defmodule Smith.Assembly do
   contain at least one solid.
 
   See [assemblies](assemblies.html) for print placement, separate part
-  exports, metadata, and assembly reports.
+  exports, metadata, and assembly reports. A `Smith.Part` with several
+  materials can be a member too, as shown in
+  [parts with several materials](assemblies.html#parts-with-several-materials).
   """
-  alias Smith.{Error, Model, Options}
+  alias Smith.{Error, Geometry, Model, Options, Part}
   alias Smith.Assembly.{Frame, Joint, Result}
   defstruct [:name, entries: [], joints: [], connections: []]
 
@@ -57,10 +59,16 @@ defmodule Smith.Assembly do
   @doc """
   Adds a named manufactured part to an assembly recipe.
 
-  `recipe` must be a `Smith.Model` that evaluates to geometry containing
-  at least one solid. Multiple solids are allowed. Names follow `new/1`
+  `recipe` is a `Smith.Model` or a `Smith.Part`. It must evaluate to geometry
+  containing at least one solid. Multiple solids are allowed. Names follow `new/1`
   and must be unique across parts and references, after replacing underscores
   with hyphens. Names remain case-sensitive.
+
+  A `Smith.Part` is one member, however many material regions it has. The regions
+  share its placement, print options and offsets, and it exports as one 3MF.
+  Its union counts for geometry checks, STL and STEP. The member evaluates to a
+  `Smith.Part.Result`, and a failed region is named by its path, such as
+  `"tile/cap"`.
 
   ## Options
 
@@ -86,14 +94,14 @@ defmodule Smith.Assembly do
   with a `Smith.Error` identifying this part. Print placement is applied
   only at export, so geometrically invalid print transforms can fail there.
   """
-  @spec part(t(), atom() | String.t(), Model.t(), keyword()) :: t()
+  @spec part(t(), atom() | String.t(), Model.t() | Part.t(), keyword()) :: t()
   def part(assembly, name, recipe, opts \\ []), do: add(assembly, :part, name, recipe, opts)
 
   @doc """
   Adds named reference geometry that is excluded from print output.
 
-  Accepts the same names and solid-containing model recipes as `part/4`,
-  but only its `:position` and `:rotation` options. References are
+  Accepts the same names as `part/4` and a solid-containing `Smith.Model`,
+  but only the `:position` and `:rotation` options. References are
   evaluated and can fail an assembly build. Retrieve one with `fetch/2`.
 
   References are absent from the installed compound and its Kino preview.
@@ -273,10 +281,13 @@ defmodule Smith.Assembly do
   do not affect the fetched geometry.
 
   A subassembly returns a `Smith.Assembly.Result`; a leaf returns a
-  `Smith.Result`. Use a list such as `[:left, :foot]` or a slash path
-  such as `"left/foot"` to address descendants. Fetching from a returned
-  subassembly uses paths relative to it, but its geometry remains in world
-  coordinates. Empty paths and descent through a leaf return `:unknown_part`.
+  `Smith.Result`, or a `Smith.Part.Result` if its recipe is a `Smith.Part`.
+  The regions of that result are in world coordinates too.
+
+  Use a list such as `[:left, :foot]` or a slash path such as `"left/foot"`
+  to address descendants. Fetching from a returned subassembly uses paths
+  relative to it, but its geometry remains in world coordinates. Empty paths
+  and descent through a leaf return `:unknown_part`.
   Use `fetch_member/2` for the member's options and pose as well.
 
       iex> recipe =
@@ -297,7 +308,7 @@ defmodule Smith.Assembly do
   """
   @type member_path :: atom() | String.t() | [atom() | String.t()]
   @spec fetch(Result.t(), member_path()) ::
-          {:ok, Smith.Result.t() | Result.t()} | {:error, :unknown_part}
+          {:ok, Smith.Result.t() | Part.Result.t() | Result.t()} | {:error, :unknown_part}
   def fetch(%Result{} = result, name), do: fetch_path(result, path(name))
 
   defp fetch_path(%Result{} = result, [name | rest]) do
@@ -403,6 +414,10 @@ defmodule Smith.Assembly do
   references are never installed manufactured geometry. `:enabled` also
   includes references whose ancestor instances are installed.
 
+  The `:result` of a `Smith.Part` is a `Smith.Part.Result`. Its `:regions` have the
+  name, material and placed geometry of each region, so this is the place to read
+  which material goes where. Compare materials by ID, since two may share a color.
+
   Options include accumulated world display/exploded offsets and effective
   installed status. Print options are unchanged. This is the same leaf view
   used by assembly export. Neither enumeration nor lookup evaluates recipes.
@@ -428,7 +443,8 @@ defmodule Smith.Assembly do
   This does not reevaluate recipes or apply print transforms. It preserves the
   assembly and returns an unfused snapshot with a matching BREP revision. Export
   the original assembly to retain part names, separate files, and print placement;
-  the view is only a combined shape, without assembly metadata.
+  the view is only a combined shape, without assembly metadata or materials.
+  `Smith.Review.export/2` shows the same layouts in the colors of the materials.
 
   Revision and native geometry failures return tagged errors. An unsupported
   mode returns a `Smith.Error` with reason `:invalid_options`; an unevaluated input returns
@@ -472,6 +488,33 @@ defmodule Smith.Assembly do
       error ->
         error
     end
+  end
+
+  # The installed members as colored layers, or nil if none of them has materials.
+  @doc false
+  def layers(%Result{} = result, color) do
+    installed = installed(result)
+
+    if Enum.any?(installed, &is_struct(&1.result, Part.Result)) do
+      Enum.flat_map(installed, fn
+        %{result: %Part.Result{} = part} -> Part.layers(part)
+        %{result: result} -> [{result, color}]
+      end)
+    end
+  end
+
+  # The regions behind those layers. The revision of an assembly covers geometry
+  # alone, so this also tells apart two that differ only in their materials.
+  @doc false
+  def regions(%Result{} = result) do
+    for %{key: key, result: %Part.Result{} = part} <- installed(result),
+        region <- Part.summary(part),
+        do: Map.put(region, :part, key)
+  end
+
+  defp installed(result) do
+    {:ok, members} = members(result)
+    Enum.filter(members, & &1.installed)
   end
 
   defp leaves(result, prefix, enabled, display, exploded) do
@@ -529,7 +572,7 @@ defmodule Smith.Assembly do
     end
   end
 
-  defp build(%Model{} = recipe, cache) do
+  defp build(recipe, cache) do
     with {:ok, result} <- Smith.evaluate(recipe), do: {:ok, result, cache}
   end
 
@@ -566,16 +609,7 @@ defmodule Smith.Assembly do
   end
 
   defp check_result(%Result{} = result), do: validate_result(result)
-
-  defp check_result(%Smith.Result{} = result) do
-    with {:ok, brep} <- OCEx.to_brep(result.shape),
-         true <- hash(brep) == result.revision do
-      :ok
-    else
-      false -> {:error, :revision_mismatch}
-      error -> error
-    end
-  end
+  defp check_result(result), do: with({:ok, _} <- Geometry.result(result), do: :ok)
 
   defp validate_entries(entries) do
     Enum.reduce_while(entries, {:ok, MapSet.new()}, fn entry, {:ok, names} ->
@@ -590,7 +624,7 @@ defmodule Smith.Assembly do
           entry.kind == :assembly and not match?(%__MODULE__{}, entry.recipe) ->
             :invalid_subassembly
 
-          entry.kind != :assembly and not match?(%Model{}, entry.recipe) ->
+          entry.kind != :assembly and not leaf?(entry) ->
             :invalid_part_model
 
           true ->
@@ -608,6 +642,10 @@ defmodule Smith.Assembly do
       error -> error
     end
   end
+
+  # References are never printed, so they have no use for materials.
+  defp leaf?(%{recipe: %Model{}}), do: true
+  defp leaf?(%{kind: kind, recipe: recipe}), do: kind == :part and is_struct(recipe, Part)
 
   defp evaluate_entries(entries, cache) do
     Enum.reduce_while(entries, {:ok, [], cache}, fn entry, {:ok, results, cache} ->
@@ -638,6 +676,10 @@ defmodule Smith.Assembly do
 
           {:halt, {:error, %{error | part: part}}}
 
+        {:error, {:region, name, reason}} ->
+          part = key(entry.name) <> "/" <> key(name)
+          {:halt, {:error, region_failure(part, reason)}}
+
         {:error, reason} ->
           {:halt, failure(entry.name, reason)}
 
@@ -650,6 +692,10 @@ defmodule Smith.Assembly do
       error -> error
     end
   end
+
+  # A failed recipe keeps the operation and step that failed.
+  defp region_failure(part, %Error{} = error), do: %{error | part: part}
+  defp region_failure(part, reason), do: %Error{part: part, operation: :region, reason: reason}
 
   defp evaluate_cached(recipe, cache) do
     case Map.fetch(cache, recipe) do
@@ -692,10 +738,10 @@ defmodule Smith.Assembly do
 
   defp place(result, opts) do
     if Keyword.has_key?(opts, :rotation) or Keyword.has_key?(opts, :position) do
-      with {:ok, shape} <- rotate(result.shape, opts[:rotation]),
-           {:ok, shape} <- OCEx.translate(shape, Keyword.get(opts, :position, {0, 0, 0})),
-           {:ok, brep} <- OCEx.to_brep(shape),
-           do: {:ok, %Smith.Result{shape: shape, revision: hash(brep)}}
+      Geometry.transform(result, fn shape ->
+        with {:ok, shape} <- rotate(shape, opts[:rotation]),
+             do: OCEx.translate(shape, Keyword.get(opts, :position, {0, 0, 0}))
+      end)
     else
       {:ok, result}
     end

@@ -87,7 +87,20 @@ defmodule Smith.Review.Scene do
       display: Tuple.to_list(Keyword.fetch!(leaf.options, :display_offset)),
       exploded: Tuple.to_list(Keyword.fetch!(leaf.options, :exploded_offset))
     }
+    |> regions(leaf.result)
   end
+
+  # A member is moved, hidden and selected as one item, whatever it is made of.
+  # Its mesh has the colors.
+  defp regions(item, %Part.Result{} = part) do
+    regions =
+      for %{name: name, material: material} <- part.regions,
+          do: %{name: name, material: material.id, color: Tuple.to_list(Material.rgb(material))}
+
+    Map.put(item, :regions, regions)
+  end
+
+  defp regions(item, _), do: item
 
   def matrix(%{u: {a, b, c}, v: {d, e, f}, n: {g, h, i}, origin: {x, y, z}}),
     do: [a, b, c, 0, d, e, f, 0, g, h, i, 0, x, y, z, 1]
@@ -98,7 +111,7 @@ defmodule Smith.Review.Scene do
     |> Enum.reduce_while({:ok, %{}}, fn leaf, {:ok, acc} ->
       with {:ok, local} <- Geometry.result(leaf.local),
            {:ok, data} <- Smith.Kino.Data.build(local, opts) do
-        mesh = Map.take(data, [:vertices, :triangles, :lines, :edge_lines])
+        mesh = Map.take(data, [:vertices, :triangles, :lines, :edge_lines, :triangle_colors])
 
         if mesh.triangles == [] and not Enum.any?(mesh.lines, &match?([_, _ | _], &1)),
           do: {:halt, {:error, :empty_shape}},

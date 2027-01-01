@@ -581,9 +581,9 @@ defmodule Smith.Inspection.Sequence do
 
       with {:ok, models} <-
              Geometry.collect(kinematics.members, fn {name, result} ->
-               with {:ok, shape} <-
-                      place(result.shape, frames[Kinematics.group(kinematics, name)]),
-                    {:ok, placed} <- Geometry.snapshot(shape),
+               frame = frames[Kinematics.group(kinematics, name)]
+
+               with {:ok, placed} <- Geometry.transform(result, &place(&1, frame)),
                     do: {:ok, {name, placed}}
              end),
            do:

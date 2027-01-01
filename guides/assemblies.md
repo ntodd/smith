@@ -67,7 +67,7 @@ keep its named parts, print orientations, and separate printable files.
 
 ## Members and placement
 
-`Assembly.part/3,4` adds a manufactured part. `Assembly.reference/3,4` adds electronics, hardware, or other reference solids. Both accept an atom or string name and a `Smith.Model`. `Assembly.subassembly/4` adds another assembly under an instance name. Names start with an ASCII letter or digit and may then contain letters, digits, underscores, or hyphens. They are case-sensitive and must be unique among sibling parts, references, and subassemblies, including after underscores normalize to hyphens: `:wall_plate` and `"wall-plate"` identify the same name. `Assembly.fetch/2` uses the same lookup and returns `{:error, :unknown_part}` when absent.
+`Assembly.part/3,4` adds a manufactured part. `Assembly.reference/3,4` adds electronics, hardware, or other reference solids. Both accept an atom or string name and a `Smith.Model`. A manufactured part can also be a [`Smith.Part` with several materials](#parts-with-several-materials). `Assembly.subassembly/4` adds another assembly under an instance name. Names start with an ASCII letter or digit and may then contain letters, digits, underscores, or hyphens. They are case-sensitive and must be unique among sibling parts, references, and subassemblies, including after underscores normalize to hyphens: `:wall_plate` and `"wall-plate"` identify the same name. `Assembly.fetch/2` uses the same lookup and returns `{:error, :unknown_part}` when absent.
 
 | Option                                             | Meaning                                                                    |
 | -------------------------------------------------- | -------------------------------------------------------------------------- |
@@ -80,7 +80,7 @@ keep its named parts, print orientations, and separate printable files.
 
 Print options belong to manufactured leaves. Subassemblies also accept display, exploded, and installed options. References accept `position:` and `rotation:`. Print `on_bed: true` centers geometry-derived XY bounds and puts the lowest point on Z=0 after print rotation; it cannot be combined with print `offset:`. The export preview uses installed placement plus `display_offset:`. `exploded_offset:` is recorded as metadata for a viewer to interpret. Direct `Smith.Kino` assembly previews retain installed geometry. Use `Smith.Assembly.view/2` to apply these offsets explicitly. Print transforms do not change the installed STEP geometry. Distances use millimeters and rotations use degrees; mesh angular tolerance uses radians.
 
-An assembly must have at least one installed manufactured part. Each member must contain at least one solid; a member may contain several. Bare sketches cannot be members. Add a nested assembly with `subassembly/4`; `part/4` continues to require a solid-containing model. Duplicate names, invalid options, and unsupported recipes fail during evaluation. A named failure retains the underlying operation and one-based index:
+An assembly must have at least one installed manufactured part. Each member must contain at least one solid; a member may contain several. Bare sketches cannot be members. Add a nested assembly with `subassembly/4`; `part/4` requires a model or a `Smith.Part` that contains a solid. Duplicate names, invalid options, and unsupported recipes fail during evaluation. A named failure retains the underlying operation and one-based index:
 
 ```elixir
 {:error,
@@ -93,6 +93,69 @@ An assembly must have at least one installed manufactured part. Each member must
 ```
 
 Assembly-level member validation uses `operation: :assembly` and `step: nil`. Nested tool errors retain their original nested reason. Exceptions raised by selector callbacks propagate to the caller.
+
+## Parts with several materials
+
+Give `Assembly.part/4` a [`Smith.Part`](exporting.md#one-part-with-multiple-materials)
+when a part is printed in several materials. Here a plain tray holds two tiles.
+Each tile has a base and a raised face in another color, and is printed on its back.
+
+```elixir
+alias Smith.{Assembly, Material, Part}
+
+navy = Material.new(:navy, color: "#244365")
+ivory = Material.new(:ivory, color: "#FFF8E5")
+
+tile =
+  Part.new(:tile)
+  |> Part.region(:base, Smith.box(20, 16, 3), material: navy)
+  |> Part.region(:face, Smith.box(16, 12, 1, at: {2, 2, 3}), material: ivory)
+
+tray = Smith.box(52, 28, 4) |> Smith.cut(Smith.box(48, 24, 3, at: {2, 2, 2}))
+
+{:ok, tiles} =
+  Assembly.new(:tiles)
+  |> Assembly.part(:tray, tray, print: [on_bed: true])
+  |> Assembly.part(:first, tile,
+    position: {4, 6, 2}, print: [on_bed: true], exploded_offset: {0, 0, 12})
+  |> Assembly.part(:second, tile,
+    rotation: {{0, 0, 1}, 90}, position: {46, 4, 2},
+    print: [rotation: {{0, 0, 1}, -90}, on_bed: true], exploded_offset: {0, 0, 20})
+  |> Smith.evaluate()
+
+{:ok, second} = Assembly.fetch(tiles, :second)
+["navy", "ivory"] = Enum.map(second.regions, & &1.material.id)
+{:ok, {{30.0, 4.0, 2.0}, {46.0, 24.0, 6.0}}} = OCEx.bounds(second.shape)
+
+{:ok, files} = Smith.export(tiles, "output", name: "tiles")
+["tray", "first", "second"] = Enum.map(files.parts, & &1.part)
+```
+
+<div class="smith-doc-preview" data-preview="assemblies-materials" data-model="tiles" data-label="Two-color tiles in a plain tray">
+<p>Interactive preview available in HexDocs.</p>
+</div>
+
+A tile is one member. Both regions follow its placement, joints, poses and offsets,
+and they can't be moved or printed apart. Add two members instead if the pieces are
+separate prints. `Assembly.fetch/2` returns a `Smith.Part.Result` whose `regions` hold
+the name, material and placed geometry of each region.
+
+The union of the regions is what counts for clearances, travel, STL and STEP. Each
+tile gets its own 3MF with one build item and a named mesh per region, so a slicer
+keeps them together in the print orientation of that tile. The `tree` in
+`assembly.json` lists the materials of every tile.
+
+[Offline reviews](reviews.md), Livebook and `Smith.Render` show the materials in their
+colors. In a review you select and hide a tile as a whole, and its materials are listed
+below its name. `Assembly.view/2` returns one combined shape without colors.
+
+Changing only a material leaves the `revision` of the assembly alone, because that
+covers geometry. The revision of the tile does change. A review refuses an
+inspection report that was made before such a change, whether it is about the tile or
+about the whole assembly. A standalone `Smith.Inspection.compare/2` or a `travel/2` along
+a free path records only the geometry of an assembly, so it stays valid.
+
+A reference can't have materials, since it is never printed.
 
 ## Reusable subassemblies
 
@@ -167,7 +230,7 @@ the original failing operation and step.
 
 ## Evaluation and export
 
-`Smith.Assembly.Result` retains the installed compound in `shape`, its BREP geometry hash in `revision`, and evaluated members in `entries`. `Assembly.fetch/2` returns a `Smith.Result` for a leaf (including references and printable extras), or another `Smith.Assembly.Result` for a subassembly. Geometry hashes describe installed manufactured geometry; export IDs distinguish runs with different references, print settings, or metadata.
+`Smith.Assembly.Result` retains the installed compound in `shape`, its BREP geometry hash in `revision`, and evaluated members in `entries`. `Assembly.fetch/2` returns a `Smith.Result` for a leaf (including references and printable extras), a `Smith.Part.Result` for one with several materials, or another `Smith.Assembly.Result` for a subassembly. Geometry hashes describe installed manufactured geometry; export IDs distinguish runs with different references, print settings, or metadata.
 
 Assembly `Smith.export/3` accepts required `name:`, optional `formats:`, `tolerance:`, `angular_tolerance:`, `step_tolerance:`, `metadata:`, and `part_metadata:`. The mesh/STEP defaults match ordinary verified exports. `part_metadata:` is a map keyed by known manufactured leaf paths (single names, slash strings, or lists of names); it attaches model-specific audit results without coupling Smith to those audits.
 

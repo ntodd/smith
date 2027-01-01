@@ -14,11 +14,14 @@ defmodule Smith.Assembly.Result do
   Each entry contains `:name`, normalized `:key`, `:kind` (`:part`, `:reference`, or `:assembly`), `:options`, its resolved world `:pose`, and its placed `:result`. Prefer
   `Smith.Assembly.fetch/2` for name/path lookup and `Smith.Assembly.members/1`
   for a flat leaf view. Subassembly entries retain another instance of this
-  struct; all descendant results are in final world coordinates. A leaf's `:local`
+  struct; all descendant results are in final world coordinates. The `:result` of a
+  `Smith.Part` is a `Smith.Part.Result`. A leaf's `:local`
   is the shared shape before its world pose is applied. Treat these fields as read-only.
 
   The assembly revision excludes references, printable extras, and export
-  settings. It does not identify the entire design configuration. Export
+  settings. It covers geometry alone, so it stays the same if only a material
+  changes. The revision of that `Smith.Part.Result` and `:configuration` do not.
+  It does not identify the entire design configuration. Export
   checks every member revision and assigns a separate unique export ID.
   """
   defstruct [:name, :shape, :revision, :configuration, entries: [], joints: [], connections: []]
