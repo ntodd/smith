@@ -19,5 +19,17 @@ File.mkdir_p!(dir)
     view: :top
   )
 
-for {name, data} <- [components: components, simple: simple, curve: curve, painted: painted],
+{:ok, wide} = Smith.evaluate(Smith.box(400, 12, 32))
+{:ok, wide} = Kino.Data.build(wide, label: "Wide", view: :front)
+{:ok, tall} = Smith.evaluate(Smith.box(32, 12, 400))
+{:ok, tall} = Kino.Data.build(tall, label: "Tall", view: :front)
+
+for {name, data} <- [
+      components: components,
+      simple: simple,
+      curve: curve,
+      painted: painted,
+      wide: wide,
+      tall: tall
+    ],
     do: File.write!(Path.join(dir, "#{name}.json"), JSON.encode!(data))

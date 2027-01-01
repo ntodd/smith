@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
+const { drawn, assertFits } = require('./drawn.cjs');
 
 async function open(t, file, options = {}, args = []) {
   const browser = await chromium.launch({args: ['--enable-unsafe-swiftshader', ...args]});
@@ -55,6 +56,54 @@ test('file:// with networking disabled: literal title, camera, section, edges, f
   await canvas.press('ArrowRight');
   assert.equal(await button(page, 'Top').getAttribute('aria-pressed'), 'false');
   await snap(page, 'Plate');
+});
+
+test('wide and tall models fill the canvas in every view, at every window shape', async t => {
+  const page = await open(t, 'Bars', {viewport: {width: 1200, height: 420}});
+  const canvas = page.locator('canvas');
+  const variant = page.getByLabel('Design variant');
+  for (const [i, name] of ['wide', 'tall'].entries()) {
+    await variant.selectOption({index: i});
+    for (const [width, height] of [[1200, 420], [700, 1100], [900, 900]]) {
+      await page.setViewportSize({width, height});
+      assertFits(await drawn(canvas), `${name} after resizing to ${width} × ${height}`);
+      if (i ? width < height : width > height) await snap(page, `Bars-${name}`);
+      for (const view of ['Isometric', 'Right', 'Top', 'Front']) {
+        await button(page, view).click();
+        assertFits(await drawn(canvas), `${name} ${view} ${width} × ${height}`);
+      }
+    }
+  }
+  const front = await pixels(canvas);
+  await canvas.press('+');
+  await canvas.press('Shift+ArrowRight');
+  assert.notDeepEqual(await pixels(canvas), front);
+  await button(page, 'Fit model').click();
+  assert.deepEqual(await pixels(canvas), front);
+});
+
+test('layouts refit, hidden components do not count, and changes keep the zoom', async t => {
+  const page = await open(t, 'Assembly', {viewport: {width: 1300, height: 600}});
+  const canvas = page.locator('canvas');
+  await button(page, 'Front').click();
+  for (const layout of ['Exploded', 'Installed']) {
+    await button(page, layout).click();
+    assertFits(await drawn(canvas), layout);
+  }
+  const all = await drawn(canvas);
+  const show = name => page.getByLabel(`Show ${name}`, {exact: true});
+  for (const name of ['base', 'rails/left-rail', 'rails/right-rail']) await show(name).uncheck();
+  const carriage = await drawn(canvas);
+  assert.ok(carriage.width < all.width / 2, 'hiding a component must not zoom');
+  await button(page, 'Fit model').click();
+  const fitted = await drawn(canvas);
+  assertFits(fitted, 'only the carriage');
+  assert.ok(fitted.width > 1.5 * carriage.width);
+  await show('carriage').uncheck();
+  assert.equal(await drawn(canvas), null);
+  await button(page, 'Right').click();
+  await show('base').check();
+  assertFits(await drawn(canvas), 'shown after fitting an empty scene');
 });
 
 test('mobile: a two-finger gesture zooms and pans; the toolbar stays reachable', async t => {

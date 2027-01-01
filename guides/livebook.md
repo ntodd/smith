@@ -69,7 +69,8 @@ Rendering errors raise with the failed operation and reason.
 
 ## Inspect the preview
 
-Drag to orbit and scroll to zoom. **View** chooses a standard orthographic view;
+Drag to orbit and scroll to zoom. Click the model and press F to fit it to the
+canvas again. **View** chooses a standard orthographic view;
 **Edges** shows native boundaries. Open **Clipping** to choose a plane, move
 the cut with the position slider, or flip the visible side. Clipping reveals
 interior surfaces without modifying or capping geometry. Use `Smith.section/2`

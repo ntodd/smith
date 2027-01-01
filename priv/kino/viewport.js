@@ -9,8 +9,11 @@ export function createViewport(canvas, meshes, options = {}) {
     back: [Math.PI, 0], right: [Math.PI / 2, 0], left: [-Math.PI / 2, 0]
   };
   let [yaw, pitch] = presets.isometric;
-  let center = [0, 0, 0], frame = 1, zoom = 1, panX = 0, panY = 0;
-  let width, height, pixels, depth;
+  // The share of the limiting canvas axis that a fitted model fills.
+  const coverage = 0.85;
+  let center = [0, 0, 0], extent = [1, 1], radius = 1, unfitted = true;
+  let zoom = 1, panX = 0, panY = 0;
+  let width, height, fitted, pixels, depth;
   const camera = new Float32Array(9);
   let showEdges = false, plane = null, boundsCache;
   const visible = [], opaque = [], transparent = [];
@@ -162,17 +165,40 @@ export function createViewport(canvas, meshes, options = {}) {
       if (item.opacity < 1) transparent.push(entry);
       else opaque.push(entry);
     }
-    if (fit) fitView();
+    if (fit || (unfitted && visible.length)) fitView();
     else draw();
   }
 
+  function orient() {
+    const c = Math.cos(yaw), s = Math.sin(yaw), u = Math.cos(pitch), v = Math.sin(pitch);
+    camera[0] = c; camera[1] = -s*v; camera[2] = s*u;
+    camera[3] = s; camera[4] = c*v; camera[5] = -c*u;
+    camera[6] = 0; camera[7] = u; camera[8] = v;
+  }
+
+  // Measures the model as the camera sees it. Orbiting keeps the result, so the zoom does not change.
   function fitView() {
-    if (visible.length) {
-      const [min, max] = bounds();
-      center = midpoint(min, max);
-      // Keep Kino's framing, but leave room for all corners during orbit.
-      const span = Math.max(max[0]-min[0], max[1]-min[1], max[2]-min[2]);
-      frame = Math.max(span / 0.7, diagonal(min, max) / 0.94) || 1;
+    orient();
+    // With nothing to measure, the next visible item is fitted instead.
+    unfitted = !visible.length;
+    if (!unfitted) {
+      center = midpoint(...bounds());
+      const box = emptyBounds();
+      for (const {item} of visible) {
+        const m = item.matrix, view = new Array(16);
+        for (let row = 0; row < 3; row++) {
+          for (let i = 0; i < 12; i += 4) view[i+row] = camera[row]*m[i] + camera[row+3]*m[i+1] + camera[row+6]*m[i+2];
+          view[12+row] = along([m[12], m[13], m[14]], row);
+        }
+        include(box, meshes[item.mesh], view);
+      }
+      const middle = midpoint(...box);
+      center = center.map((v, i) => v + middle[0]*camera[3*i] + middle[1]*camera[3*i+1] + middle[2]*camera[3*i+2]);
+      const size = diagonal(...box) || 1;
+      radius = size / 2;
+      extent = [box[1][0]-box[0][0], box[1][1]-box[0][1]];
+      // A line seen from its end is a point, which would fit at any scale.
+      if (Math.max(...extent) < size * 1e-6) extent = [size, size];
     }
     zoom = 1;
     panX = panY = 0;
@@ -232,12 +258,13 @@ export function createViewport(canvas, meshes, options = {}) {
     const w = Math.max(1, Math.round(width * ratio)), h = Math.max(1, Math.round(height * ratio));
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
-    pixels = zoom * Math.min(width, height) / frame;
-    const c = Math.cos(yaw), s = Math.sin(yaw), u = Math.cos(pitch), v = Math.sin(pitch);
-    camera[0] = c; camera[1] = -s*v; camera[2] = s*u;
-    camera[3] = s; camera[4] = c*v; camera[5] = -c*u;
-    camera[6] = 0; camera[7] = u; camera[8] = v;
-    depth = frame / 2;
+    const scale = coverage * Math.min(width / extent[0], height / extent[1]);
+    // Keep the same point of the model in the middle when the canvas changes size.
+    if (fitted) { panX *= scale / fitted; panY *= scale / fitted; }
+    fitted = scale;
+    pixels = zoom * fitted;
+    orient();
+    depth = radius;
     for (const entry of visible) {
       entry.depth = along(entry.origin, 2);
       depth = Math.max(depth, Math.abs(entry.depth) + entry.shape.radius);

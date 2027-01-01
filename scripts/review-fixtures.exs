@@ -33,6 +33,14 @@ tool = Smith.box(4, 4, 3, at: {7, 7, 3})
     views: [:isometric, :top, :right]
   )
 
+{:ok, _} =
+  Smith.Review.export(Smith.box(400, 12, 32),
+    path: Path.join(dir, "Bars.html"),
+    title: "Bars",
+    views: [:front, :isometric, :right, :top],
+    variants: [Tall: Smith.box(32, 12, 400)]
+  )
+
 roof = Smith.box(30, 12, 1.5, at: {0, 0, 10})
 
 arch =
