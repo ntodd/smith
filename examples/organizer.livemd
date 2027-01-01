@@ -1,7 +1,7 @@
 # Make a lift-out organizer for a stamp and punch
 
 ```elixir
-Mix.install([{:smith, "~> 0.5.0"}, {:kino, "~> 0.19.0"}])
+Mix.install([{:smith, "~> 0.6.0"}, {:kino, "~> 0.19.0"}])
 ```
 
 ## Plan the lift
@@ -11,11 +11,7 @@ from a block, the grip sticks out but the foot can't follow it through the
 opening. We'll measure the obstruction, cut a way out and check the same
 lift in the finished organizer.
 
-Use a Smith release with `Smith.pocket/3` and `Smith.Inspection.pocket/3`.
-The Smith 0.5.0 release on Hex predates these operations. For an unreleased
-checkout follow the [local setup instructions](https://hexdocs.pm/smith/livebook.html#setup)
-or run `make notebooks` in the Smith repository. The tools here work with
-OCEx 0.5.0. Run the cells in order; all lengths are millimeters.
+Run the cells in order; all lengths are millimeters.
 
 ## 1. Seat the tools
 

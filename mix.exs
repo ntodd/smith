@@ -4,7 +4,7 @@ defmodule Smith.MixProject do
   def project do
     [
       app: :smith,
-      version: "0.5.0",
+      version: "0.6.0",
       elixir: "~> 1.18",
       # Smith.Case runs only inside a consumer's test suite, which has loaded ExUnit.
       elixirc_options: [no_warn_undefined: [ExUnit.AssertionError]],
@@ -19,7 +19,7 @@ defmodule Smith.MixProject do
         licenses: ["MIT", "OFL-1.1"],
         links: %{
           "GitHub" => "https://github.com/ntodd/smith",
-          "Changelog" => "https://hexdocs.pm/smith/0.5.0/changelog.html"
+          "Changelog" => "https://hexdocs.pm/smith/0.6.0/changelog.html"
         },
         files:
           ~w(lib priv guides examples skills llms.txt scripts/build-doc-previews.exs mix.exs .formatter.exs README.md CHANGELOG.md LICENSE)
@@ -39,8 +39,8 @@ defmodule Smith.MixProject do
         before_closing_body_tag: %{
           html: ~s(<script type="module" src="preview/docs.js"></script>)
         },
-        source_ref: "v0.5.0",
-        source_url_pattern: "https://github.com/ntodd/smith/blob/v0.5.0/%{path}#L%{line}",
+        source_ref: "v0.6.0",
+        source_url_pattern: "https://github.com/ntodd/smith/blob/v0.6.0/%{path}#L%{line}",
         extras: [
           "README.md",
           "guides/getting-started.md",

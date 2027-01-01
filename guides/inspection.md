@@ -389,7 +389,7 @@ studio = [renderer: :raytrace, quality: :final] ++ opts
 </div>
 
 Compare the same camera and four material regions on a
-[recessed keypad](https://github.com/ntodd/smith/blob/v0.5.0/benchmarks/studio.exs).
+[recessed keypad](https://github.com/ntodd/smith/blob/v0.6.0/benchmarks/studio.exs).
 Look at the gap around the low green key and the rounded edges of the buttons.
 
 | Default raster | Final studio preview |
@@ -413,7 +413,7 @@ have up to 64 layers, 500,000 vertices and 500,000 triangles in total.
 Exceeding those limits returns `:invalid_scene`. Empty comparison layers
 keep their revision in the PNG. A wholly empty scene returns `:empty_shape`.
 
-OCEx 0.5.0 builds the CPU helper alongside the NIF. Keep
+OCEx builds the CPU helper alongside the NIF. Keep
 `priv/ocex_raytrace` executable when deploying OCEx. A missing helper
 returns `:renderer_unavailable`.
 Up to two jobs can run at once. A third gets `:renderer_busy` after scene

@@ -28,8 +28,8 @@ Review the generated docs and package file list, commit the release changes,
 push, and wait for CI to pass. Then tag that commit and publish:
 
 ```sh
-git tag -a v0.5.0 -m "OCEx 0.5.0"
-git push origin v0.5.0
+git tag -a v0.6.0 -m "OCEx 0.6.0"
+git push origin v0.6.0
 mix hex.publish --dry-run
 mix hex.publish
 ```
@@ -59,8 +59,8 @@ Review `git diff`, the changelog and `doc/index.html`. Commit all release change
 including `mix.lock`, push, and wait for CI to pass. Only then tag and publish:
 
 ```sh
-git tag -a v0.5.0 -m "Smith 0.5.0"
-git push origin v0.5.0
+git tag -a v0.6.0 -m "Smith 0.6.0"
+git push origin v0.6.0
 mix hex.publish --dry-run
 mix hex.publish
 ```
@@ -80,14 +80,14 @@ release_check=$(mktemp -d)
 cp scripts/package-smoke.exs "$release_check/model.exs"
 (
   cd "$release_check"
-  env -u OCEX_PATH -u OCEX_ARCHIVE SMITH_VERSION=0.5.0 \
+  env -u OCEX_PATH -u OCEX_ARCHIVE SMITH_VERSION=0.6.0 \
     HEX_HOME="$release_check/hex" MIX_INSTALL_DIR="$release_check/install" \
     elixir model.exs
 )
 ```
 
 Open an unmodified public Livebook to verify installation with Kino. Inspect
-[Smith 0.5.0 HexDocs](https://hexdocs.pm/smith/0.5.0/), including interactive
+[Smith 0.6.0 HexDocs](https://hexdocs.pm/smith/0.6.0/), including interactive
 previews, SVG sizing, navigation and source links. Keep the native toolkit
 installed on consumer machines; the packages do not ship precompiled NIFs.
 

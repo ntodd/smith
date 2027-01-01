@@ -10,7 +10,8 @@ make check docs notebooks
 make package package-smoke
 ```
 
-The toolkit installer is needed once per supported OCCT installation. See
+Run the toolkit installer again when an OCEx release changes its OCCT patches,
+then rebuild OCEx with `mix deps.clean ocex --build`. See
 [OCEx installation](https://hexdocs.pm/ocex/installation.html) for prerequisites.
 
 Before OCEx is published, or while developing both libraries, opt into a local checkout:
@@ -25,9 +26,7 @@ make models
 This variable is an explicit development option, not an automatic sibling lookup.
 The standalone model scripts honor it too. Unset it before public dependency or
 publication checks. Hosted CI runs the release checks with the locked public
-Hex dependency. One Linux job also exercises the clearance geometry against
-a pinned OCEx checkout in a separate build directory. Studio rendering is
-required in the test suite and in the
+Hex dependency. Studio rendering is required in the test suite and in the
 isolated consumer. See [studio benchmarks](../benchmarks/STUDIO.md) for
 the timing breakdown. For a release, run `make release-check` and follow the
 [coordinated release checklist](releasing.md).
@@ -102,7 +101,7 @@ Build OCEx's archive in its own repository, then pass the archive explicitly:
 
 ```sh
 make package
-OCEX_ARCHIVE=/absolute/path/to/ocex-0.5.0.tar make package-smoke
+OCEX_ARCHIVE=/absolute/path/to/ocex-0.6.0.tar make package-smoke
 ```
 
 Without `OCEX_ARCHIVE`, the check fetches the OCEx version recorded in `mix.lock` from Hex. The consumer runs
