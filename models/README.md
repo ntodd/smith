@@ -79,4 +79,4 @@ Smith remain Mix libraries; the assemblies need no project scaffold.
 
 ## Print mesh settings
 
-The clip uses absolute linear deflection **0.005 mm** and angular deflection **0.05 radians**. The stand uses **0.02 mm** and **0.08 radians**. These match the respective Python scripts. STL and 3MF use the same welded print mesh; `verification.json` records both settings. Viewer preview meshing remains independent. Matching settings does not guarantee identical triangulation after STEP serialization.
+The clip uses absolute linear deflection **0.005 mm** and angular deflection **0.05 radians**. The stand uses **0.02 mm** and **0.08 radians**. These match the respective Python scripts. STL and 3MF use the same welded print mesh; `verification.json` records both settings. Viewer previews are meshed separately at 0.03 mm and 0.5 radians, and use the print mesh only if that fails the mesh checks. Matching settings does not guarantee identical triangulation after STEP serialization.

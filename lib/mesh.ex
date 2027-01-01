@@ -31,8 +31,8 @@ defmodule Smith.Mesh do
   @spec weld(map(), number()) :: map()
   def weld(%{vertices: vertices, triangles: triangles}, tolerance \\ 1.0e-6) do
     {_, points, indices} =
-      Enum.reduce(vertices, {%{}, [], []}, fn {x, y, z} = point, {lookup, points, indices} ->
-        key = {round(x / tolerance), round(y / tolerance), round(z / tolerance)}
+      Enum.reduce(vertices, {%{}, [], []}, fn point, {lookup, points, indices} ->
+        key = cell(point, tolerance)
 
         case Map.fetch(lookup, key) do
           {:ok, index} ->
@@ -54,6 +54,22 @@ defmodule Smith.Mesh do
 
     %{vertices: Enum.reverse(points), triangles: triangles}
   end
+
+  # Gives vertices that `weld/2` would merge identical coordinates. Faces keep
+  # their own vertices, and a later transform cannot pull the copies apart.
+  @doc false
+  def align(mesh, tolerance \\ 1.0e-6) do
+    {vertices, _} =
+      Enum.map_reduce(mesh.vertices, %{}, fn point, lookup ->
+        lookup = Map.put_new(lookup, cell(point, tolerance), point)
+        {Map.fetch!(lookup, cell(point, tolerance)), lookup}
+      end)
+
+    %{mesh | vertices: vertices}
+  end
+
+  defp cell({x, y, z}, tolerance),
+    do: {round(x / tolerance), round(y / tolerance), round(z / tolerance)}
 
   @doc """
   Reports edge connectivity, winding, counts, and signed mesh volume.
