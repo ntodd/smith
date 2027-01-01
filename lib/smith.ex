@@ -869,12 +869,12 @@ defmodule Smith do
   string names normalize to the same key. Members are swept independently
   and overlapping material is united. No reference is moved in place.
 
-  OCEx 0.5.0 supports planar faces, pull-parallel cylindrical walls and
-  individual right cylinders pulled sideways. More general curved references
-  require OCEx with `swept_volume/2`; an older dependency
-  returns `:unsupported_operation` rather than sampling poses. Unsupported
-  surfaces, failed drafts, collapsed offsets and Boolean failures are tagged
-  evaluation errors. This is a solid model, not an inspection report.
+  References can have planar, cylindrical, spherical and conical faces. Other
+  surfaces, such as a torus, return `:unsupported_sweep_surface` rather than
+  sampling poses. A round hole across the pull returns `:sweep_failed`; leave
+  it out of the reference. Failed drafts, collapsed offsets and Boolean
+  failures are tagged evaluation errors too. This is a solid model, not an
+  inspection report.
   """
   @doc group: "Modeling"
   @spec clearance_envelope(Model.t() | Result.t() | map(), keyword()) :: Model.t()

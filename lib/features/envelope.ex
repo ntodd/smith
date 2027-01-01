@@ -2,7 +2,7 @@ defmodule Smith.Features.Envelope do
   @moduledoc false
   alias Smith.{Geometry, Model, Options, Plane, Result}
   alias Smith.Features.Draft
-  alias Smith.Inspection.{RayTree, TravelPath}
+  alias Smith.Inspection.TravelPath
 
   @epsilon 1.0e-7
 
@@ -91,7 +91,7 @@ defmodule Smith.Features.Envelope do
 
     with {:ok, groups} <-
            Geometry.collect(parts, fn part ->
-             with {:ok, swept} <- sweep(part.shape, displacement),
+             with {:ok, swept} <- OCEx.swept_volume(part.shape, displacement),
                   {:ok, clean} <- OCEx.clean(swept),
                   {:ok, wider} <- Draft.expand(clean, unit, draft),
                   do: offset(wider, part.clearance)
@@ -113,78 +113,5 @@ defmodule Smith.Features.Envelope do
 
   defp union([body | others]) do
     with {:ok, fused} <- OCEx.fuse_many(body, others), do: OCEx.clean(fused)
-  end
-
-  defp sweep(body, vector) do
-    if Code.ensure_loaded?(OCEx) and function_exported?(OCEx, :swept_volume, 2) do
-      apply(OCEx, :swept_volume, [body, vector])
-    else
-      with {:ok, solids} <- OCEx.solids(body),
-           {:ok, paths} <- Geometry.collect(solids, &prism_sweep(&1, vector)) do
-        union(paths)
-      end
-    end
-  end
-
-  # On OCEx 0.5, each ray leaves the original material through a forward face.
-  # Extruding all such faces fills every interval traversed after each exit.
-  defp prism_sweep(body, vector) do
-    tolerance = min(@epsilon, Geometry.norm(vector) * 1.0e-14)
-
-    with {:ok, faces} <- OCEx.faces(body),
-         {:ok, prisms} <- Geometry.collect(faces, &prism(&1, vector, tolerance)) do
-      OCEx.fuse_many(body, Enum.reject(prisms, &is_nil/1))
-    else
-      {:error, :unsupported_operation} -> transverse_cylinder(body, vector, tolerance)
-      error -> error
-    end
-  end
-
-  # A right cylinder pulled sideways has a rectangular axial section. Its
-  # prism joins the two semicircular ends without stepping around the arcs.
-  defp transverse_cylinder(body, vector, tolerance) do
-    with {:ok, faces} <- OCEx.faces(body),
-         {:ok, infos} <- Geometry.collect(faces, &OCEx.face_info/1),
-         {[%{type: :cylinder, axis_direction: axis, axis_origin: center}], [a, b]} <-
-           Enum.split_with(infos, &(&1.type == :cylinder)),
-         true <- abs(Plane.dot(axis, vector)) <= tolerance,
-         true <-
-           Enum.all?(
-             [a, b],
-             &(&1.type == :plane and Geometry.norm(RayTree.cross(axis, &1.normal)) <= 1.0e-12)
-           ),
-         normal = RayTree.cross(axis, RayTree.cross(vector, axis)),
-         {:ok, slice} <- OCEx.section(body, center, normal),
-         {:ok, bridge} <- OCEx.extrude(slice, vector),
-         {:ok, tip} <- OCEx.translate(body, vector) do
-      OCEx.fuse_many(body, [bridge, tip])
-    else
-      {:error, _} = error -> error
-      _ -> {:error, :unsupported_operation}
-    end
-  end
-
-  defp prism(face, vector, tolerance) do
-    with {:ok, info} <- OCEx.face_info(face) do
-      case info do
-        %{type: :plane, normal: normal} ->
-          advance = Plane.dot(normal, vector)
-
-          cond do
-            advance <= tolerance -> {:ok, nil}
-            advance <= @epsilon -> {:error, :sweep_failed}
-            true -> OCEx.extrude(face, vector)
-          end
-
-        %{type: :cylinder, axis_direction: axis} ->
-          # A dot product can round to one even with a measurable lateral displacement.
-          if Geometry.norm(RayTree.cross(axis, vector)) <= tolerance,
-            do: {:ok, nil},
-            else: {:error, :unsupported_operation}
-
-        _ ->
-          {:error, :unsupported_operation}
-      end
-    end
   end
 end

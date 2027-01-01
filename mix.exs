@@ -149,7 +149,7 @@ defmodule Smith.MixProject do
     # An explicit opt-in for repository development; published consumers use Hex.
     ocex =
       case System.get_env("OCEX_PATH") do
-        nil -> {:ocex, "~> 0.5.0"}
+        nil -> {:ocex, "~> 0.6.0"}
         path -> {:ocex, path: path}
       end
 

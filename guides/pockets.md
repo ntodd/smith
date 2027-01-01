@@ -5,8 +5,7 @@ the tool to leave. Start with the tools **already seated** in world
 coordinates. Smith doesn't choose their positions or drop them onto a floor.
 
 The [organizer notebook](../examples/organizer.livemd) walks through this
-example in Livebook. Use a Smith release with `Smith.pocket/3` and
-`Smith.Inspection.pocket/3`; Smith 0.5.0 on Hex predates these APIs.
+example in Livebook.
 
 ## Why a seated cut can trap a tool
 
@@ -208,9 +207,10 @@ end
 </div>
 
 The names describe solids you supply, not faces inferred from a single
-fused tool. All three follow the same pull. OCEx 0.5.0 handles planar
-solids, pull-parallel cylindrical walls and individual right cylinders
-pulled sideways. Other supported curved surfaces such as spheres and cones
-need OCEx with `swept_volume/2`. If the kernel cannot construct the swept
-shape, draft or offset, evaluation returns a tagged error. Smith never
-substitutes a collection of sampled poses.
+fused tool. All three follow the same pull. Tools can have planar, cylindrical,
+spherical and conical faces; other surfaces, such as a torus, return
+`:unsupported_sweep_surface`. A round hole across the pull, such as a lanyard
+hole in a handle, returns `:sweep_failed`. Leave it out of the tool: the pocket
+then has room for the filled shape. If the kernel cannot construct the swept shape,
+draft or offset, evaluation returns a tagged error. Smith never substitutes
+a collection of sampled poses.
